@@ -1,0 +1,15 @@
+[Unit]
+Description=Skifflet isolated compatibility trial
+Requires=dbus.service systemd-journald.service
+After=dbus.service systemd-journald.service
+SuccessAction=poweroff
+FailureAction=poweroff
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /opt/skifflet-stage1/guest.py
+StandardInput=null
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=45s
+LimitCORE=0
