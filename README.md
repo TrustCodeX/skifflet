@@ -5,7 +5,7 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Stage 2** · [Controller recovery](experiments/stage2/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+**Stage 3** · [Exit recovery](experiments/stage3/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
 The [Linux process trial](experiments/stage0/results/README.md) recovered
 short-job exits after systemd collected the transient services. The
@@ -54,14 +54,18 @@ handing supervision to systemd and releasing the workload. The controller
 can go offline without closing an output pipe or terminating a child
 process that the workload needs.
 
-## A future exit recovery test
+## Recovering an exit after the unit disappears
 
-Start a short job. Stop the controller. Let the job exit with code 42.
-Bring the controller back after the transient service has disappeared.
+In [stage 3](experiments/stage3/results/README.md) the controller loses
+its reply to a start request. A short job runs to completion while the
+controller is down and SQLite is locked. A systemd exit hook writes the
+manager result to an independent file.
 
-Can it identify the exact Instance and invocation, recover **42** once,
-show the last log line and clean up without starting a duplicate? A missing
-result would rule out the proposed handoff even if it saved memory.
+The driver waits for the transient unit to disappear, interrupts result
+import and cleanup, then retries. The test requires one durable result
+per Instance, the same receipt on replay and no duplicate launch. Missing
+evidence must leave the outcome unknown. Conflicting results must block
+further recovery and preserve the original exit.
 
 Read [the supervision proposal](docs/adr/0004-supervision.md), follow
 [the recovery path](docs/adr/0005-recovery.md), then review
@@ -74,6 +78,7 @@ The [evaluation plan](docs/adr/0007-evaluation.md) starts on one
 [supervision handoff](docs/adr/0011-process-ownership-and-lifecycle.md)
 with a controlled Linux process. Stage 1 uses a prepared OCI bundle.
 Stage 2 introduces a local Rust controller and SQLite state for one replica.
+Stage 3 follows short jobs through exit, result import and cleanup.
 Registries, image builds, networking between containers and orchestration
 stay outside the experiment. The shared catalog has a separate
 [validation plan](docs/adr/0008-live-service-catalog.md#validation-and-rejection-criteria).
