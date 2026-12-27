@@ -1,0 +1,71 @@
+# ADR 0004 · Test systemd supervision without a resident shim
+
+**Status** Proposed · **Date** 2026-12-27
+
+## Context
+
+When the controller dies, someone must still own the workload, deliver stop
+signals, observe its exit and keep its output streams open. A PID identifies
+a process for a time. It does not transfer the right to collect its exit
+status. Linux [wait semantics](https://man7.org/linux/man-pages/man2/waitpid.2.html)
+make this distinction observable.
+
+## Decision under review
+
+Ask the system manager to start a transient `.service` for each invocation.
+Use a separate unit for the controller. Stopping or upgrading the controller
+must leave workload units running. A service has a main process and a result.
+A [scope](https://man7.org/linux/man-pages/man5/systemd.scope.5.html) groups
+existing processes but has no main process whose exit it can report.
+
+A resident shim means a host-side process that stays alive for the lifetime
+of a single container to supervise it. A unit consumes manager resources even
+when it introduces no such process. Count those resources in the comparison.
+
+## Proposed handoff
+
+1. The controller persists intent and requests a uniquely named service.
+   systemd starts the launcher as its initial main process. Keep restart
+   disabled and set explicit startup and shutdown deadlines.
+2. The launcher creates the workload in the service's delegated cgroup subtree.
+   Keep systemd in charge of the unit and use one writer below the delegation
+   boundary. Check actual cgroup membership. A runtime-created sibling scope
+   outside the unit would invalidate this design.
+3. Before releasing user code, identify the container init process as seen
+   from the host. Test a synchronized main-process handoff using
+   [sd_notify](https://man7.org/linux/man-pages/man3/sd_notify.3.html)
+   and `MAINPIDFD=1` on hosts that support it. Verify manager acceptance of
+   the intended process. A successful message send alone is insufficient.
+4. Coordinate start, launcher exit and reparenting. Demonstrate that systemd
+   can observe the actual exit, including an exit before the launcher returns.
+   Treat manager readiness and application readiness as separate events.
+   Restrict notification authority to the trusted startup path.
+5. Send stdout and stderr directly to the
+   [journal](https://man7.org/linux/man-pages/man8/systemd-journald.service.8.html)
+   through inherited descriptors. Verify both streams after detachment.
+   Correlate records by unit and invocation. The controller owns no output pipe.
+6. Have the manager trigger bounded result capture and cleanup on termination.
+   See [ADR 0005](0005-recovery.md) for missing results and retries.
+
+## Open questions
+
+- Can the library cooperate with [cgroup delegation](https://systemd.io/CGROUP_DELEGATION/)
+  without creating a second owner or moving the workload outside its unit?
+- Which launch ordering gives the manager both a stable process identity and
+  an observable child exit? A pidfd alone cannot establish parentage.
+- What happens if the launcher dies after creation but before start, or
+  after start but before confirming the handoff?
+- Can the launcher exit while preserving both log streams and excluding
+  control descriptors from the workload?
+
+## Alternatives and consequences
+
+A controller acting as parent concentrates supervision in a process that
+must also be replaceable. A resident monitor per container makes exit and
+terminal handling simpler, at a measurable process cost. The proposed design
+trades portability for reuse of the host service manager.
+
+Reject this proposal if any required exit result is ambiguous in a supported
+case, if a controller restart interrupts a workload, or if reliable I/O needs
+a resident helper. Revisit the monitor alternative explicitly before expanding
+the scope. No outcome is assumed in advance.

@@ -1,0 +1,31 @@
+# Contributing to Skifflet
+
+The project is reviewing its [architecture decisions](docs/adr/README.md).
+Useful contributions include a counterexample, a missing failure case or a
+simpler way to meet the same requirements.
+
+Use English for all project material, including documentation, issues, pull
+requests, reviews, commits, source code, comments, diagnostics and release
+notes.
+
+## Review a proposal
+
+1. Identify the ADR and the claim you want to examine.
+2. Describe the host assumptions and the smallest case that supports or
+   contradicts the claim. Separate observed results from predictions.
+3. Explain how the outcome would affect the decision. Link upstream
+   specifications or source revisions when possible.
+
+Keep private infrastructure details, credentials and unsanitized logs out of
+public reports. Avoid publishing sensitive security findings in public issues.
+
+## Change a decision
+
+Follow [ADR 0001](docs/adr/0001-record-decisions-first.md). For a new proposal,
+copy the [template](docs/adr/template.md), choose the next unused four-digit
+number and add the proposal to the index. Check that relative links resolve
+from the file containing them and that the index agrees with each status.
+
+Keep design review and implementation in separate pull requests. The first
+experiment is still awaiting a scope decision. There is no build or test
+command at this stage.
