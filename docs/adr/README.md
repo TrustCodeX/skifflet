@@ -15,18 +15,26 @@ would change the decision. The first record establishes the process.
 | [0007](0007-evaluation.md) | Which failures rule out the design, and how should we measure cost? | Proposed |
 | [0008](0008-live-service-catalog.md) | How can a live service catalog correlate contracts, running instances and observed calls across hosts? | Proposed |
 | [0009](0009-consumer-reachability-and-impact.md) | Which callers can reach a service, and which operations would a change affect? | Proposed |
+| [0010](0010-host-compatibility.md) | Which guest and host capabilities must we verify before a trial? | Proposed |
+| [0011](0011-process-ownership-and-lifecycle.md) | Who owns the process at each step from start request to exit? | Proposed |
+| [0012](0012-cgroup-ownership.md) | Who may change the cgroup hierarchy and how do we preserve capacity for teardown? | Proposed |
+| [0013](0013-local-state-and-reconciliation.md) | How do we reconcile local intent, creation and exit evidence after a crash? | Proposed |
+| [0014](0014-execution-observation-and-control.md) | How can we observe a host without gaining authority over its workloads? | Proposed |
 
 ## Review order
 
 1. Read the [service model](0008-live-service-catalog.md#service-model) for
    the meaning of Service, Instance, Interface and Dependency. These concepts
    apply on the first host even when no shared catalog is available.
-2. Check the workload and isolation boundaries in 0002 and 0006. Review the
-   launcher, handoff and recovery together in 0003–0005. Use 0007 to challenge
-   the proposed single-host design.
-3. Return to [ADR 0008](0008-live-service-catalog.md) for the optional
+2. Check the workload, isolation and host assumptions in 0002, 0006 and 0010.
+3. Read 0003–0005 alongside the proposed ownership sequence in 0011,
+   delegation in 0012 and local state in 0013. Use the
+   [evaluation stages](0007-evaluation.md#advance-one-question-at-a-time)
+   to identify the first observation that would rule out the design.
+4. Review the [limits of observation](0014-execution-observation-and-control.md).
+   Return to [ADR 0008](0008-live-service-catalog.md) for the optional
    multi-host view. Review its evidence rules separately from the local tests.
-4. Walk through the [drain example in ADR 0009](0009-consumer-reachability-and-impact.md#worked-example).
+5. Walk through the [drain example in ADR 0009](0009-consumer-reachability-and-impact.md#worked-example).
    Check which callers retain a path, which lose their last path and where
    the evidence is incomplete.
 

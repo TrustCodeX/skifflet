@@ -46,7 +46,7 @@ supervision to systemd. The controller could then go offline without owning
 a pipe or a child process that the workload needs. The dotted line is the
 central hypothesis.
 
-## The first supervision test
+## A recovery test
 
 Start a short job. Stop the controller. Let the job exit with code 42.
 Bring the controller back after the transient service has disappeared.
@@ -61,9 +61,11 @@ Read [the supervision proposal](docs/adr/0004-supervision.md), follow
 
 ## Scope
 
-The first proposed experiment uses a prepared OCI bundle on one disposable
-Linux VM. It keeps registries, image builds, networking between containers
-and orchestration out of the critical test. The shared catalog has a separate
+The proposed tests start on one [disposable Linux VM](docs/adr/0010-host-compatibility.md).
+First check the [supervision handoff](docs/adr/0011-process-ownership-and-lifecycle.md)
+with a controlled Linux process. Then repeat it with a prepared OCI bundle.
+Registries, image builds, networking between containers and orchestration
+stay outside the experiment. The shared catalog has a separate
 [validation plan](docs/adr/0008-live-service-catalog.md#validation-and-rejection-criteria).
 The [decision index](docs/adr/README.md) separates project policy from open
 technical questions.

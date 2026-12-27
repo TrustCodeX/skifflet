@@ -12,10 +12,21 @@ multi-tenant execution.
 
 ## Decision under review
 
-Use a disposable VM dedicated to the experiment, with no production access,
-personal data, cloud credentials, shared host directories or exposed control
-socket. Accept only fixed, operator-prepared local fixtures. Keep the
-controller interface local and restrict write access to the operator.
+### Prepare a disposable guest
+
+Use the [reference VM](0010-host-compatibility.md) with a clean snapshot
+and no production routes, personal data, cloud credentials, shared host
+directories or exposed control socket. Limit management access to SSH from
+the private management network, using a key and a regular account with
+`sudo`. Disable direct root login and agent forwarding. Keep the operator's
+private key off the guest. Apply updates before freezing the guest for trials.
+Block external workload traffic and access to the management network.
+
+Keep the controller interface local and restrict write access to the
+operator. Run only fixed, operator-prepared fixtures. Require explicit
+[approval of the experiment](0001-record-decisions-first.md) before
+implementation. A snapshot provides a way to discard the guest after a
+fault. It cannot undo an external action.
 
 ### Protect service identity and observations
 
@@ -32,8 +43,13 @@ prompt review but must never grant permissions or rewrite a contract.
 
 ### Before launch
 
-- Compare the selected library revision with the matching Youki CLI startup
-  path. Account for executable protection, file descriptor inheritance,
+- For every [stage that runs a fixture](0007-evaluation.md), review a manifest with
+  hashes of the fixture executable, root filesystem, configuration and
+  seccomp policy, plus expected results, limits and deadlines. Reject drift.
+  Apply the same safety limits to the controlled process before OCI testing.
+- Before the first OCI run, compare the selected library revision with the
+  [matching Youki CLI startup path](https://github.com/youki-dev/youki/blob/v0.9.0/crates/youki/src/main.rs).
+  Account for executable protection, file descriptor inheritance,
   environment filtering and privileges. Document any divergence and stop
   if equivalent protections cannot be established.
 - Keep bundles and their parent directories under trusted ownership. Bind
@@ -46,16 +62,24 @@ prompt review but must never grant permissions or rewrite a contract.
 
 ### During execution
 
-Require private process, mount, IPC, UTS and network namespaces. Use a
-read-only root filesystem, a minimal device set and bounded temporary storage.
-Disable privilege escalation, drop capabilities and require an explicit
-seccomp policy. Keep the application unprivileged. Supply no host management
-sockets, service notification credentials or unrelated open descriptors.
+Limit host privileges to trusted setup, supervision and teardown. The
+initial profile uses no new user namespace. Check the [cgroup driver
+selection](0012-cgroup-ownership.md) explicitly. Reserve an unused non-root
+UID and GID on the guest for the fixture, for example 65532, with no
+supplementary groups. Never use the SSH operator's identity.
 
-Bound memory, process count and CPU in the service subtree. Verify the
-effective limits from the host. Keep result capture outside any child
-subgroup that the workload could exhaust. Distinguish a controller outage
-from loss of the host manager or journal.
+| Boundary | Required fixture policy |
+| --- | --- |
+| Namespaces | Private PID, mount, IPC, UTS and network namespaces. Private mount propagation. No external interfaces or host network access. |
+| Files | Read-only root, private procfs with sensitive entries masked or read-only, and no host bind mounts. Allow a private 8 MiB `tmpfs` for scratch with `nodev,nosuid,noexec`. |
+| Devices | Allow only required access to `/dev/null`, `/dev/zero` and `/dev/urandom`. Deny other devices and device creation. |
+| Privileges | Empty capability sets, `no_new_privs` and a reviewed per-fixture seccomp allowlist denying other system calls. |
+| Descriptors | Closed or null stdin, stdout and stderr to the journal. No inherited control channels, notification environment, management sockets or credentials at exec. |
+| Resources | Enforce [CPU, memory and task limits](0012-cgroup-ownership.md). Keep the result writer outside the workload leaf. |
+
+Check the effective policy from the host before release and verify it with
+bounded negative tests. Reject missing features, extra privileges and
+unexpected descriptors. A failed check cannot select a weaker profile.
 
 ### On failure
 
@@ -63,6 +87,8 @@ Verify partial creation leaves no runnable workload, stale mount or
 unaccounted process. Preserve diagnostic evidence without copying environment
 values, credentials or raw bundle contents into public reports. If ownership
 is uncertain, stop the test and discard the VM after collecting safe evidence.
+Keep supervisor, journal and storage failures distinct from controller loss.
+Restore the clean guest and repeat preflight before any further trial.
 
 ## Alternatives and consequences
 
