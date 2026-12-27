@@ -1,6 +1,9 @@
 //! An instrumented experiment, never a general workload launcher.
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
 compile_error!("stage 1 requires Linux x86-64");
+#[cfg(feature = "stage4")]
+#[path = "../../stage4/limits.rs"]
+mod limits;
 mod protect;
 mod stop;
 use libcontainer::container::{builder::ContainerBuilder, Container, ContainerStatus};
@@ -105,11 +108,15 @@ fn check_bundle(id: &str, case: &str) -> Result<PathBuf> {
         "exit42" | "after42" => "exit42",
         "force" => "force",
         "term" | "stop" | "before" | "waiting" | "ready" | "probe" => "term",
+        #[cfg(feature = "stage4")]
+        "neighbor" | "deny" | "cpu" | "memory" | "pids" | "missing" | "controller" => case,
         _ => return Err("unsupported case".into()),
     };
     let expected = include_str!("../config.template.json")
         .replace("@MODE@", mode)
         .replace("@ID@", id);
+    #[cfg(feature = "stage4")]
+    let expected = limits::policy(expected, case);
     let bundle = env::current_dir()?.join("bundle");
     for name in [
         "",
@@ -198,6 +205,8 @@ fn main() -> Result<()> {
                 value("EXIT_STATUS")
             ),
         )?;
+        #[cfg(feature = "stage4")]
+        limits::snapshot(&case, &cg, &header)?;
         return Ok(());
     }
     assert!(action.is_empty());
@@ -215,9 +224,15 @@ fn main() -> Result<()> {
     }
     let node = Path::new("/sys/fs/cgroup").join(&cg[1..]);
     assert!(fs::read_to_string(node.join("cgroup.procs"))?.is_empty());
+    #[cfg(feature = "stage4")]
+    limits::before_setup(&case, &node)?;
     fs::write(node.join("cgroup.subtree_control"), "+cpu +memory +pids")?;
+    #[cfg(feature = "stage4")]
+    limits::delegate(&case, &node)?;
     let leaf = node.join("workload");
     fs::create_dir(&leaf)?;
+    #[cfg(feature = "stage4")]
+    limits::admit(&case, &leaf, &header)?;
     for (name, limit) in [
         ("pids.max", "32"),
         ("memory.max", "67108864"),
@@ -226,6 +241,8 @@ fn main() -> Result<()> {
         fs::write(leaf.join(name), limit)?;
         assert_eq!(fs::read_to_string(leaf.join(name))?.trim(), limit);
     }
+    #[cfg(feature = "stage4")]
+    limits::confirm_leaf(&case, &leaf, &header)?;
     let (mut container, pty) = ContainerBuilder::new(id.clone(), SyscallType::default())
         .with_root_path(env::current_dir()?.join("runtime"))?
         .with_preserved_fds(0)
