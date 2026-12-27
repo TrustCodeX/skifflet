@@ -1,0 +1,53 @@
+{
+  "ociVersion": "1.2.0",
+  "root": {"path": "rootfs", "readonly": true},
+  "hostname": "fixture",
+  "process": {
+    "terminal": false,
+    "user": {"uid": 65532, "gid": 65532, "additionalGids": []},
+    "cwd": "/",
+    "args": ["/fixture", "@MODE@"],
+    "env": ["PATH=/", "HOME=/tmp"],
+    "capabilities": {"bounding": [], "effective": [], "inheritable": [], "ambient": [], "permitted": []},
+    "rlimits": [{"type": "RLIMIT_NOFILE", "soft": 256, "hard": 256}],
+    "noNewPrivileges": true
+  },
+  "mounts": [
+    {"destination": "/proc", "type": "proc", "source": "proc", "options": ["ro", "nodev", "nosuid", "noexec", "subset=pid", "hidepid=2"]},
+    {"destination": "/dev", "type": "tmpfs", "source": "tmpfs", "options": ["nosuid", "noexec", "mode=755", "size=1m"]},
+    {"destination": "/tmp", "type": "tmpfs", "source": "tmpfs", "options": ["nosuid", "nodev", "noexec", "mode=1777", "size=8m"]}
+  ],
+  "linux": {
+    "cgroupsPath": "/skifflet.slice/skifflet-@ID@.service/workload",
+    "rootfsPropagation": "private",
+    "namespaces": [
+      {"type": "pid"}, {"type": "network"}, {"type": "mount"},
+      {"type": "ipc"}, {"type": "uts"}, {"type": "cgroup"}
+    ],
+    "devices": [
+      {"path": "/dev/full", "type": "c", "major": 1, "minor": 7, "fileMode": 0},
+      {"path": "/dev/tty", "type": "c", "major": 5, "minor": 0, "fileMode": 0},
+      {"path": "/dev/random", "type": "c", "major": 1, "minor": 8, "fileMode": 0}
+    ],
+    "readonlyPaths": ["/dev"],
+    "seccomp": {
+      "defaultAction": "SCMP_ACT_ERRNO",
+      "defaultErrnoRet": 1,
+      "architectures": ["SCMP_ARCH_X86_64"],
+      "syscalls": [{
+        "names": [
+          "read", "write", "writev", "close", "fcntl", "ioctl", "fstat", "stat",
+          "newfstatat", "statx", "access", "faccessat", "faccessat2", "sendmsg",
+          "recvmsg", "accept", "accept4", "recvfrom", "sendto", "shutdown",
+          "getpid", "getppid", "gettid", "getuid", "geteuid", "getgid", "getegid",
+          "getgroups", "prctl", "arch_prctl", "set_tid_address", "set_robust_list",
+          "rt_sigaction", "rt_sigreturn", "rt_sigprocmask", "sigaltstack",
+          "brk", "mmap", "mprotect", "munmap", "mremap", "madvise",
+          "getrandom", "futex", "prlimit64", "poll", "ppoll", "clock_gettime",
+          "pause", "execve", "exit", "exit_group"
+        ],
+        "action": "SCMP_ACT_ALLOW"
+      }]
+    }
+  }
+}

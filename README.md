@@ -5,12 +5,14 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Stage 0** · [Experiment](experiments/stage0/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+**Stage 1** · [OCI experiment](experiments/stage1/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
-The first [Linux supervision trial](experiments/stage0/results/README.md)
-recovered immediate exits 0 and 42 after systemd collected the transient
-services. It used a fixed Linux process on one Debian VM. OCI integration,
-controller recovery and performance remain untested. There is no engine
+The [Linux process trial](experiments/stage0/results/README.md) recovered
+short-job exits after systemd collected the transient services. The
+[OCI trial](experiments/stage1/results/README.md) repeats the handoff
+with Youki's `libcontainer`. A stop racing application startup exposed
+a gap between supervisor readiness and the application's signal handler.
+Controller recovery and performance remain untested. There is no engine
 release. The [project site](https://skifflet.com/) uses simulated catalog data.
 
 ## One service across several hosts
@@ -66,7 +68,7 @@ Read [the supervision proposal](docs/adr/0004-supervision.md), follow
 The [evaluation plan](docs/adr/0007-evaluation.md) starts on one
 [disposable Linux VM](docs/adr/0010-host-compatibility.md). Stage 0 checks the
 [supervision handoff](docs/adr/0011-process-ownership-and-lifecycle.md)
-with a controlled Linux process. Stage 1 would repeat it with a prepared OCI bundle.
+with a controlled Linux process. Stage 1 uses a prepared OCI bundle.
 Registries, image builds, networking between containers and orchestration
 stay outside the experiment. The shared catalog has a separate
 [validation plan](docs/adr/0008-live-service-catalog.md#validation-and-rejection-criteria).

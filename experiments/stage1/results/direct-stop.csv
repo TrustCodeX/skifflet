@@ -1,0 +1,14 @@
+case,service_result,exit_kind,exit_status,stream_markers,verdict,trials
+after0,success,exited,0,2,pass,18
+after42,exit-code,exited,42,2,pass,18
+before,signal,killed,KILL,0,pass,18
+exit0,success,exited,0,2,pass,19
+exit42,exit-code,exited,42,2,pass,18
+force,timeout,killed,KILL,2,pass,1
+probe,signal,killed,KILL,0,pass,1
+ready,timeout,killed,KILL,0,pass,18
+stop,success,exited,0,0,fail,1
+stop,success,exited,0,2,pass,14
+stop,timeout,killed,KILL,2,fail,3
+term,success,exited,0,2,pass,1
+waiting,signal,killed,KILL,0,pass,18
