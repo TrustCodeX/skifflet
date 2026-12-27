@@ -5,15 +5,19 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Stage 1** · [OCI experiment](experiments/stage1/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+**Stage 2** · [Controller recovery](experiments/stage2/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
 The [Linux process trial](experiments/stage0/results/README.md) recovered
 short-job exits after systemd collected the transient services. The
 [OCI trial](experiments/stage1/results/README.md) repeats the handoff
 with Youki's `libcontainer`. A stop racing application startup exposed
 a gap between supervisor readiness and the application's signal handler.
-Controller recovery and performance remain untested. There is no engine
-release. The [project site](https://skifflet.com/) uses simulated catalog data.
+
+The [controller recovery trial](experiments/stage2/results/README.md) follows
+one running OCI workload through a clean controller stop and a forced kill.
+It checks the process identity, durable Instance binding and numbered output
+on both streams. Performance remains unmeasured. There is no engine release.
+The [project site](https://skifflet.com/) uses simulated catalog data.
 
 ## One service across several hosts
 
@@ -45,12 +49,12 @@ flowchart TD
     W -->|stdout and stderr| J[journald]
 ```
 
-The launcher would use Youki's `libcontainer` and exit after handing
-supervision to systemd. The controller could then go offline without owning
-a pipe or a child process that the workload needs. The dotted line is the
-central hypothesis.
+In the experiment the launcher uses Youki's `libcontainer` and exits after
+handing supervision to systemd and releasing the workload. The controller
+can go offline without closing an output pipe or terminating a child
+process that the workload needs.
 
-## A future controller recovery test
+## A future exit recovery test
 
 Start a short job. Stop the controller. Let the job exit with code 42.
 Bring the controller back after the transient service has disappeared.
@@ -69,6 +73,7 @@ The [evaluation plan](docs/adr/0007-evaluation.md) starts on one
 [disposable Linux VM](docs/adr/0010-host-compatibility.md). Stage 0 checks the
 [supervision handoff](docs/adr/0011-process-ownership-and-lifecycle.md)
 with a controlled Linux process. Stage 1 uses a prepared OCI bundle.
+Stage 2 introduces a local Rust controller and SQLite state for one replica.
 Registries, image builds, networking between containers and orchestration
 stay outside the experiment. The shared catalog has a separate
 [validation plan](docs/adr/0008-live-service-catalog.md#validation-and-rejection-criteria).
