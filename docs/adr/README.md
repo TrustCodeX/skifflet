@@ -21,6 +21,15 @@ would change the decision. The first record establishes the process.
 | [0013](0013-local-state-and-reconciliation.md) | How do we reconcile local intent, creation and exit evidence after a crash? | Proposed |
 | [0014](0014-execution-observation-and-control.md) | How can we observe a host without gaining authority over its workloads? | Proposed |
 
+## Stage 1 findings
+
+The [OCI trials](../../experiments/stage1/results/README.md) exposed two
+gaps in startup supervision. ADR 0011 records what happens when
+[stop races startup](0011-process-ownership-and-lifecycle.md#stop-during-oci-startup)
+and when [the launcher dies before OCI start](0011-process-ownership-and-lifecycle.md#launcher-loss-before-oci-start).
+Both policies remain open. [ADR 0007](0007-evaluation.md#regression-tests-for-the-oci-handoff)
+lists the regression tests.
+
 ## Review order
 
 1. Read the [service model](0008-live-service-catalog.md#service-model) for

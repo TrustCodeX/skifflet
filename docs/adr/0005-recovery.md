@@ -34,8 +34,9 @@ manager state before any destructive action. Never target a bare PID.
 
 | Observed after reconnect | Action |
 | --- | --- |
-| Matching invocation still active | Resume observation with the original Instance ID, process and logs. |
-| Start request timed out | Query the same unit and operation before retrying. Block a second start while ownership is uncertain. |
+| Matching invocation active, release uncertain | Preserve the original Instance and the startup deadline. Reconcile the same attempt without repeating OCI start. |
+| Matching workload executing | Resume observation with the original Instance ID, process and logs. |
+| Start request timed out | Query the original unit and operation. Resolve any client retry against the same attempt. |
 | Matching invocation completed | Save the result exactly once, then retry any unfinished cleanup. |
 | Missing unit and missing result | Report an unknown outcome. Keep the evidence and require investigation before replacement. |
 | Unexpected identity or conflicting owners | Quarantine the record. Leave the process untouched. |
@@ -56,6 +57,13 @@ invocation identifiers independently of the controller. The manager
 with conditions on availability. A launcher failure, failed start, signal,
 timeout and application exit are separate outcomes.
 
+In [stage 1](0011-process-ownership-and-lifecycle.md#launcher-loss-before-oci-start),
+systemd reported `timeout` and SIGKILL both for a waiting init and for
+an application ignoring SIGTERM. Keep the manager result even if the
+launch phase is unknown. Record a pre-start cancellation only when the
+evidence confirms cancellation prevented release. Missing output alone
+cannot establish that fact.
+
 An absent status stays unknown. Logs are useful for diagnosis but cannot
 substitute for an exit result. Detect write failures and incomplete records.
 Exercise the interval between result persistence and resource removal.
@@ -63,6 +71,12 @@ Exercise the interval between result persistence and resource removal.
 Cleanup must tolerate repeated calls and remove only resources owned by the
 completed attempt. Confirm no live process remains before removing its mounts,
 runtime directory or delegated cgroups. Preserve the outcome after cleanup.
+
+In all four [direct-stop failures](../../experiments/stage1/results/README.md#the-failure-that-changed-the-experiment),
+Youki's saved state still said `running` after the processes disappeared.
+Treat this file as a snapshot. Check the matching result, unit, process
+identity and cgroup before retrying cleanup. A stale file alone cannot
+justify a signal, a forced delete or a replacement.
 
 ## Alternatives and consequences
 

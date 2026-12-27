@@ -42,6 +42,14 @@ A confirmed setup failure can end the attempt without an Instance. Track
 desired state, readiness, evidence freshness and cleanup separately. Keep an
 unknown outcome explicit. Quarantine ownership conflicts and block replacement.
 
+For the [OCI handoff](0011-process-ownership-and-lifecycle.md#outcome),
+record manager acceptance, start intent, observed release or execution,
+and stop requests as separate events when known. An active unit can still
+contain a waiting init. A saved `running` state can outlive the process.
+Neither observation alone resolves a race between stop and release. On
+recovery preserve the original startup deadline across retries and reject
+late actions targeting a different attempt.
+
 ### Let evidence outlive the unit
 
 Before launch, publish an immutable, minimal invocation descriptor for the
