@@ -27,7 +27,7 @@ number and add the proposal to the index. Check that relative links resolve
 from the file containing them and that the index agrees with each status.
 
 Keep design review and implementation in separate pull requests. The
-[stage 0 instructions](experiments/stage0/README.md) and
-[stage 1 instructions](experiments/stage1/README.md) cover the Rust builds,
+[stage 0](experiments/stage0/README.md), [stage 1](experiments/stage1/README.md)
+and [stage 2](experiments/stage2/README.md) instructions cover the Rust builds,
 unprivileged audit tests and privileged trials on a disposable VM. Keep
 raw host records private. A passing stage does not authorize the next one.
