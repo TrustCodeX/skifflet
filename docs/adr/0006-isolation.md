@@ -17,6 +17,19 @@ personal data, cloud credentials, shared host directories or exposed control
 socket. Accept only fixed, operator-prepared local fixtures. Keep the
 controller interface local and restrict write access to the operator.
 
+### Protect service identity and observations
+
+The operator supplies the [Service contract](0008-live-service-catalog.md)
+through trusted local configuration. A bundle, environment variable or log
+line cannot claim another Service's identity, declare a trusted Interface or
+choose an Instance ID. A Dependency grants no access to its target.
+
+Keep the first VM offline from the catalog. It requires no reporting token,
+remote probe or traffic collector. A future integration must authorize writers
+by trust domain, environment and host, and scope readers independently. Reject
+out-of-scope reports. Export only approved metadata. An observed call may
+prompt review but must never grant permissions or rewrite a contract.
+
 ### Before launch
 
 - Compare the selected library revision with the matching Youki CLI startup

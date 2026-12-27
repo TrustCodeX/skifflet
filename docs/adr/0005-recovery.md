@@ -11,11 +11,22 @@ last start request can affect an unrelated process or launch a duplicate.
 
 ## Decision under review
 
-Give each workload a stable ID. Give every start attempt an independent,
-never-reused invocation ID. Serialize operations for a workload. Record the
-desired state, invocation ID, bundle identity and deterministic unit name
-durably before requesting a start. Record the boot ID and systemd invocation
-identity when observed. Keep secrets and environment values out of this record.
+Use the [Service key](0008-live-service-catalog.md#service-model) for logical
+identity. Give each desired replica its own stable workload ID so that two
+replicas of one Service can run concurrently. Serialize operations per workload.
+Give each start attempt an independent, never-reused Skifflet invocation ID.
+
+| When | Durable local evidence |
+| --- | --- |
+| Before requesting a start | Service key, declaration revision, workload ID, desired state, invocation ID, bundle identity and deterministic unit name |
+| On creation | Instance ID bound to that invocation, host boot ID and systemd invocation identity when available |
+| On exit | Result linked to the attempt and to its Instance if one was created |
+
+The creation path must leave enough evidence to recover the same Instance ID
+even if the controller misses the event. One option is to reserve the ID
+before launch and expose it only after creation is confirmed. A reservation
+alone leaves creation unconfirmed. Keep secrets and environment values out
+of the record.
 
 Treat manager events as hints to reconcile. On startup, subscribe and enumerate
 owned units, then reconcile the snapshot and queued changes. Re-read the
@@ -23,12 +34,18 @@ manager state before any destructive action. Never target a bare PID.
 
 | Observed after reconnect | Action |
 | --- | --- |
-| Matching invocation still active | Reattach observation, preserve the existing process and logs. |
+| Matching invocation still active | Resume observation with the original Instance ID, process and logs. |
 | Start request timed out | Query the same unit and operation before retrying. Block a second start while ownership is uncertain. |
 | Matching invocation completed | Save the result exactly once, then retry any unfinished cleanup. |
 | Missing unit and missing result | Report an unknown outcome. Keep the evidence and require investigation before replacement. |
 | Unexpected identity or conflicting owners | Quarantine the record. Leave the process untouched. |
 | Host boot ID changed | Close unresolved attempts as interrupted with unknown exit status. Never reuse a pre-boot PID. |
+
+After local reconciliation, a future reporter can publish a fresh snapshot.
+A delayed exit for an older Instance cannot withdraw a replacement's endpoints,
+even when it reuses the same address. Keep the Interface and Dependency
+declarations at their recorded revision for historical queries. A catalog
+lease expiring supplies no local evidence of process exit.
 
 ## Exit evidence
 

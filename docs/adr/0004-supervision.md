@@ -14,13 +14,27 @@ make this distinction observable.
 
 Ask the system manager to start a transient `.service` for each invocation.
 Use a separate unit for the controller. Stopping or upgrading the controller
-must leave workload units running. A service has a main process and a result.
+must leave workload units running. A systemd service unit has a main process
+and a result.
 A [scope](https://man7.org/linux/man-pages/man5/systemd.scope.5.html) groups
 existing processes but has no main process whose exit it can report.
 
 A resident shim means a host-side process that stays alive for the lifetime
 of a single container to supervise it. A unit consumes manager resources even
 when it introduces no such process. Count those resources in the comparison.
+
+### Separate supervision from availability
+
+One logical [Service](0008-live-service-catalog.md#service-model) may have
+several Instances, each supervised in its own unit. The unit belongs to one
+invocation. Its active state alone cannot establish that an Interface is
+ready or reachable by a particular consumer. A job with no Interface can
+finish successfully without ever accepting traffic.
+
+For example, if the controller stops reporting while the process continues,
+the catalog may lose fresh evidence. systemd must continue supervising the
+same process. Never turn a declared Dependency into a systemd ordering,
+restart or stop relationship implicitly.
 
 ## Proposed handoff
 
