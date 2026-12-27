@@ -30,6 +30,19 @@ privileges separate from the workload. See [ADR 0006](0006-isolation.md).
 One invocation means one attempt to run one bundle. Disable automatic restarts
 for these fixtures so a replacement cannot masquerade as a survivor.
 
+### Model the first host
+
+Use the [service model](0008-live-service-catalog.md#service-model) in the
+fixture descriptions and local evidence from the start. Give each fixture a
+Service key in a dedicated test environment. Record an Instance ID when the
+attempt creates a workload. A controller restart must preserve that ID.
+
+For example, a short job named `fixtures/exit-42` has no offered Interfaces
+and no declared Dependencies. A second run keeps the Service key but gets
+a new invocation and, if created, a new Instance. An explicitly empty contract
+differs from a missing declaration. Neither case requires a network listener,
+a reporter or a catalog process on the VM.
+
 ## Alternatives and consequences
 
 Starting with image pulls would also require authentication, digest and

@@ -1,39 +1,53 @@
 # Skifflet
 
-**Can systemd supervise a Linux container without a resident shim and preserve
-its logs and exit status while the engine is offline?**
-
-Skifflet explores that question with a proposed Rust engine, Youki's
-`libcontainer` and systemd. The name comes from *skiff*, a small, light boat.
+Skifflet is a proposed Rust container engine for Linux. It explores how
+systemd could supervise OCI workloads without a resident shim per container
+and how operators could trace a service across restarts, replicas and hosts.
+The name comes from *skiff*, a small, light boat.
 
 **Design stage** · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
 This repository contains the design only. There is no executable, release
-or performance result yet.
+or performance result yet. The planned project site is `skifflet.com`.
+
+## One service across several hosts
+
+Suppose checkout needs the payments **Service** to place an order. It
+declares a **Dependency** on the provider's `charge` **Interface**.
+Two **Instances** of payments serve that contract on different hosts.
+Draining one host changes the available replicas while the contract stays
+the same.
+
+The [live service catalog proposal](docs/adr/0008-live-service-catalog.md)
+combines declarations, host reports and observed calls. Operators could
+inspect which consumers might be affected and where evidence is missing.
+The engine would use the same identities on a single offline host. Sharing
+that information across hosts remains optional.
 
 ## The proposed startup path
 
 ```mermaid
 flowchart TD
-    E[Skifflet controller] -->|Requests a service| S[systemd]
+    E[Skifflet controller] -->|Requests a unit| S[systemd]
     S -->|Starts| L[Temporary Rust launcher]
     L -->|Creates via libcontainer| W[OCI workload]
     S -.->|Supervises after handoff| W
     W -->|stdout and stderr| J[journald]
 ```
 
-The launcher would exit after handing supervision to systemd. The controller
-could then go offline without owning a pipe or a child process that the
-workload needs. The dotted line is the central hypothesis.
+The launcher would use Youki's `libcontainer` and exit after handing
+supervision to systemd. The controller could then go offline without owning
+a pipe or a child process that the workload needs. The dotted line is the
+central hypothesis.
 
-## The case that decides it
+## The first supervision test
 
 Start a short job. Stop the controller. Let the job exit with code 42.
 Bring the controller back after the transient service has disappeared.
 
-Can it still identify the exact invocation, recover **42** once, show its
-last log line and clean up without starting a duplicate? A missing result
-would rule out the proposed handoff even if it saved memory.
+Can it identify the exact Instance and invocation, recover **42** once,
+show the last log line and clean up without starting a duplicate? A missing
+result would rule out the proposed handoff even if it saved memory.
 
 Read [the supervision proposal](docs/adr/0004-supervision.md), follow
 [the recovery path](docs/adr/0005-recovery.md), then review
@@ -43,8 +57,9 @@ Read [the supervision proposal](docs/adr/0004-supervision.md), follow
 
 The first proposed experiment uses a prepared OCI bundle on one disposable
 Linux VM. It keeps registries, image builds, networking between containers
-and orchestration out of the critical test. The
-[decision index](docs/adr/README.md) separates project policy from open
+and orchestration out of the critical test. The shared catalog has a separate
+[validation plan](docs/adr/0008-live-service-catalog.md#validation-and-rejection-criteria).
+The [decision index](docs/adr/README.md) separates project policy from open
 technical questions.
 
 ## License

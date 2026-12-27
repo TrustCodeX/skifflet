@@ -18,17 +18,30 @@ on a running Docker or containerd daemon, a containerd shim or a separate
 `runc` or `youki` executable.
 
 Keep a process boundary between the long-running controller and the launcher.
-The controller validates intent and asks systemd to launch a service. The
+The controller validates intent and asks systemd to start a unit. The
 launcher receives an immutable invocation identifier, loads a validated bundle,
 creates the container and coordinates start with the supervisor. A separate
 short-lived cleanup invocation may be needed after exit.
 
 | Component | Responsibility |
 | --- | --- |
-| Controller | Desired state, validation, operation ordering and reconciliation |
+| Controller | Validate the Service contract, order local operations and reconcile Instances with invocations |
 | Launcher with libcontainer | OCI creation and start, process setup and handoff |
 | systemd and journald | Proposed supervision and output handling in [ADR 0004](0004-supervision.md) |
 | Cleanup invocation | Remove runtime resources for the completed invocation after evidence is saved |
+
+### Keep service contracts in the controller
+
+The controller maintains the local [service model](0008-live-service-catalog.md#service-model).
+It associates the validated declaration revision, including Interfaces and
+Dependencies, with the attempt before launch. The launcher needs the validated
+runtime inputs and invocation ID. It never resolves remote Dependencies or
+receives catalog credentials. The controller can recover the Instance binding
+from local evidence if it misses the creation event.
+
+A future host reporter could read reconciled state asynchronously. A slow or
+absent reader must never block process creation, handoff, exit capture or
+cleanup. The launcher must still exit after handoff.
 
 ## Why a separate process?
 

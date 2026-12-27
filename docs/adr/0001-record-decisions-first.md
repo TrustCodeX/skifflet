@@ -43,3 +43,10 @@ workload boundary while challenging the supervisor independently.
 
 A reader should be able to identify the owner of each proposed responsibility,
 the alternative considered and the observation that would change the decision.
+
+## Related review example
+
+The [live service catalog proposal](0008-live-service-catalog.md) illustrates
+this review process. A reader can ask who declares a Dependency, who reports
+an Instance and what evidence establishes that a Service offers a reachable
+Interface. The example leaves the technical decision open.

@@ -20,11 +20,14 @@ limitations with any future result. No experiment has run yet.
 Use the [fixture set](0002-workload-boundary.md) under the
 [isolation policy](0006-isolation.md). Record an independent host observation
 of process start time, boot ID, unit, cgroup and application sequence numbers.
-Keep automatic restarts off.
+Correlate it with the Service key, workload ID, invocation ID and Instance ID
+when present. Keep automatic restarts off and the shared catalog absent.
 
 | Fault or transition | Required observation |
 | --- | --- |
-| Restart and forcibly terminate the controller | Same workload identity and continuous output on both streams across recovery. |
+| Restart and forcibly terminate the controller | Same Service, invocation and Instance IDs with continuous output on both streams across recovery. |
+| Run the exit-42 job twice deliberately | One Service, two invocations, two distinct Instances and two results. No Interface or Dependency is invented. |
+| Fail before workload creation | An attempt and its failure remain visible. No Instance is reported. |
 | Exit immediately with 0 or 42, including while the controller is down | Exactly one matching result with the correct code after the transient unit disappears. |
 | Request a graceful stop, then test an unresponsive process | Preserve the distinction between a handled stop and a forced signal. No surviving descendants. |
 | Interrupt the launcher before and after the handoff | One identified workload or a recorded failed attempt. No orphan or duplicate. |
@@ -39,6 +42,9 @@ cgroups after startup and after cleanup. Any lost required result, wrong
 identity, unintended restart, output gap under controlled logging conditions,
 resource leak or persistent per-container helper rejects the proposed path.
 An inconclusive observation calls for better instrumentation.
+
+Losing the association between an exit result and its Instance also rejects
+the handoff. A Service name alone cannot disambiguate concurrent replicas.
 
 ### Stage 2 · Measure the whole host
 
@@ -62,6 +68,15 @@ from launch measurements.
 - Record kernel, runtime and engine versions, VM resources, cache state,
   journal limits and measurement tools. Publish per-run data with identifiers
   sanitized so others can reproduce the comparison.
+
+### Separate evaluation of the catalog
+
+Include the cost of local identity tracking in the engine baseline. Exclude
+remote reporting, telemetry collection and discovery from both sides of this
+comparison. [ADR 0008](0008-live-service-catalog.md#validation-and-rejection-criteria)
+defines a separate, future replay of synthetic reports. Its questions about
+dependency attribution, stale leases and replica eligibility require their
+own evidence. Passing the local handoff tests cannot validate those claims.
 
 ## Alternatives and consequences
 
