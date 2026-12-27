@@ -19,6 +19,11 @@ It checks the process identity, durable Instance binding and numbered output
 on both streams. Performance remains unmeasured. There is no engine release.
 The [project site](https://skifflet.com/) uses simulated catalog data.
 
+On Apple silicon, the [local macOS experiment](experiments/macos/README.md)
+boots one disposable ARM64 Linux guest and runs three fixed OCI workloads.
+The [compatibility report](experiments/macos/results/README.md) is separate
+from the Linux amd64 evaluation.
+
 ## One service across several hosts
 
 Suppose checkout needs the payments **Service** to place an order. It

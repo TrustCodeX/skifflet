@@ -33,3 +33,7 @@ and [stage 4](experiments/stage4/README.md)
 instructions cover Rust builds, unprivileged audit tests and privileged
 trials on a disposable VM. Keep raw host records private. A passing stage
 does not authorize the next one.
+
+For the separate [Apple silicon trial](experiments/macos/README.md),
+keep the guest isolated and its evidence separate from the amd64 series.
+Commit only source, build instructions and sanitized observations.

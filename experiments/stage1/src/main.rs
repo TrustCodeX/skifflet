@@ -1,6 +1,16 @@
 //! An instrumented experiment, never a general workload launcher.
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-compile_error!("stage 1 requires Linux x86-64");
+#[cfg(not(all(
+    target_os = "linux",
+    any(
+        all(target_arch = "x86_64", not(feature = "arm64-guest")),
+        all(
+            target_arch = "aarch64",
+            feature = "arm64-guest",
+            not(feature = "stage4")
+        )
+    )
+)))]
+compile_error!("use Linux x86-64 for stage 1 or the separate ARM64 guest profile");
 #[cfg(feature = "stage4")]
 #[path = "../../stage4/limits.rs"]
 mod limits;
@@ -115,6 +125,8 @@ fn check_bundle(id: &str, case: &str) -> Result<PathBuf> {
     let expected = include_str!("../config.template.json")
         .replace("@MODE@", mode)
         .replace("@ID@", id);
+    #[cfg(feature = "arm64-guest")]
+    let expected = expected.replace("SCMP_ARCH_X86_64", "SCMP_ARCH_AARCH64");
     #[cfg(feature = "stage4")]
     let expected = limits::policy(expected, case);
     let bundle = env::current_dir()?.join("bundle");
