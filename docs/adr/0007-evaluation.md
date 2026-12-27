@@ -11,15 +11,41 @@ launching a replacement.
 
 ## Decision under review
 
-Separate the correctness experiment from the resource comparison. Publish
-the fixture definitions, environment, raw observations, failure counts and
-limitations with any future result. No experiment has run yet.
+Use the [reference guest](0010-host-compatibility.md) and enforce
+[ADR 0006](0006-isolation.md) from the first process onward. Require
+[maintainer approval](0001-record-decisions-first.md) of scope and safety
+before implementation. Publish fixture definitions, environment, sanitized
+observations, failure counts and limitations with any future result.
+No experiment has run yet.
 
-### Stage 1 · Try to falsify the handoff
+### Advance one question at a time
 
-Use the [fixture set](0002-workload-boundary.md) under the
-[isolation policy](0006-isolation.md). Record an independent host observation
-of process start time, boot ID, unit, cgroup and application sequence numbers.
+Keep stages 0–5 [standalone](0014-execution-observation-and-control.md).
+For each stage record the approved inputs, expected outcomes, evidence,
+failures and unresolved observations. Stop on a failed or inconclusive
+prerequisite. Revisit the relevant ADR before changing a failing design.
+
+| Stage | Question and setup | Evidence required to advance |
+| --- | --- | --- |
+| 0 · Linux process | Can PID 1 take over a waiting process from a temporary launcher without OCI or Youki? Use a local test driver and the proposed service settings. | Prove parentage and main-process identity before release. Recover immediate exits 0 and 42 after unit collection. No resident helper. |
+| 1 · OCI handoff | Repeat stage 0 with a prepared bundle and [embedded libcontainer](0003-runtime-boundary.md). | Same evidence plus the actual cgroup path, create/start ordering, launcher exit and intact journal streams. |
+| 2 · Controller loss | Introduce local [state and reconciliation](0013-local-state-and-reconciliation.md). Stop and restart the controller during the numbered-output fixture. | Same process, invocation and Instance, continuous output on both streams and no repeated launch. |
+| 3 · Result recovery | Lose replies, terminate the controller before exit and interrupt result import and cleanup. | Recover each expected result once after collection. Expose missing evidence and quarantine conflicts without replacement. |
+| 4 · Isolation and limits | Exercise [delegation](0012-cgroup-ownership.md), denied actions, exhaustion, shutdown and reboot in the disposable guest. | Bounded teardown, enforced limits, intact neighboring unit and no stale ownership. |
+| 5 · Host cost | Compare equivalent clean guests only after correctness holds. | Reproducible measurements with fixed and per-workload costs separated. Review the value of continuing. |
+| 6 · Local catalog | After separate approval, project reconciled local records for jobs and replicas into a read-only inventory. | Match original identities and declaration revisions without invented endpoints, remote access or lifecycle changes. |
+| 7 · Multi-host impact | After separate approval, replay synthetic reports for several hosts, callers and network paths. | Explain each caller's outcome, stale evidence and recovery after gaps. No real drain or routing change. |
+
+### Stages 0–4 · Try to falsify the design
+
+Use the [fixture behaviors](0002-workload-boundary.md) in both handoff
+stages. For stages 0 and 1 record intent and inspect durable evidence
+directly without requiring a controller database. Interrupt the launcher
+before creation, while init waits, between manager acceptance and release,
+and immediately after release. Follow the [ownership sequence](0011-process-ownership-and-lifecycle.md).
+
+Record an independent host observation of process start time, host parent,
+boot ID, manager invocation, unit, cgroup and application sequence numbers.
 Correlate it with the Service key, workload ID, invocation ID and Instance ID
 when present. Keep automatic restarts off and the shared catalog absent.
 
@@ -30,23 +56,28 @@ when present. Keep automatic restarts off and the shared catalog absent.
 | Fail before workload creation | An attempt and its failure remain visible. No Instance is reported. |
 | Exit immediately with 0 or 42, including while the controller is down | Exactly one matching result with the correct code after the transient unit disappears. |
 | Request a graceful stop, then test an unresponsive process | Preserve the distinction between a handled stop and a forced signal. No surviving descendants. |
-| Interrupt the launcher before and after the handoff | One identified workload or a recorded failed attempt. No orphan or duplicate. |
+| Interrupt the launcher before and after the handoff | One identified workload or a recorded failed attempt. Bound the wait even after manager readiness. No orphan or duplicate. |
 | Lose the reply to a start request and retry | At most one workload for the invocation. |
 | Trigger a memory limit or deny a required controller | Record the observed failure separately from an application exit. No unbounded fallback. |
-| Interrupt cleanup or fail the result write | Retry safely or expose the missing result. Never invent success. |
+| Deny a fixture action or exhaust the workload's PID budget | The restriction holds. The result writer still runs and the neighbor is unaffected. |
+| Lock the controller database or interrupt cleanup | Keep exit evidence independently and import it once. Retry only owned cleanup. |
+| Fail the result write or introduce conflicting evidence | Expose the missing result or quarantine the conflict. Never invent success. |
 | Reboot the disposable VM | Invalidate pre-boot identities. Report interrupted attempts explicitly. |
 
-Repeat the short-job and handoff races at least 100 times per case. Report
-successful and failed trials separately. Inspect the process tree and
+Repeat the short-job and handoff races at least 100 times per case in each
+applicable stage, counting exits 0 and 42 separately. Report successes
+and failures for every case. Inspect the process tree and
 cgroups after startup and after cleanup. Any lost required result, wrong
 identity, unintended restart, output gap under controlled logging conditions,
 resource leak or persistent per-container helper rejects the proposed path.
 An inconclusive observation calls for better instrumentation.
 
+Require zero lost results when storage and the manager are available.
+Only a fault designed to remove evidence may expect an unknown outcome.
 Losing the association between an exit result and its Instance also rejects
 the handoff. A Service name alone cannot disambiguate concurrent replicas.
 
-### Stage 2 · Measure the whole host
+### Stage 5 · Measure the whole host
 
 Compare against Docker Engine with its normal containerd and runc stack
 on separate runs of the same clean VM configuration. Prepare identical
@@ -69,14 +100,21 @@ from launch measurements.
   journal limits and measurement tools. Publish per-run data with identifiers
   sanitized so others can reproduce the comparison.
 
-### Separate evaluation of the catalog
+### Stages 6 and 7 · Evaluate the catalog independently
 
 Include the cost of local identity tracking in the engine baseline. Exclude
 remote reporting, telemetry collection and discovery from both sides of this
-comparison. [ADR 0008](0008-live-service-catalog.md#validation-and-rejection-criteria)
-defines a separate, future replay of synthetic reports. Its questions about
-dependency attribution, stale leases and replica eligibility require their
-own evidence. Passing the local handoff tests cannot validate those claims.
+comparison. Review synthetic examples independently of runtime work. For a
+future local projection, compare a failed creation, a job with no Interface,
+two replicas and a replacement against the reconciled evidence. Disconnect
+the reader and verify the same execution trace.
+
+For a multi-host replay, cover the [catalog cases](0008-live-service-catalog.md#validation-and-rejection-criteria)
+and the [consumer cases](0009-consumer-reachability-and-impact.md#validation-and-rejection-criteria).
+Simulate draining B. Expect reduced redundancy for A, a blocked payment
+operation for D and an unknown outcome for E. Test lease expiry, duplicate
+updates, gaps and address reuse separately. Using real hosts or traffic
+would require another scope and safety review.
 
 ## Alternatives and consequences
 
