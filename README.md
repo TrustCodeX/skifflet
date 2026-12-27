@@ -5,11 +5,13 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Design stage** · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+**Stage 0** · [Experiment](experiments/stage0/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
-This repository contains the design only. There is no executable, release
-or performance result yet. The [project site](https://skifflet.com/) uses
-simulated data to illustrate the design.
+The first [Linux supervision trial](experiments/stage0/results/README.md)
+recovered immediate exits 0 and 42 after systemd collected the transient
+services. It used a fixed Linux process on one Debian VM. OCI integration,
+controller recovery and performance remain untested. There is no engine
+release. The [project site](https://skifflet.com/) uses simulated catalog data.
 
 ## One service across several hosts
 
@@ -46,7 +48,7 @@ supervision to systemd. The controller could then go offline without owning
 a pipe or a child process that the workload needs. The dotted line is the
 central hypothesis.
 
-## A recovery test
+## A future controller recovery test
 
 Start a short job. Stop the controller. Let the job exit with code 42.
 Bring the controller back after the transient service has disappeared.
@@ -61,9 +63,10 @@ Read [the supervision proposal](docs/adr/0004-supervision.md), follow
 
 ## Scope
 
-The proposed tests start on one [disposable Linux VM](docs/adr/0010-host-compatibility.md).
-First check the [supervision handoff](docs/adr/0011-process-ownership-and-lifecycle.md)
-with a controlled Linux process. Then repeat it with a prepared OCI bundle.
+The [evaluation plan](docs/adr/0007-evaluation.md) starts on one
+[disposable Linux VM](docs/adr/0010-host-compatibility.md). Stage 0 checks the
+[supervision handoff](docs/adr/0011-process-ownership-and-lifecycle.md)
+with a controlled Linux process. Stage 1 would repeat it with a prepared OCI bundle.
 Registries, image builds, networking between containers and orchestration
 stay outside the experiment. The shared catalog has a separate
 [validation plan](docs/adr/0008-live-service-catalog.md#validation-and-rejection-criteria).
