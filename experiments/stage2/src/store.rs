@@ -30,6 +30,10 @@ pub struct Binding {
 
 pub struct Store(Connection);
 impl Store {
+    pub fn into_connection(self) -> Connection {
+        self.0
+    }
+
     pub fn open(path: &Path, new: bool, intent: &Intent) -> Result<Self> {
         if new {
             File::create_new(path)?.sync_all()?;

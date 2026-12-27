@@ -1,6 +1,5 @@
 //! Privileged, local-only experiment for one known OCI bundle.
-mod host;
-mod store;
+use skifflet_stage2::{host, store};
 
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};

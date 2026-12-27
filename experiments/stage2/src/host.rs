@@ -80,6 +80,14 @@ pub fn enumerate(expected: Option<&str>) -> Result<()> {
 }
 
 pub fn launch(intent: &Intent) -> Result<()> {
+    launch_fixture(intent, "term")
+}
+
+pub fn launch_fixture(intent: &Intent, case: &str) -> Result<()> {
+    ensure!(
+        matches!(case, "term" | "exit0" | "exit42"),
+        "unsupported fixture"
+    );
     let mut cmd = Command::new("/usr/bin/systemd-run");
     cmd.args([
         "--no-block",
@@ -94,7 +102,9 @@ pub fn launch(intent: &Intent) -> Result<()> {
     ))
     .arg("-E")
     .arg(format!("STAGE1_ID={}", intent.invocation))
-    .args(["-E", "STAGE1_CASE=term", "-E"])
+    .arg("-E")
+    .arg(format!("STAGE1_CASE={case}"))
+    .arg("-E")
     .arg(format!("STAGE1_FIXTURE={}", intent.fixture))
     .arg("-p")
     .arg(format!(
