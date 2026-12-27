@@ -52,7 +52,7 @@ view. The local model requires no central database or discovery protocol.
 | --- | --- | --- | --- |
 | What is intended? | Service owner | Provided interfaces, required and optional dependencies, environment, fallback behavior | Until the declaration changes |
 | What is present? | Host reporter | Instance, invocation, host, network scope, address, version, readiness and drain state | Renewable lease per instance |
-| What communicated? | Telemetry source | Caller, target, protocol, observation window, attempts, outcomes and attribution quality | Bounded window and retained history |
+| What communicated? | Telemetry source | Caller and network scope, target, path, protocol, observation window, attempts, outcomes and attribution quality | Bounded window and retained history |
 
 ### Identify a service independently of its address
 
@@ -148,14 +148,12 @@ adapter could publish ready, reachable endpoints through a local cache or an
 existing registry. It would need a separate decision on expiry, authorization,
 network reachability, client retries and fallback when the registry is offline.
 
-For a proposed drain, remove the affected instances from a hypothetical view.
-Count distinct remaining Instances with a fresh report, a ready Interface,
-no drain in progress and a reachable endpoint on the consumer's network.
-Report unknown coverage separately. Zero eligible Instances with incomplete
-coverage does not prove an outage. Report potential impact by operation,
-including alternate paths. A remaining replica alone does not prove enough
-capacity. Exclude build-time dependencies from runtime impact. Keep
-observed-only candidates separate from declared paths.
+The catalog supplies a snapshot of contracts, placements and observations.
+[ADR 0009](0009-consumer-reachability-and-impact.md) proposes how to interpret
+that snapshot for each caller and operation. A host reports readiness for
+an Interface. A caller may still have no usable path to it. Keep that
+distinction when comparing a proposed drain with the current state. An
+impact assessment must never change a lease, a route or a running workload.
 
 ## Alternatives and consequences
 

@@ -14,6 +14,7 @@ would change the decision. The first record establishes the process.
 | [0006](0006-isolation.md) | What must be isolated before a workload can run? | Proposed |
 | [0007](0007-evaluation.md) | Which failures rule out the design, and how should we measure cost? | Proposed |
 | [0008](0008-live-service-catalog.md) | How can a live service catalog correlate contracts, running instances and observed calls across hosts? | Proposed |
+| [0009](0009-consumer-reachability-and-impact.md) | Which callers can reach a service, and which operations would a change affect? | Proposed |
 
 ## Review order
 
@@ -25,6 +26,9 @@ would change the decision. The first record establishes the process.
    the proposed single-host design.
 3. Return to [ADR 0008](0008-live-service-catalog.md) for the optional
    multi-host view. Review its evidence rules separately from the local tests.
+4. Walk through the [drain example in ADR 0009](0009-consumer-reachability-and-impact.md#worked-example).
+   Check which callers retain a path, which lose their last path and where
+   the evidence is incomplete.
 
 Use the [ADR template](template.md) for new decisions. Keep evidence and
 links to superseding decisions in the relevant record.

@@ -8,7 +8,8 @@ The name comes from *skiff*, a small, light boat.
 **Design stage** · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
 This repository contains the design only. There is no executable, release
-or performance result yet. The planned project site is `skifflet.com`.
+or performance result yet. The [project site](https://skifflet.com/) uses
+simulated data to illustrate the design.
 
 ## One service across several hosts
 
@@ -19,10 +20,15 @@ Draining one host changes the available replicas while the contract stays
 the same.
 
 The [live service catalog proposal](docs/adr/0008-live-service-catalog.md)
-combines declarations, host reports and observed calls. Operators could
-inspect which consumers might be affected and where evidence is missing.
-The engine would use the same identities on a single offline host. Sharing
-that information across hosts remains optional.
+combines declarations, host reports and observed calls. The engine would
+use the same identities on a single offline host. Sharing that information
+across hosts remains optional.
+
+Can every checkout replica reach the remaining payment provider? In the
+[impact analysis example](docs/adr/0009-consumer-reachability-and-impact.md#worked-example),
+one caller keeps a working path, another loses its only path and a third
+has stale evidence. The catalog would explain the risk for each operation
+without changing how requests are routed.
 
 ## The proposed startup path
 
