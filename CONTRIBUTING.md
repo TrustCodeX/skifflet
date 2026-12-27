@@ -26,6 +26,7 @@ copy the [template](docs/adr/template.md), choose the next unused four-digit
 number and add the proposal to the index. Check that relative links resolve
 from the file containing them and that the index agrees with each status.
 
-Keep design review and implementation in separate pull requests. The first
-experiment is still awaiting a scope decision. There is no build or test
-command at this stage.
+Keep design review and implementation in separate pull requests. The
+[stage 0 instructions](experiments/stage0/README.md) cover the Rust build,
+unprivileged audit tests and the privileged trial on a disposable VM. Keep
+raw host records private. A passing stage does not authorize the next one.
