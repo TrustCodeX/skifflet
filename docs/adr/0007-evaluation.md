@@ -15,8 +15,11 @@ Use the [reference guest](0010-host-compatibility.md) and enforce
 [ADR 0006](0006-isolation.md) from the first process onward. Require
 [maintainer approval](0001-record-decisions-first.md) of scope and safety
 before implementation. Publish fixture definitions, environment, sanitized
-observations, failure counts and limitations with any future result.
-No experiment has run yet.
+observations, failure counts and limitations with each result. The
+[Linux process](../../experiments/stage0/results/README.md) and
+[OCI handoff](../../experiments/stage1/results/README.md) reports cover
+one guest. Keep the interrupted direct-stop series, revised series and
+forced overlaps separate when evaluating [ADR 0011](0011-process-ownership-and-lifecycle.md#outcome).
 
 ### Advance one question at a time
 
@@ -76,6 +79,24 @@ Require zero lost results when storage and the manager are available.
 Only a fault designed to remove evidence may expect an unknown outcome.
 Losing the association between an exit result and its Instance also rejects
 the handoff. A Service name alone cannot disambiguate concurrent replicas.
+
+### Regression tests for the OCI handoff
+
+Before generalizing the two stage 1 findings, test both sides of each race.
+
+- [Stop during startup](0011-process-ownership-and-lifecycle.md#stop-during-oci-startup) —
+  Hold release until cancellation wins and prove that user code never runs,
+  even after a delayed release request. Then let release win and stop before
+  and after handler installation. Vary handler timing and the observer
+  independently. Check the expected exit and both streams separately.
+  Count a timeout as a failure when a handled stop was required.
+- [Launcher loss](0011-process-ownership-and-lifecycle.md#launcher-loss-before-oci-start) —
+  With the controller offline, kill the launcher after transfer and before
+  release. Require bounded teardown without a whole-service lifetime cap.
+  Lose the start acknowledgement in a second run and let a healthy workload
+  outlive the startup deadline. Deliver a late timeout after replacement.
+  Reject a stranded init, a duplicate start or a signal to either healthy
+  process.
 
 ### Stage 5 · Measure the whole host
 

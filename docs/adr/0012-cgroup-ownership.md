@@ -92,4 +92,8 @@ missing required results or leaked resources.
 
 ## Outcome
 
-Open for review. Neither the layout nor the resource budgets have been tested.
+Open for review. The [revised OCI series](../../experiments/stage1/results/README.md#what-changed)
+checked workload placement and limits. All 811 result writers ran in
+`.control`, including after the [pre-start timeout](0011-process-ownership-and-lifecycle.md#launcher-loss-before-oci-start).
+Whether teardown retains enough capacity under exhaustion and whether
+every attempted write stays within the delegation boundary remain open.

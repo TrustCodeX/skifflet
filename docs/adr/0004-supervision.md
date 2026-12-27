@@ -50,10 +50,11 @@ restart or stop relationship implicitly.
    [sd_notify](https://man7.org/linux/man-pages/man3/sd_notify.3.html)
    and `MAINPIDFD=1` on hosts that support it. Verify manager acceptance of
    the intended process. A successful message send alone is insufficient.
-4. Coordinate start, launcher exit and reparenting. Demonstrate that systemd
-   can observe the actual exit, including an exit before the launcher returns.
-   Treat manager readiness and application readiness as separate events.
-   Restrict notification authority to the trusted startup path.
+4. Verify host PPID 1 before release and preserve the actual exit even if
+   init exits before the launcher returns. Restrict notification authority
+   to the trusted startup path. A confirmed handoff establishes supervision.
+   OCI release, application exec, signal handling and Interface readiness
+   each need their own evidence.
 5. Send stdout and stderr directly to the
    [journal](https://man7.org/linux/man-pages/man8/systemd-journald.service.8.html)
    through inherited descriptors. Verify both streams after detachment.
@@ -65,10 +66,12 @@ restart or stop relationship implicitly.
 
 - Can the library cooperate with [cgroup delegation](https://systemd.io/CGROUP_DELEGATION/)
   without creating a second owner or moving the workload outside its unit?
-- Which launch ordering gives the manager both a stable process identity and
-  an observable child exit? A pidfd alone cannot establish parentage.
-- What happens if the launcher dies after creation but before start, or
-  after start but before confirming the handoff?
+- How should the launcher and manager serialize a [stop racing OCI start](0011-process-ownership-and-lifecycle.md#stop-during-oci-startup)
+  for a workload with unknown signal behavior? The stage 1 observer relied
+  on a known executable and a cooperative fixture.
+- Who bounds the [wait after handoff](0011-process-ownership-and-lifecycle.md#launcher-loss-before-oci-start)
+  if the launcher dies and the controller is offline? The solution must
+  allow a healthy service to run indefinitely without a resident shim.
 - Can the launcher exit while preserving both log streams and excluding
   control descriptors from the workload?
 
