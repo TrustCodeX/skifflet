@@ -1,8 +1,23 @@
 # Skifflet website
 
-The [project site](https://skifflet.com/) explains the proposed design. The
-catalog scenarios use fictional data in the browser. They make no calls to a
-runtime, catalog or telemetry service.
+The [project site](https://skifflet.com/) explains the proposed design. Both
+examples use fictional data in the browser. They make no calls to a runtime,
+catalog or telemetry service.
+
+## Explore the examples
+
+- The [service catalog](https://skifflet.com/#catalog) illustrates ADR 0008.
+  Compare a planned drain, failed checks and expired host reports from A.
+- The [impact simulation](https://skifflet.com/#impact) illustrates
+  [ADR 0009](https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0009-consumer-reachability-and-impact.md#worked-example).
+  Pick a proposed drain, select a checkout caller and compare its routes
+  before and after the change. Change the evidence for E to see how a
+  successful call or an explicit denial changes the prediction.
+
+The examples are independent. Reset the impact simulation to reproduce the
+worked example. Draining B leaves A with C, blocks D and leaves E uncertain.
+With B already draining, taking C out of service blocks A while D was
+already blocked. The control changes only the illustration.
 
 ## Preview
 

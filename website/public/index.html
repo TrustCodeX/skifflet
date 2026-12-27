@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Skifflet — A lighter way to run Linux containers</title>
-  <meta name="description" content="Explore the design of Skifflet, an open source Rust container engine for Linux with systemd supervision and a proposed live service catalog.">
+  <meta name="description" content="Explore Skifflet’s proposed Rust container engine for Linux. Simulate a host drain and see which callers can still reach a service during maintenance.">
   <meta name="theme-color" content="#fbf9f2">
   <link rel="canonical" href="https://skifflet.com/">
   <meta property="og:title" content="Skifflet — A lighter way to run Linux containers">
-  <meta property="og:description" content="Explore the open design for a Rust engine that keeps service identity intact across restarts and hosts.">
+  <meta property="og:description" content="Three callers, two payment replicas and one maintenance window. Explore Skifflet’s design for a live service catalog and simulate the impact of a host drain.">
   <meta property="og:url" content="https://skifflet.com/">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://skifflet.com/social.png">
@@ -16,7 +16,9 @@
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/impact.css">
   <script defer src="/catalog.js"></script>
+  <script defer src="/impact.js"></script>
 </head>
 <body id="top">
   <a href="#main" class="skip">Skip to content</a>
@@ -24,7 +26,8 @@
     <div class="wrap nav">
       <a class="brand" href="#top"><img src="/mark.svg" alt="" width="40" height="40">Skifflet</a>
       <nav aria-label="Main">
-        <a href="#design">Architecture</a><a href="#catalog">Service catalog</a><a href="#decisions">Decisions</a>
+        <a href="#design">Architecture</a><a href="#catalog"><span>Service </span>catalog</a>
+        <a href="#impact">Impact<span> analysis</span></a><a href="#decisions">Decisions</a>
       </nav>
       <a class="github" href="https://github.com/TrustCodeX/skifflet">
         <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="currentColor" d="M12 .7a11.5 11.5 0 0 0-3.64 22.41c.57.1.78-.25.78-.55v-2.14c-3.18.69-3.86-1.35-3.86-1.35-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.95.1-.74.4-1.25.74-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.98 10.98 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.42.36.78 1.06.78 2.14v3.14c0 .31.21.66.79.55A11.5 11.5 0 0 0 12 .7Z"/></svg>
@@ -37,9 +40,9 @@
       <div class="copy">
         <div class="eyebrow stage">Open source <i></i> Design stage</div>
         <h1>A lighter way to<br>run containers<span>.</span></h1>
-        <p>Skifflet is a proposed Rust engine for Linux containers. Its design pairs systemd supervision with a live map of how services depend on each other.</p>
+        <p>Skifflet is a proposed Rust engine for Linux containers. Its design pairs systemd supervision with a live service catalog to show who could lose access during maintenance.</p>
         <div class="actions">
-          <a class="primary" href="#catalog">Explore the catalog <span aria-hidden="true">↓</span></a>
+          <a class="primary" href="#impact">Simulate a drain <span aria-hidden="true">↓</span></a>
           <a class="secondary" href="#design">See the design <span aria-hidden="true">→</span></a>
         </div>
       </div>
@@ -51,27 +54,27 @@
         <svg viewBox="0 0 40 40" aria-hidden="true"><path d="m5 12 15-8 15 8v17l-15 8-15-8ZM5 12l15 8 15-8M20 20v17"/><path class="accent" d="m12 8 16 8v8"/></svg>
         <h2>One launch, one handoff</h2>
         <p>A Rust launcher would start an OCI workload with Youki’s libcontainer and exit. Systemd would supervise it without containerd or a resident shim.</p>
-        <a href="https://github.com/TrustCodeX/skifflet/blob/0031cb8899e247c82db9b9a0d2a4a0fe265a396e/docs/adr/0003-runtime-boundary.md">Runtime design <span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0003-runtime-boundary.md">Runtime design <span>↗</span></a>
       </article>
       <article>
         <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M6 18a14 14 0 1 1 4 12M6 7v11h11"/><path class="accent" d="m14 22 5 5 9-12"/></svg>
         <h2>Recovery by identity</h2>
         <p>If the engine goes offline, a job should keep running. When it returns, the engine should recover the exact exit code and logs without starting a duplicate.</p>
-        <a href="https://github.com/TrustCodeX/skifflet/blob/0031cb8899e247c82db9b9a0d2a4a0fe265a396e/docs/adr/0005-recovery.md">Recovery plan <span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0005-recovery.md">Recovery plan <span>↗</span></a>
       </article>
       <article>
         <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 13v7M8 27v-7h24v7M3 27h10v9H3zM27 27h10v9H27z"/><path class="accent" d="M14 3h12v10H14z"/></svg>
         <h2>A living service catalog</h2>
-        <p>Trace a service across hosts. Compare what its owner declared with running instances and observed calls, even as replicas move.</p>
-        <a href="#catalog">Try a scenario <span>↓</span></a>
+        <p>Compare declared dependencies with running instances and observed calls. See why a healthy replica can still be out of reach for one caller.</p>
+        <a href="#catalog">Explore the catalog <span>↓</span></a>
       </article>
     </section>
 
     <section class="night" id="catalog">
       <div class="wrap">
         <div class="eyebrow">Live service catalog <i></i> ADR 0008</div>
-        <h2>Can we take a host offline?</h2>
-        <p class="lead">Checkout needs the charge interface to place an order. Two payment replicas serve it. See how a maintenance window, a failed check or a gap in reporting changes what an operator can conclude.</p>
+        <h2>What does checkout depend on?</h2>
+        <p class="lead">Checkout on host A needs payments to place an order. It can bypass the cache. A third call appears in traces alone. Change the host reports to see what this caller can rely on.</p>
         <div class="demo">
           <div class="toolbar">
             <span class="eyebrow">Simulated data</span>
@@ -95,7 +98,97 @@
             <p id="reason">Both hosts report a ready charge interface reachable from checkout.</p>
           </div>
         </div>
-        <div class="after"><p>The proposed catalog stays out of the request path. A lost report must never trigger a restart.</p><a href="https://github.com/TrustCodeX/skifflet/blob/0031cb8899e247c82db9b9a0d2a4a0fe265a396e/docs/adr/0008-live-service-catalog.md">Read the catalog proposal <span>↗</span></a></div>
+        <div class="after"><p>The proposed catalog stays out of the request path. A lost report must never trigger a restart.</p><a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0008-live-service-catalog.md">Read the catalog proposal <span>↗</span></a></div>
+      </div>
+    </section>
+    <section class="wrap impact" id="impact" aria-labelledby="impact-title">
+      <div class="eyebrow">Impact analysis <i></i> ADR 0009</div>
+      <h2 id="impact-title">Who can still place an order<span>?</span></h2>
+      <p class="lead">Three checkout replicas call <code>payments.charge</code>. Both payment hosts are healthy, but each caller has different routes. Simulate a drain to see who can still send new orders.</p>
+
+      <form class="simulator" id="simulation" hidden>
+        <div class="plan-bar">
+          <div class="plans">
+            <strong id="change-label">Proposed change</strong>
+            <div class="switches" role="group" aria-labelledby="change-label">
+              <label><input type="radio" name="plan" value="B" checked><span>Drain B</span></label>
+              <label><input type="radio" name="plan" value="C"><span>Drain C</span></label>
+              <label><input type="radio" name="plan" value="next"><span>C after B</span></label>
+            </div>
+          </div>
+          <label class="evidence">Evidence for E → C
+            <select name="evidence">
+              <option value="expired">Check expired</option>
+              <option value="confirmed">Call succeeded</option>
+              <option value="denied">Policy denied</option>
+            </select>
+          </label>
+          <button type="reset" class="reset"><span aria-hidden="true">↺</span> Reset</button>
+        </div>
+
+        <div class="assessment">
+          <div class="comparison">
+            <div class="eyebrow">Simulated data <i></i> New orders</div>
+            <h3 id="change-title">Drain host B</h3>
+            <p id="change-description"></p>
+            <table aria-label="Payment routes before and after the proposed drain">
+              <thead><tr><th scope="col">Caller</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Impact</th></tr></thead>
+              <tbody>
+                <tr data-caller="A">
+                  <th scope="row"><button type="button" aria-pressed="false" aria-controls="path-view">Host A</button></th>
+                  <td></td><td></td><td><span></span></td>
+                </tr>
+                <tr data-caller="D">
+                  <th scope="row"><button type="button" aria-pressed="true" aria-controls="path-view">Host D</button></th>
+                  <td></td><td></td><td><span></span></td>
+                </tr>
+                <tr data-caller="E">
+                  <th scope="row"><button type="button" aria-pressed="false" aria-controls="path-view">Host E</button></th>
+                  <td></td><td></td><td><span></span></td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="key">Select a caller to inspect its routes. <b>C?</b> means the last check expired.</p>
+          </div>
+
+          <div class="path-view" id="path-view">
+            <div class="path-bar">
+              <div class="eyebrow" id="phase-label">Call path</div>
+              <div class="switches" role="group" aria-labelledby="phase-label">
+                <label><input type="radio" name="phase" value="before"><span>Before</span></label>
+                <label><input type="radio" name="phase" value="after" checked><span>After</span></label>
+              </div>
+            </div>
+            <div class="routes">
+              <div class="source">
+                <small id="source-host"></small>
+                <strong>Checkout</strong>
+                <code>place_order</code>
+              </div>
+              <div class="route" data-target="B">
+                <svg viewBox="0 0 100 60" preserveAspectRatio="none" aria-hidden="true">
+                  <path d="M0 60H20Q40 60 40 40V20Q40 0 60 0H100"/>
+                </svg>
+                <div><strong>Payments · B</strong><span></span></div>
+              </div>
+              <div class="route" data-target="C">
+                <svg viewBox="0 0 100 60" preserveAspectRatio="none" aria-hidden="true">
+                  <path d="M0 0H20Q40 0 40 20V40Q40 60 60 60H100"/>
+                </svg>
+                <div><strong>Payments · C</strong><span></span></div>
+              </div>
+            </div>
+            <div class="explanation" role="status" aria-atomic="true">
+              <strong id="verdict"></strong>
+              <p id="rationale"></p>
+            </div>
+          </div>
+        </div>
+      </form>
+      <noscript><p>With B draining, A retains a route to C, D loses its only route and E’s evidence has expired. Enable JavaScript to compare scenarios.</p></noscript>
+      <div class="after">
+        <p>Predictions apply to new orders. Existing calls can finish. This simulation runs entirely in your browser.</p>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0009-consumer-reachability-and-impact.md#worked-example">Read the worked example <span>↗</span></a>
       </div>
     </section>
     <section class="wrap decisions" id="decisions">
@@ -103,13 +196,14 @@
         <div class="eyebrow">Open design</div>
         <h2>Decisions before code<span>.</span></h2>
         <p>Skifflet is still in design. There’s no binary or benchmark yet. Each architecture decision record explains a choice, its alternatives and what would change our minds.</p>
-        <a class="primary" href="https://github.com/TrustCodeX/skifflet/tree/0031cb8899e247c82db9b9a0d2a4a0fe265a396e/docs/adr">All eight records <span>↗</span></a>
+        <a class="primary" href="https://github.com/TrustCodeX/skifflet/tree/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr">All nine records <span>↗</span></a>
       </div>
       <div class="reading">
-        <a href="https://github.com/TrustCodeX/skifflet/blob/0031cb8899e247c82db9b9a0d2a4a0fe265a396e/docs/adr/0002-workload-boundary.md"><code>0002</code>One Linux host, one OCI bundle<span>↗</span></a>
-        <a href="https://github.com/TrustCodeX/skifflet/blob/0031cb8899e247c82db9b9a0d2a4a0fe265a396e/docs/adr/0004-supervision.md"><code>0004</code>Supervision without a resident shim<span>↗</span></a>
-        <a href="https://github.com/TrustCodeX/skifflet/blob/0031cb8899e247c82db9b9a0d2a4a0fe265a396e/docs/adr/0007-evaluation.md"><code>0007</code>Testing the handoff before measuring cost<span>↗</span></a>
-        <a href="https://github.com/TrustCodeX/skifflet/blob/0031cb8899e247c82db9b9a0d2a4a0fe265a396e/docs/adr/0008-live-service-catalog.md"><code>0008</code>Service contracts and observed calls<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0002-workload-boundary.md"><code>0002</code>One Linux host, one OCI bundle<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0004-supervision.md"><code>0004</code>Supervision without a resident shim<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0007-evaluation.md"><code>0007</code>Testing the handoff before measuring cost<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0008-live-service-catalog.md"><code>0008</code>Service contracts and observed calls<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0009-consumer-reachability-and-impact.md"><code>0009</code>Reachability and impact by caller<span>↗</span></a>
       </div>
     </section>
   </main>
