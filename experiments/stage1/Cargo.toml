@@ -5,6 +5,9 @@ edition = "2021"
 license = "Apache-2.0"
 publish = false
 
+[features]
+stage4 = []
+
 [dependencies]
 libc = "0.2"
 libcontainer = { version = "=0.9.0", default-features = false, features = ["v2", "libseccomp"] }

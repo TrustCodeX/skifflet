@@ -5,7 +5,7 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Stage 3** · [Exit recovery](experiments/stage3/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+**Stage 4** · [Isolation and limits](experiments/stage4/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
 The [Linux process trial](experiments/stage0/results/README.md) recovered
 short-job exits after systemd collected the transient services. The
@@ -71,6 +71,19 @@ Read [the supervision proposal](docs/adr/0004-supervision.md), follow
 [the recovery path](docs/adr/0005-recovery.md), then review
 [the failure tests and measurement plan](docs/adr/0007-evaluation.md).
 
+## What happens when a service runs out of resources?
+
+In [stage 4](experiments/stage4/results/README.md), one OCI workload
+exhausted its 32-task budget and ignored SIGTERM. Another hit its 64 MiB
+memory limit. In both cases systemd reported a kill. The exit hook ran
+outside the exhausted workload and recorded the counters needed to tell
+the two cases apart. In each of the five rounds a neighboring service
+kept writing consecutive messages to both streams.
+
+After a guest reboot, the driver preserved the exit of a service that
+stopped during shutdown. An attempt interrupted before submission had
+no exit to report. Neither attempt triggered a replacement.
+
 ## Scope
 
 The [evaluation plan](docs/adr/0007-evaluation.md) starts on one
@@ -79,6 +92,7 @@ The [evaluation plan](docs/adr/0007-evaluation.md) starts on one
 with a controlled Linux process. Stage 1 uses a prepared OCI bundle.
 Stage 2 introduces a local Rust controller and SQLite state for one replica.
 Stage 3 follows short jobs through exit, result import and cleanup.
+Stage 4 tests isolation, resource exhaustion and guest reboot.
 Registries, image builds, networking between containers and orchestration
 stay outside the experiment. The shared catalog has a separate
 [validation plan](docs/adr/0008-live-service-catalog.md#validation-and-rejection-criteria).
