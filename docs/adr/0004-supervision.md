@@ -62,18 +62,20 @@ restart or stop relationship implicitly.
 6. Have the manager trigger bounded result capture and cleanup on termination.
    See [ADR 0005](0005-recovery.md) for missing results and retries.
 
-## Open questions
+## Evidence and open questions
 
-- Can the library cooperate with [cgroup delegation](https://systemd.io/CGROUP_DELEGATION/)
-  without creating a second owner or moving the workload outside its unit?
-- How should the launcher and manager serialize a [stop racing OCI start](0011-process-ownership-and-lifecycle.md#stop-during-oci-startup)
-  for a workload with unknown signal behavior? The stage 1 observer relied
-  on a known executable and a cooperative fixture.
-- Who bounds the [wait after handoff](0011-process-ownership-and-lifecycle.md#launcher-loss-before-oci-start)
-  if the launcher dies and the controller is offline? The solution must
-  allow a healthy service to run indefinitely without a resident shim.
-- Can the launcher exit while preserving both log streams and excluding
-  control descriptors from the workload?
+The [process series](../../experiments/stage0/results/README.md) passed
+811 trials. The [revised OCI series](0011-process-ownership-and-lifecycle.md#outcome)
+verified 609 handoffs. In [stage 2](../../experiments/stage2/results/README.md),
+100 graceful and 100 forced controller recoveries preserved the running
+process and both numbered streams. The [cost trial](../../experiments/stage5/results/README.md)
+found no resident Skifflet shim at 100 sleeping jobs.
+
+The OCI stop observer relied on a cooperative fixture. The startup timeout
+ceased to apply after handoff. [ADR 0021](0021-startup-cancellation-and-deadline.md)
+proposes a separate deadline and a cancellation policy. Check both against
+the [delegation boundary](0012-cgroup-ownership.md) before generalizing
+these results.
 
 ## Alternatives and consequences
 
@@ -85,4 +87,4 @@ trades portability for reuse of the host service manager.
 Reject this proposal if any required exit result is ambiguous in a supported
 case, if a controller restart interrupts a workload, or if reliable I/O needs
 a resident helper. Revisit the monitor alternative explicitly before expanding
-the scope. No outcome is assumed in advance.
+the scope.

@@ -65,5 +65,8 @@ contents and generated binaries out of the repository.
 
 ## Outcome
 
-Open for review. Evidence for this one manifest cannot qualify other images
-or a general registry implementation.
+Open for review. The [two boots](../../experiments/macos/results/hello-world.md)
+used an anonymous pull and verified cached bytes, respectively. Both
+returned exit 0 and the same greeting. This evidence covers one manifest
+and command. [ADR 0017](0017-macos-image-commands.md) treats other
+images and operator arguments separately.

@@ -64,5 +64,8 @@ or bypass of apk trust checks.
 
 ## Outcome
 
-Open for review. The trial is limited to the reviewed shell on Apple
-silicon. It does not qualify unrestricted networking or untrusted images.
+Open for review. The [package trial](../../experiments/macos/results/egress.md)
+installed curl, fetched the test page and rejected unlisted requests.
+A new session had no installed curl. Only the base image was pinned.
+The observed package versions can change. This exception grants no
+network access to the [Linux alpha](0024-alpha-release-criteria.md).

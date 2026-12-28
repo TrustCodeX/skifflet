@@ -27,6 +27,7 @@ outside all workload mounts. The following are logical records.
 | Workload | Stable replica ID, Service key, desired state and generation. Serialize mutations per replica. |
 | Invocation | Unique attempt ID, request key, revision, bundle digest, boot ID, deterministic unit, reserved Instance ID and requested action. |
 | Creation | One confirmed binding of Instance to invocation, manager invocation ID, host process start time, PID and cgroup. Only this binding exposes an Instance. |
+| Startup decision | One immutable release or cancellation claim for the invocation. Preserve the original boot-relative deadline separately from execution evidence. |
 | Lifecycle event | Invocation, source, unique event key and observation time. Preserve source order and boot identity. |
 | Exit result | At most one canonical result per invocation, with attribution, code or signal when available and a link to creation if confirmed. |
 | Cleanup | Pending, in progress or complete, with owned resources and the last error. Preserve the exit result across retries. |
@@ -35,6 +36,9 @@ Commit intent before asking the manager to start anything. Scope a client
 request key to the local caller and workload. An identical retry returns
 the existing attempt. Reject reuse with changed input. A deliberate new run
 requires a fresh key and a resolved previous attempt for that replica.
+Keep [mutation receipts](0022-local-api-and-cli.md#identify-the-target-and-the-retry)
+through cleanup. A receipt acknowledges intent. Only the canonical result
+can establish an observed exit.
 
 Track observed progress from requested through creating, created, starting,
 running, stopping and exited. A fast exit may skip an observed running state.
@@ -102,6 +106,10 @@ cleanup that changes another attempt.
 
 ## Outcome
 
-Open for review. The storage choice and failure guarantees await evidence.
-The first handoff trials can inspect the files directly before evaluating
-the controller's database.
+Open for review. [Stage 3](../../experiments/stage3/results/README.md)
+recovered all 200 results with a separate database per trial. Two additional
+conflicting results entered quarantine. Withholding an evidence file
+tested absence during import. Actual storage exhaustion remains open.
+The [stage 4 reboot](../../experiments/stage4/results/README.md#controlled-shutdown-and-reboot)
+used a standalone driver. Repeat these cases with the
+[integrated ledger](0020-integrated-rust-engine.md).

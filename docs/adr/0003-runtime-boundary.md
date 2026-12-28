@@ -53,8 +53,11 @@ and dumpability. We want those effects confined to a single launch. The
 also performs executable protection outside the library. The launcher must
 account for this before executing any workload.
 
-These links identify a source revision for review. Dependency selection and
-an audit of the selected revision remain open.
+The [stage 1 launcher](../../experiments/stage1/src/main.rs) embedded
+`libcontainer` 0.9.0. The [recorded build](../../experiments/stage1/results/README.md#environment-and-reproducibility)
+identifies the tested inputs. Repeat the CLI protection comparison and
+dependency review for the [integrated engine](0020-integrated-rust-engine.md)
+and each change to the selected revision or feature set.
 
 ## Alternatives and consequences
 

@@ -33,11 +33,12 @@ drain the host, reroute calls, authorize access or restart a replica.
 ### Preserve the same host behavior in each mode
 
 - **Standalone** — Default. Store the Service contract, invocation and
-  Instance locally. Require no listener, exporter, collector or remote
-  credentials. Keep this mode for the initial host evaluation.
+  Instance locally. Require no network listener, exporter, collector or
+  remote credentials. The proposed [local control socket](0022-local-api-and-cli.md)
+  is private to the guest operator.
 - **Connected** — Opt in to reporting after separate review. Use a bounded,
-  asynchronous reader of committed observations. Share a controller process
-  only if an exporter failure cannot obstruct local work.
+  asynchronous reader of committed observations. Keep the reader in a
+  separate process for the first [integrated engine](0020-integrated-rust-engine.md).
 - **Managed** — Reserve for a separate decision. A future control endpoint
   needs an authority model, authentication, conflict handling, audit and
   disconnected behavior. Enabling observation grants no such access.
@@ -79,5 +80,9 @@ acknowledgement, unauthorized write, unbounded backlog or false certainty.
 
 ## Outcome
 
-Open for review. Remote control, discovery and automatic maintenance remain
-outside the proposed experiment.
+Open for review. [Stage 6](../../experiments/stage6/results/README.md)
+preserved the same lifecycle outcomes across four reader conditions,
+including an undrained pipe. The [stage 7 replay](../../experiments/stage7/results/README.md)
+had no control channel or traffic. The [report contract](0023-versioned-catalog-reports.md)
+must preserve this separation during integration. Remote control,
+discovery and automatic maintenance remain outside the proposal.

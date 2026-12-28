@@ -25,6 +25,30 @@ would change the decision. The first record establishes the process.
 | [0017](0017-macos-image-commands.md) | Can Alpine and BusyBox run operator commands in the offline Mac guest? | Proposed |
 | [0018](0018-macos-interactive-shell.md) | Can a local terminal control an Alpine shell inside the disposable Mac guest? | Proposed |
 | [0019](0019-macos-alpine-egress.md) | Can the disposable Alpine shell install curl through a restricted HTTPS gateway? | Proposed |
+| [0020](0020-integrated-rust-engine.md) | Which parts of the Linux engine share code and which require separate processes? | Proposed |
+| [0021](0021-startup-cancellation-and-deadline.md) | Who wins a stop during startup and who bounds the wait if the launcher dies? | Proposed |
+| [0022](0022-local-api-and-cli.md) | How can a local operator safely retry a request and identify its result? | Proposed |
+| [0023](0023-versioned-catalog-reports.md) | How can host reports preserve identity and unknown evidence across revisions? | Proposed |
+| [0024](0024-alpha-release-criteria.md) | What must a Linux developer alpha demonstrate before release? | Proposed |
+
+## Review after the proof of concept
+
+[ADR 0001](0001-record-decisions-first.md) remains the accepted process.
+The table groups the original proposals by what a maintainer can decide
+from the evidence. Each linked outcome records the limits of the trial.
+Approval of a scope, technical acceptance and release approval are separate.
+
+| Records | Evidence for review | Decision still needed |
+| --- | --- | --- |
+| 0002, 0003, 0006, 0010 | [OCI handoff](../../experiments/stage1/results/README.md) and [isolation](../../experiments/stage4/results/README.md) on Debian amd64 | Consider adopting the fixed workload profile and short-lived launcher for this guest. Recheck dependencies for the integrated build. |
+| 0004, 0011, 0012 | [Linux process](../../experiments/stage0/results/README.md), [OCI races](0011-process-ownership-and-lifecycle.md#outcome) and [resource limits](0012-cgroup-ownership.md#outcome) | Keep general supervision open pending [startup cancellation and expiry](0021-startup-cancellation-and-deadline.md). |
+| 0005, 0013 | [Running replica](../../experiments/stage2/results/README.md) and [short jobs](../../experiments/stage3/results/README.md) | Consider adopting invocation identity and independent exit evidence. Verify shared-ledger recovery and the [client contract](0022-local-api-and-cli.md) together. |
+| 0007 | [Five paired rounds](../../experiments/stage5/results/README.md) on one vCPU | Retain the measurement method. Repeat it with the [integrated controller](0020-integrated-rust-engine.md) before generalizing. |
+| 0008, 0009, 0014 | [Local projection](../../experiments/stage6/results/README.md) and [synthetic impact](../../experiments/stage7/results/README.md) | Consider adopting read-only observation and caller-specific answers. Verify the [shared report contract](0023-versioned-catalog-reports.md) before connecting hosts. |
+| 0015–0019 | [Apple silicon results](../../experiments/macos/results/README.md) from separate session profiles | Review each exception independently. Keep Mac features outside the Linux release criteria. |
+
+Start the next design review with the [proposed alpha scope and milestones](0024-alpha-release-criteria.md).
+Stages 8–12 are proposals. No follow-up implementation is part of this review.
 
 ## Stage 1 findings
 
@@ -32,7 +56,8 @@ The [OCI trials](../../experiments/stage1/results/README.md) exposed two
 gaps in startup supervision. ADR 0011 records what happens when
 [stop races startup](0011-process-ownership-and-lifecycle.md#stop-during-oci-startup)
 and when [the launcher dies before OCI start](0011-process-ownership-and-lifecycle.md#launcher-loss-before-oci-start).
-Both policies remain open. [ADR 0007](0007-evaluation.md#regression-tests-for-the-oci-handoff)
+[ADR 0021](0021-startup-cancellation-and-deadline.md) proposes a policy
+for both cases. [ADR 0007](0007-evaluation.md#regression-tests-for-the-oci-handoff)
 lists the regression tests.
 
 ## Review order
