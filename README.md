@@ -5,7 +5,7 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Stage 6** · [Local service catalog](experiments/stage6/results/README.md) · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+**Stage 7** · [Impact by caller](experiments/stage7/results/README.md) · [Local catalog](experiments/stage6/results/README.md) · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
 The [Linux process trial](experiments/stage0/results/README.md) recovered
 short-job exits after systemd collected the transient services. The
@@ -23,6 +23,16 @@ The [local catalog trial](experiments/stage6/results/README.md) followed
 two replicas through replacement on one guest. [Replay the inventory](experiments/stage6/README.md#try-the-recorded-inventory)
 to see which Instance survived. The [project site](https://skifflet.com/)
 shows measured host costs and simulated multi-host scenarios.
+
+Try the [multi-host replay](experiments/stage7/README.md) from the repository
+root with Python 3.11 or later. Draining B leaves checkout A with a path to
+payments, blocks D and leaves E uncertain. Change the route through B to see
+how a shared gateway can also remove A's alternative.
+
+```sh
+python3 -I -B experiments/stage7/replay.py
+python3 -I -B experiments/stage7/replay.py --case gateway --caller A
+```
 
 On Apple silicon, the [local macOS experiment](experiments/macos/README.md)
 boots a disposable ARM64 Linux guest. After a local build, open an
@@ -123,9 +133,10 @@ the experimental Python controller and the Rust launcher. Its results
 apply to one single-vCPU setup.
 [Stage 6](experiments/stage6/README.md) checks a read-only local inventory
 against reconciled execution records with and without a reader.
-Registries, image builds, networking between containers and orchestration
-stay outside the experiment. The shared catalog has a separate
-[validation plan](docs/adr/0008-live-service-catalog.md#validation-and-rejection-criteria).
+[Stage 7](experiments/stage7/results/README.md) evaluates synthetic reports
+for seven hosts at a fixed time. Real multi-host communication, registries,
+image builds, networking between containers and orchestration stay outside
+the Linux experiment.
 The [decision index](docs/adr/README.md) separates project policy from open
 technical questions.
 

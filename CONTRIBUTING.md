@@ -35,6 +35,11 @@ instructions cover Rust builds, unprivileged audit tests and privileged
 trials on a disposable VM. Keep raw host records private. A passing stage
 does not authorize the next one.
 
+For [stage 7](experiments/stage7/README.md), use only synthetic host and
+path evidence. Run the offline tests and compare the generated CSV with
+the recorded matrix. Keep the fixture inputs, caller assumptions and
+expected outcomes reviewable together.
+
 For the separate [Apple silicon trial](experiments/macos/README.md),
 keep the guest isolated and its evidence separate from the amd64 series.
 Commit only source, build instructions and sanitized observations.
