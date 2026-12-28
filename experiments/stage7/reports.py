@@ -27,8 +27,15 @@ class Instance:
     revision: str
     endpoints: tuple[Endpoint, ...]
     ready: frozenset[str]
-    live: bool = True
-    draining: bool = False
+    live: bool | None = True
+    draining: bool | None = False
+
+    def readiness(self, name, now):
+        # The original fixture explicitly declares a complete ready set.
+        return name in self.ready
+
+    def addresses(self, now):
+        return self.endpoints
 
 
 @dataclass(frozen=True)

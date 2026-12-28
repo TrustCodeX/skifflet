@@ -217,7 +217,9 @@ pub struct Engine {
     boot: String,
 }
 
-const DB: &str = "/var/lib/skifflet-stage9/ledger.db";
+#[cfg(feature = "catalog")]
+#[path = "../../stage10/export.rs"]
+mod export;
 const SQL:&str="
 CREATE TABLE IF NOT EXISTS meta(profile TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS attempts(
@@ -243,7 +245,7 @@ fn checkpoint(name: &str) -> Result<()> {
 
 impl Engine {
     pub fn open() -> Result<Self> {
-        let db = Connection::open(DB)?;
+        let db = Connection::open(Path::new(BASE).join("ledger.db"))?;
         db.busy_timeout(Duration::from_millis(80))?;
         db.execute_batch(
             "PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;",
@@ -459,6 +461,13 @@ impl Engine {
                 return Ok(view);
             }
             ["run", name, "--revision", _, "--request", key] => {
+                #[cfg(feature = "catalog")]
+                if !matches!(
+                    *name,
+                    "checkout-a" | "checkout-b" | "job-error" | "setup-failure"
+                ) {
+                    return Ok(rejected());
+                }
                 let mode = match *name {
                     "checkout-a" | "checkout-b" | "checkout-c" => "term",
                     "job-zero" => "exit0",
@@ -529,7 +538,7 @@ impl Engine {
                 [&name],
                 |r| r.get::<_, u64>(0),
             )? > 0
-                || self.active()?.len() >= 8
+                || self.active()?.len() >= if cfg!(feature = "catalog") { 2 } else { 8 }
             {
                 return Ok(conflict());
             }

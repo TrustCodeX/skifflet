@@ -77,6 +77,8 @@ pub fn serve() -> Result<()> {
     if Path::new(SOCK).try_exists()? {
         fs::remove_file(SOCK)?;
     }
+    #[cfg(feature = "catalog")]
+    let mut cursor = crate::catalog::Cursor::new()?;
     let listener = UnixListener::bind(SOCK)?;
     listener.set_nonblocking(true)?;
     loop {
@@ -86,11 +88,19 @@ pub fn serve() -> Result<()> {
         match listener.accept() {
             Ok((mut sock, _)) => {
                 sock.set_write_timeout(Some(Duration::from_millis(150)))?;
-                let mut reply=match request(&mut sock){
-                    Ok(req)=>engine.handle(&req.args).unwrap_or_else(|e|{
-                        eprintln!("request {e:#}");json!({"outcome":"unavailable","reason":"storage or observation unavailable"})
-                    }),
-                    Err(_)=>json!({"outcome":"rejected","reason":"invalid frame or peer"})
+                let mut reply = match request(&mut sock) {
+                    Ok(req) => {
+                        let result = match req.args.as_slice() {
+                            #[cfg(feature = "catalog")]
+                            [op] if op == "catalog-snapshot" => engine.snapshot(&mut cursor),
+                            _ => engine.handle(&req.args),
+                        };
+                        result.unwrap_or_else(|e|{
+                            eprintln!("request {e:#}");
+                            json!({"outcome":"unavailable","reason":"storage or observation unavailable"})
+                        })
+                    }
+                    Err(_) => json!({"outcome":"rejected","reason":"invalid frame or peer"}),
                 };
                 reply["version"] = json!(1);
                 let _ = send(&mut sock, &reply);
@@ -104,6 +114,27 @@ pub fn serve() -> Result<()> {
 }
 
 pub fn client(args: Vec<String>, json_output: bool) -> Result<()> {
+    #[cfg(feature = "catalog")]
+    if crate::catalog::handles(&args) {
+        return crate::catalog::query(args, json_output, || {
+            let mut sock = UnixStream::connect(SOCK)?;
+            sock.set_write_timeout(Some(Duration::from_secs(1)))?;
+            send(
+                &mut sock,
+                &Request {
+                    version: 1,
+                    args: vec!["catalog-snapshot".into()],
+                },
+            )?;
+            let reply: Value =
+                serde_json::from_slice(&receive(&mut sock, 65536, Duration::from_secs(4))?)?;
+            ensure!(
+                reply["version"] == 1 && reply["outcome"] == "ok",
+                "snapshot unavailable"
+            );
+            Ok(reply["report"].clone())
+        });
+    }
     let req = Request { version: 1, args };
     let wait = req.args.first().is_some_and(|s| s == "wait");
     let end = Instant::now() + Duration::from_secs(6);

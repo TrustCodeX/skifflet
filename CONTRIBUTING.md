@@ -50,6 +50,11 @@ checks first. The privileged series uses a private controller socket,
 fault injection and a separately approved guest reboot. Publish only the
 aggregate matrix and sanitized observations.
 
+For [stage 10](experiments/stage10/README.md), keep the local reader
+isolated and the distributed inputs explicitly synthetic. Compare the
+stage 7 matrix byte for byte. Publish only aggregate reader counts and
+the reviewed build manifest. Keep guest reports and ledgers private.
+
 For the separate [Apple silicon trial](experiments/macos/README.md),
 keep the guest isolated and its evidence separate from the amd64 series.
 Commit only source, build instructions and sanitized observations.

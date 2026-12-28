@@ -9,6 +9,7 @@ publish = false
 
 [features]
 default = ["stage8", "stage4"]
+catalog = []
 stage4 = []
 stage8 = []
 arm64-guest = []

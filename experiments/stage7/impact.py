@@ -113,7 +113,7 @@ def candidate(view, dep, placement, routes, drain, stack):
     key = row.key
     target = next((i for i in view.interfaces if (i.service, i.revision, i.name) ==
                    (key.service, row.revision, dep.interface)), None)
-    paths = [path(view, r, drain) for r in routes if r.target == key and r.endpoint in row.endpoints
+    paths = [path(view, r, drain) for r in routes if r.target == key and r.endpoint in row.addresses(view.inventory.now)
              and target and r.endpoint.protocol == target.protocol]
     entry = dict(identity=asdict(key), revision=row.revision, reported=placement.received,
                  expires=placement.expires, paths=paths)
@@ -123,12 +123,16 @@ def candidate(view, dep, placement, routes, drain, stack):
         why = "host drained"
     elif stale:
         state, why = "unknown", stale
-    elif not row.live or row.draining:
+    elif row.live is False or row.draining:
         why = "stopped" if not row.live else "already draining"
     elif target is None:
         state, why = "unknown", "missing interface mapping"
-    elif dep.interface not in row.ready:
+    elif row.readiness(dep.interface, view.inventory.now) is False:
         why = "interface unready"
+    elif row.live is None or row.draining is None:
+        state, why = "unknown", "missing liveness or drain state"
+    elif row.readiness(dep.interface, view.inventory.now) is None:
+        state, why = "unknown", "missing or expired interface readiness"
     elif not paths:
         state, why = "unknown", "no matching route"
     elif any(p["state"] == "reachable" for p in paths):
@@ -177,8 +181,10 @@ def operation(view, caller: Placement, name, drain, stack=()):
     if stale or node in stack or rule is None:
         reason = stale or ("cycle" if node in stack else "missing operation mapping")
         return dict(result, state="unknown", reason=reason)
-    if not row.live or row.draining or key.host in drain:
+    if row.live is False or row.draining or key.host in drain:
         return dict(result, state="excluded", reason="caller unavailable for new work")
+    if row.live is None or row.draining is None:
+        return dict(result, state="unknown", reason="missing caller liveness or drain state")
     deps = [dependency(view, key, dep, drain, stack + (node,)) for dep in rule.uses]
     result["dependencies"] = deps
     required = {item["state"] for item in deps if item["required"]}

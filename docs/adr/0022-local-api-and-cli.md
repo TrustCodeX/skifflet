@@ -111,5 +111,8 @@ Reject any implicit retry with a new key or client loss that stops a unit.
 Open for review. The [stage 9 CLI](../../experiments/stage9/README.md#local-commands)
 exercised all seven lifecycle commands with a single root operator and
 fixed workloads. Its bounded journal tail has no continuation cursor.
+The [stage 10 CLI](../../experiments/stage10/README.md#use-the-linux-cli)
+added read-only inventory, dependency and impact queries with a separate
+isolated reader. Distributed evidence is explicitly synthetic.
 The [Mac prototype](../../experiments/macos/README.md) has a separate
 session and exit-code contract.
