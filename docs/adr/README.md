@@ -20,6 +20,7 @@ would change the decision. The first record establishes the process.
 | [0012](0012-cgroup-ownership.md) | Who may change the cgroup hierarchy and how do we preserve capacity for teardown? | Proposed |
 | [0013](0013-local-state-and-reconciliation.md) | How do we reconcile local intent, creation and exit evidence after a crash? | Proposed |
 | [0014](0014-execution-observation-and-control.md) | How can we observe a host without gaining authority over its workloads? | Proposed |
+| [0015](0015-macos-linux-guest.md) | Can a Mac run the Linux trial in one disposable ARM64 guest? | Proposed |
 
 ## Stage 1 findings
 
