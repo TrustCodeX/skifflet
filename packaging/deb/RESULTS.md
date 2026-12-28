@@ -162,3 +162,10 @@ repository on that guest. APT verified the signed metadata there. Direct
 HTTPS installation on Debian remains unverified. Both installations
 stayed inactive until requested, passed package and preflight checks,
 matched the executable digest and recovered the original exit 42.
+
+## Paçoca Live follow-up
+
+The [TrustCode OS 0.1 Paçoca Live test](PACOCA.md) verified online
+installation from the signed public beta on two amd64 boots. It covers
+clock synchronization, loss of local state and the limits of the Live
+profile.
