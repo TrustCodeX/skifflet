@@ -11,6 +11,9 @@
     )
 )))]
 compile_error!("use Linux x86-64 for stage 1 or the separate ARM64 guest profile");
+#[cfg(feature = "arm64-guest")]
+#[path = "../../macos/command.rs"]
+mod command;
 #[cfg(feature = "stage4")]
 #[path = "../../stage4/limits.rs"]
 mod limits;
@@ -116,6 +119,8 @@ fn check_bundle(id: &str, case: &str) -> Result<PathBuf> {
     let mode = match case {
         #[cfg(feature = "arm64-guest")]
         "hello-world" => "hello-world",
+        #[cfg(feature = "arm64-guest")]
+        "alpine" | "busybox" => case,
         "exit0" | "after0" => "exit0",
         "exit42" | "after42" => "exit42",
         "force" => "force",
@@ -140,6 +145,8 @@ fn check_bundle(id: &str, case: &str) -> Result<PathBuf> {
             expected.replace(r#"["/fixture", "hello-world"]"#, r#"["/hello"]"#),
             "rootfs/hello",
         )
+    } else if matches!(case, "alpine" | "busybox") {
+        (expected, "rootfs/bin")
     } else {
         (expected, executable)
     };
@@ -159,6 +166,11 @@ fn check_bundle(id: &str, case: &str) -> Result<PathBuf> {
         assert_eq!(m.uid(), 0);
         assert_eq!(m.mode() & 0o222, 0);
         assert!(!m.is_symlink());
+    }
+    #[cfg(feature = "arm64-guest")]
+    if matches!(case, "alpine" | "busybox") {
+        command::verify(&bundle, case, &expected)?;
+        return Ok(bundle);
     }
     assert_eq!(fs::read_dir(bundle.join("rootfs"))?.count(), 4);
     assert_eq!(fs::read_to_string(bundle.join("config.json"))?, expected);
