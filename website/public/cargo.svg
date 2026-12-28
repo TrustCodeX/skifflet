@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 120" fill="none">
+  <title>A small container ship on a calm sea</title>
+  <defs>
+    <pattern id="sun" width="6" height="5" patternUnits="userSpaceOnUse">
+      <path stroke="#ff8351" stroke-width="2.6" d="M0 1.5H6"/>
+    </pattern>
+    <pattern id="ribs" width="5" height="5" patternUnits="userSpaceOnUse">
+      <path stroke="#102c3f" stroke-opacity=".38" stroke-width="1.4" d="M2 0V5"/>
+    </pattern>
+    <g id="box" stroke="#102c3f" stroke-linejoin="round">
+      <rect width="40" height="20" rx="1.5" fill="currentColor"/>
+      <path d="M2 3H38V17H2Z" stroke-width=".5" fill="url(#ribs)"/>
+    </g>
+    <path id="wave" d="M0 0q7 4 14 0t14 0 14 0 14 0 14 0 14 0"/>
+  </defs>
+  <circle cx="252" cy="55" r="37" fill="url(#sun)"/>
+  <path d="M20 84H322m-291 4h43m197 1h41M46 78h19m220-1h23M18 60h15m-9-7v14m280-31h9m-4.5-4.5v9" stroke="#688595"/>
+  <g stroke="#cadce1" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M113 29q7-2 12 4 4-7 12-6m14-12q5-1 8 3 3-5 9-4" stroke-width="1.7"/>
+    <path d="M87 59V23m-9 11h17M87 24l-12 8m19 11h14v22M72 64V48h32v16" fill="#102c3f"/>
+    <path d="M68 43h34l-4 10H72Z" fill="#fbf9f2"/>
+    <path d="M74 48h19m-16 9v6m14-6v6" stroke="#102c3f" stroke-width="2.5" stroke-dasharray="3 4"/>
+    <path d="M87 24v-8l15 4Z" fill="#ff7542" stroke="#ff7542"/>
+  </g>
+  <use href="#box" x="110" y="43" color="#ff6933"/>
+  <use href="#box" x="151" y="43" color="#fbf9f2"/>
+  <use href="#box" x="192" y="43" color="#537787"/>
+  <use href="#box" x="151" y="22" color="#ff6933"/>
+  <use href="#box" x="192" y="22" color="#ff976d"/>
+  <path d="M47 61h55l9 5h121l12-8h42l-28 32H69Z" stroke="#fbf9f2" stroke-width="1.6" stroke-linejoin="round" fill="#14384d"/>
+  <path d="M61 80h204l-7 10H69Z" fill="#fc5927"/>
+  <path d="M78 74h22m12 0h7m123-5h16" stroke="#fbf9f2" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 6"/>
+  <path d="M0 91h340v22H0Z" fill="#102c3f"/>
+  <g stroke="#7ca0ad" stroke-width="1.3" stroke-linecap="round">
+    <use href="#wave" x="2" y="94"/><use href="#wave" x="86" y="94"/>
+    <use href="#wave" x="170" y="94"/><use href="#wave" x="254" y="94"/>
+    <use href="#wave" x="42" y="101"/><use href="#wave" x="133" y="104"/><use href="#wave" x="224" y="101"/>
+    <path d="M94 110h18m115-1h20"/>
+  </g>
+</svg>

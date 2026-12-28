@@ -1,8 +1,32 @@
 # Skifflet website
 
-The [project site](https://skifflet.com/) explains the proposed design. Both
-examples use fictional data in the browser. They make no calls to a runtime,
-catalog or telemetry service.
+The [project site](https://skifflet.com/) presents the proposed design and
+measurements from the Linux prototype. The catalog and impact simulations
+use fictional data. The site makes no calls to a runtime, catalog or
+telemetry service.
+
+## Stage 5 benchmark
+
+Open [the local benchmark](http://127.0.0.1:8080/#benchmark) after starting
+the preview below. Compare the idle engines or select 1, 10 or 100 sleeping
+containers. Expand the table to inspect the five paired rounds. Each bar
+shows an engine median. The percentage is the median of the five individual
+reductions relative to Docker. The two controller recovery checks cover
+different operations, so the site reports elapsed times without ranking them.
+
+The page fetches [stage5.csv](public/stage5.csv) from the same origin.
+This is a copy of the Stage 5 export `experiments/stage5/results/windows.csv`.
+Its 40 rows exclude ten clean windows. Each row already includes the memory
+difference from that boot's clean window. The static 100-container result
+remains readable without JavaScript or if the data cannot load.
+
+When refreshing the data, verify the source export, update the static
+comparison and methodology in `public/index.html` and check the expected
+values against the new report. Run the dependency-free tests with Node.js 24.
+
+```sh
+node --test website/benchmark.test.mjs
+```
 
 ## Explore the examples
 

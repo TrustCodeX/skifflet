@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Skifflet — A lighter way to run Linux containers</title>
-  <meta name="description" content="Explore Skifflet’s proposed Rust container engine for Linux. Simulate a host drain and see which callers can still reach a service during maintenance.">
+  <meta name="description" content="Compare Skifflet and Docker Engine with up to 100 sleeping containers, then explore the proposed service catalog and simulate a host drain.">
   <meta name="theme-color" content="#fbf9f2">
   <link rel="canonical" href="https://skifflet.com/">
   <meta property="og:title" content="Skifflet — A lighter way to run Linux containers">
-  <meta property="og:description" content="Three callers, two payment replicas and one maintenance window. Explore Skifflet’s design for a live service catalog and simulate the impact of a host drain.">
+  <meta property="og:description" content="See how Skifflet and Docker Engine handled 100 sleeping containers. Explore the service catalog and simulate a host drain.">
   <meta property="og:url" content="https://skifflet.com/">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://skifflet.com/social.png">
@@ -17,6 +17,8 @@
   <link rel="preload" href="/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/impact.css">
+  <link rel="stylesheet" href="/benchmark.css">
+  <script type="module" src="/benchmark.js"></script>
   <script defer src="/catalog.js"></script>
   <script defer src="/impact.js"></script>
 </head>
@@ -26,7 +28,7 @@
     <div class="wrap nav">
       <a class="brand" href="#top"><img src="/mark.svg" alt="" width="40" height="40">Skifflet</a>
       <nav aria-label="Main">
-        <a href="#design">Architecture</a><a href="#catalog"><span>Service </span>catalog</a>
+        <a href="#design"><span>Architecture</span><span class="compact">Design</span></a><a href="#benchmark">Benchmark</a><a href="#catalog"><span>Service </span>catalog</a>
         <a href="#impact">Impact<span> analysis</span></a><a href="#decisions">Decisions</a>
       </nav>
       <a class="github" href="https://github.com/TrustCodeX/skifflet">
@@ -38,12 +40,12 @@
   <main id="main">
     <section class="wrap hero">
       <div class="copy">
-        <div class="eyebrow stage">Open source <i></i> Design stage</div>
+        <div class="eyebrow stage">Open source <i></i> Proof of concept</div>
         <h1>A lighter way to<br>run containers<span>.</span></h1>
         <p>Skifflet is a proposed Rust engine for Linux containers. Its design pairs systemd supervision with a live service catalog to show who could lose access during maintenance.</p>
         <div class="actions">
           <a class="primary" href="#impact">Simulate a drain <span aria-hidden="true">↓</span></a>
-          <a class="secondary" href="#design">See the design <span aria-hidden="true">→</span></a>
+          <a class="secondary" href="#benchmark">See the benchmark <span aria-hidden="true">↓</span></a>
         </div>
       </div>
       <img class="ship" width="700" height="530" src="/skiff.svg" alt="A small cargo ship carrying six containers across the water" fetchpriority="high">
@@ -53,7 +55,7 @@
       <article>
         <svg viewBox="0 0 40 40" aria-hidden="true"><path d="m5 12 15-8 15 8v17l-15 8-15-8ZM5 12l15 8 15-8M20 20v17"/><path class="accent" d="m12 8 16 8v8"/></svg>
         <h2>One launch, one handoff</h2>
-        <p>A Rust launcher would start an OCI workload with Youki’s libcontainer and exit. Systemd would supervise it without containerd or a resident shim.</p>
+        <p>In the prototype, a Rust launcher starts an OCI workload with Youki’s libcontainer and exits. Systemd supervises it without containerd or a resident shim.</p>
         <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0003-runtime-boundary.md">Runtime design <span>↗</span></a>
       </article>
       <article>
@@ -68,6 +70,98 @@
         <p>Compare declared dependencies with running instances and observed calls. See why a healthy replica can still be out of reach for one caller.</p>
         <a href="#catalog">Explore the catalog <span>↓</span></a>
       </article>
+    </section>
+
+    <section class="wrap bench" id="benchmark" aria-labelledby="bench-title">
+      <div class="eyebrow">Measured results <i></i> Stage 5</div>
+      <h2 id="bench-title">Skifflet vs. Docker&nbsp;Engine<span>.</span></h2>
+      <p class="lead">We ran the same sleeping containers on a Debian VM with 1 vCPU and 8 GiB of RAM. Each engine started from a clean boot in all five rounds.</p>
+
+      <div class="bench-panel">
+        <div class="bench-controls" hidden>
+          <fieldset class="bench-load">
+            <legend>Containers</legend>
+            <div class="switches">
+              <label><input type="radio" name="load" value="0"><span>Idle</span></label>
+              <label><input type="radio" name="load" value="1"><span>1</span></label>
+              <label><input type="radio" name="load" value="10"><span>10</span></label>
+              <label><input type="radio" name="load" value="100" checked><span>100</span></label>
+            </div>
+          </fieldset>
+          <label class="bench-measure">Measure
+            <select id="bench-measure">
+              <option value="host_above_clean_kib">Memory above clean boot</option>
+              <option value="host_used_kib">Total VM memory used</option>
+              <option value="cpu_busy_ppm">CPU utilization</option>
+              <option value="median_ready_us">Time to readiness</option>
+              <option value="median_release_us">Time to release</option>
+              <option value="recovery_us">Controller recovery</option>
+              <option value="shim_pss_kib">Shim memory (PSS)</option>
+            </select>
+          </label>
+        </div>
+        <div class="bench-body">
+          <div class="bench-chart">
+            <div class="eyebrow" id="bench-context">100 containers · Median of five rounds</div>
+            <h3 id="bench-label">Memory above clean boot</h3>
+            <div class="bench-series" data-engine="skifflet">
+              <div><strong>Skifflet</strong><b>69.65 MiB</b></div>
+              <svg height="26" width="100%" aria-hidden="true">
+                <rect width="100%" height="26" rx="4"/><rect class="measure" width="8.34%" height="26" rx="4"/>
+              </svg>
+              <small>Range 67.05–73.71 MiB</small>
+            </div>
+            <div class="bench-series" data-engine="docker">
+              <div><strong>Docker Engine</strong><b>834.73 MiB</b></div>
+              <svg height="26" width="100%" aria-hidden="true">
+                <rect width="100%" height="26" rx="4"/><rect class="measure" width="100%" height="26" rx="4"/>
+              </svg>
+              <small>Range 832.99–860.23 MiB</small>
+            </div>
+            <p id="bench-description">Additional memory used by the whole VM relative to its clean boot, including the engine and workloads.</p>
+          </div>
+          <div class="bench-finding">
+            <div class="eyebrow">Paired comparison</div>
+            <strong id="bench-change">91.7%</strong>
+            <p id="bench-meaning">less additional VM memory with Skifflet</p>
+            <small id="bench-spread">91.2–92.0% less across five rounds</small>
+            <img src="/cargo.svg" width="340" height="120" alt="" loading="lazy">
+          </div>
+        </div>
+        <p class="bench-status" role="status" aria-atomic="true"></p>
+        <details class="bench-rounds" hidden>
+          <summary>Compare all five rounds</summary>
+          <div class="bench-table">
+            <table>
+              <caption></caption>
+              <thead><tr><th scope="col">Round</th><th scope="col">Skifflet</th><th scope="col">Docker</th><th scope="col">Difference</th></tr></thead>
+              <tbody></tbody>
+            </table>
+            <p>Each difference is Skifflet minus Docker in the same round, before rounding. CPU differences are in percentage points (pp). The bars share a scale that ends at the larger median. We calculate the percentage change for each pair, then take the median of those five changes.</p>
+          </div>
+        </details>
+      </div>
+      <div class="bench-notes">
+        <p>10 clean boots · 50 measurement windows · 1,110 workload lifecycles</p>
+        <a href="/stage5.csv" download="skifflet-stage5.csv">Download results <span>CSV ↓</span></a>
+      </div>
+      <details class="bench-method">
+        <summary>How we tested and what the numbers mean</summary>
+        <div>
+          <section><h3>One VM, ten clean boots</h3>
+            <p>On December 28, 2026, we alternated which engine ran first in each pair. Each Debian 13.8 boot included a clean baseline, an idle engine and batches of 1, 10 and 100 containers, in that order. We sampled CPU for 60 seconds per step and measured memory at the end, without flushing caches.</p>
+          </section>
+          <section><h3>What stayed resident</h3>
+            <p>Skifflet used a Python controller with SQLite and a Rust launcher with Youki. The launcher exited after handing supervision to systemd. Docker Engine 26.1.5 used containerd and runc, with a resident shim for each running container.</p>
+          </section>
+          <section><h3>What the trial covered</h3>
+            <p>All 1,110 workload lifecycles passed. We ran the same prepared executable with limits of half a CPU and 64 MiB of memory and no network access. Startup and release were sequential. We took the median time per batch, then the median across rounds. All 40 recovery checks passed and running jobs kept their original processes.</p>
+          </section>
+          <section><h3>Where the results apply</h3>
+            <p>Earlier trials exposed a startup race and VM clock stalls on VirtualBox. We fixed the startup check and repeated the full series on one vCPU. These results describe an experimental controller and sleeping jobs. Active applications and multicore hosts still need testing.</p>
+          </section>
+        </div>
+      </details>
     </section>
 
     <section class="night" id="catalog">
@@ -195,8 +289,8 @@
       <div>
         <div class="eyebrow">Open design</div>
         <h2>Decisions before code<span>.</span></h2>
-        <p>Skifflet is still in design. There’s no binary or benchmark yet. Each architecture decision record explains a choice, its alternatives and what would change our minds.</p>
-        <a class="primary" href="https://github.com/TrustCodeX/skifflet/tree/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr">All nine records <span>↗</span></a>
+        <p>Skifflet is an experimental project. Each architecture decision record explains a choice, its alternatives and what evidence would change our minds.</p>
+        <a class="primary" href="https://github.com/TrustCodeX/skifflet/tree/main/docs/adr">All decision records <span>↗</span></a>
       </div>
       <div class="reading">
         <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0002-workload-boundary.md"><code>0002</code>One Linux host, one OCI bundle<span>↗</span></a>
