@@ -205,6 +205,19 @@ proposes stages 8–12. Keep integrated measurements separate from the
 prototype baseline. Each extension requires its own scope and safety
 agreement under [ADR 0001](0001-record-decisions-first.md).
 
+### Evaluate Compose independently
+
+Use the [compatibility matrix](0025-compose-compatibility.md#publish-a-compatibility-matrix)
+to compare the same synthetic project and command sequence on clean,
+separate hosts. Pin the client, Engine, image inputs and host profile.
+Check observable state after each step, including failures and recovery.
+Record deviations from the specification and reference client separately.
+
+The stage 5 Docker baseline measures supervision cost only. Keep pulls,
+builds, storage, forwarding and API adapter costs visible in any later
+comparison. The reference Engine is never a prerequisite on the Skifflet
+host.
+
 ## Alternatives and consequences
 
 A single startup benchmark is cheaper but misses steady-state cost and

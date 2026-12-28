@@ -36,6 +36,11 @@ the catalog may lose fresh evidence. systemd must continue supervising the
 same process. Never turn a declared Dependency into a systemd ordering,
 restart or stop relationship implicitly.
 
+For [Compose projects](0029-compose-project-lifecycle.md), the controller
+evaluates explicit startup conditions and restart policy. Keep unit
+restart disabled. Each authorized process restart gets a new invocation
+and unit. Recovering the controller leaves the running invocation intact.
+
 ## Proposed handoff
 
 1. The controller persists intent and requests a uniquely named service.

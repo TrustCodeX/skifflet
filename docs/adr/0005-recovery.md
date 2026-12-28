@@ -72,6 +72,12 @@ Cleanup must tolerate repeated calls and remove only resources owned by the
 completed attempt. Confirm no live process remains before removing its mounts,
 runtime directory or delegated cgroups. Preserve the outcome after cleanup.
 
+For a future [Compose container](0029-compose-project-lifecycle.md#map-project-and-runtime-identity),
+ending an invocation releases its live resources. The stopped container
+retains its own ID, writable root and volume references. Reconcile the
+exact generation before removing a container or freeing a port. A stale
+exit cannot retire a replacement's resources.
+
 In all four [direct-stop failures](../../experiments/stage1/results/README.md#the-failure-that-changed-the-experiment),
 Youki's saved state still said `running` after the processes disappeared.
 Treat this file as a snapshot. Check the matching result, unit, process

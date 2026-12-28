@@ -44,6 +44,12 @@ macOS process ID identifies neither a workload nor a Linux Instance.
   Revisit storage, authentication and lifecycle before adding interactive
   development sessions.
 
+A future [Compose profile](0025-compose-compatibility.md) on macOS would
+need separate decisions on data lifetime across guest boots, access to
+[Mac paths](0027-volumes-and-bind-mounts.md) and forwarding
+[published ports](0028-networking-and-ports.md) across the VM boundary.
+Keep those capabilities disabled in the disposable sessions described here.
+
 ## Alternatives and consequences
 
 A remote Linux host preserves the amd64 environment but requires a live

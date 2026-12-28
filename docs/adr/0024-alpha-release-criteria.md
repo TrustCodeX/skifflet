@@ -29,9 +29,21 @@ Docker API compatibility and production use outside this release. The
 guest lifetimes and isolation exceptions. They confer no Linux feature
 or platform guarantee.
 
+### Keep interoperability claims separate
+
+[Compose interoperability](0025-compose-compatibility.md) is a longer-term
+goal. Neither native project commands nor the optional
+[Engine API adapter](0030-docker-engine-api.md) is a first-alpha requirement.
+Review the proposed identity, resource and retry boundaries when designing
+the local engine. Require a separate scope and safety review before any
+Compose experiment. Publish only claims backed by the versioned matrix.
+A Linux result cannot qualify Mac file sharing or host port forwarding.
+
 ### Require evidence at each milestone
 
-These are proposed follow-up stages. [ADR 0001](0001-record-decisions-first.md)
+The [stage 8 results](../../experiments/stage8/results/README.md) cover
+a standalone experiment. Recheck its criteria against the integrated
+candidate before release. [ADR 0001](0001-record-decisions-first.md)
 requires separate agreement on scope and safety before each experiment.
 Passing a stage grants no authority to run the next one or publish a release.
 

@@ -44,6 +44,19 @@ by trust domain, environment and host, and scope readers independently. Reject
 out-of-scope reports. Export only approved metadata. An observed call may
 prompt review but must never grant permissions or rewrite a contract.
 
+### Separate future Compose privileges
+
+A [Compose declaration](0025-compose-compatibility.md) expresses requested
+behavior. The host operator still controls image trust, approved bind roots,
+published addresses, secret access and isolation. Refuse an unsupported
+request before mutation. Never let a project select a weaker security
+profile, mount a control socket or supply privileged helper arguments.
+Keep registry tokens, secret contents, expanded environment values and
+private source paths out of reports and published test evidence.
+
+The baseline below remains mandatory for the fixed fixtures. A future
+mount, network or API experiment requires its own reviewed policy.
+
 ### Before launch
 
 - For every [stage that runs a fixture](0007-evaluation.md), review a manifest with

@@ -63,6 +63,12 @@ or unverified prerequisite blocks its stage before workload creation.
 Never install a compatibility helper, weaken isolation or change cgroup
 drivers automatically. Record a new profile if an operator changes the host.
 
+A [Compose capability report](0025-compose-compatibility.md) would also
+need the selected image store, volume drivers, permitted bind roots,
+network backend, address families and publication modes. Evaluate those
+only in a separately approved profile. Keep missing capabilities explicit
+and never enable a driver or change a host rule during configuration review.
+
 ## Alternatives and consequences
 
 A broad distribution matrix would mix compatibility work with supervision

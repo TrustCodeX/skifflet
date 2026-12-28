@@ -101,6 +101,19 @@ startup. Such a condition would require a deadline, cycle detection and an
 on-timeout policy. A runtime dependency alone never restarts a consumer.
 The application owns the fallback. The catalog describes it for operators.
 
+### Map a Compose project without inventing contracts
+
+Use the [scoped project and service key](0029-compose-project-lifecycle.md#map-project-and-runtime-identity)
+for local identity. Keep replica slots distinct. Store startup conditions,
+network aliases and declared ports as configuration facts. A standard
+project can populate inventory without Skifflet-specific extensions.
+It may lack an operation contract. Report that gap and leave criticality
+and application fallback unspecified.
+
+A container restart preserves its container ID and creates a new Instance.
+Publish only confirmed [endpoint bindings](0028-networking-and-ports.md)
+for the new attempt. Retain the old traffic as history.
+
 ### Reconcile host reports
 
 Use one logical reporter per scoped host. The [controller](0003-runtime-boundary.md)

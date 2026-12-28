@@ -50,9 +50,10 @@ platform selection, layer verification, unpacking and storage management.
 Using a prepared bundle defers those decisions. It also means a successful
 test says nothing about pulling or running arbitrary images.
 
-Docker API compatibility, Compose, builds, multi-host scheduling, rootless
-operation, interactive terminals and live migration remain outside this
-experiment. Each needs its own requirements before becoming a project goal.
+The [Compose strategy](0025-compose-compatibility.md) defines future
+interoperability goals. Builds, Compose projects, the Docker API,
+multi-host scheduling, rootless operation, interactive terminals and
+live migration remain outside this experiment.
 
 ## Revisit when
 
