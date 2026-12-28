@@ -36,6 +36,7 @@ would change the decision. The first record establishes the process.
 | [0028](0028-networking-and-ports.md) | Which names and ports should peers and host clients be able to reach? | Proposed |
 | [0029](0029-compose-project-lifecycle.md) | How should the controller reconcile project operations, dependencies and replicas? | Proposed |
 | [0030](0030-docker-engine-api.md) | How could the original Compose client use an optional local Engine API adapter? | Proposed |
+| [0031](0031-linux-alpha-package.md) | How should the limited alpha install and retain state on Debian and Ubuntu? | Proposed |
 
 ## Docker Compose interoperability
 
