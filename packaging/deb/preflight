@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+fail() { echo "Skifflet requires $1" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || fail 'root on a disposable guest'
+[ "$(uname -m)" = x86_64 ] || fail amd64
+systemd-detect-virt --vm --quiet || fail 'a disposable VM'
+[ "$(cat /proc/1/comm)" = systemd ] || fail 'systemd as PID 1'
+. /etc/os-release
+manager=$(systemctl --version | awk 'NR==1 {print $2}')
+case "$ID-$VERSION_ID-$manager-$(uname -r)" in
+  debian-13-257-6.12.*|ubuntu-26.04-259-7.0.*) ;;
+  *) fail 'Debian 13 (systemd 257, Linux 6.12) or Ubuntu 26.04 (systemd 259, Linux 7.0)' ;;
+esac
+[ "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs ] || fail 'unified cgroups'
+for c in cpu pids memory; do
+  grep -qw "$c" /sys/fs/cgroup/cgroup.controllers || fail "the $c controller"
+done
+[ "$(wc -l </proc/swaps)" -eq 1 ] || fail 'swap disabled'
+systemctl is-active --quiet systemd-journald || fail journald
+[ -d /var/log/journal ] || fail 'persistent journald storage'
+for group in passwd group; do
+  if getent "$group" 65532 >/dev/null; then fail "unused $group 65532"; fi
+done
+[ "$(df -Pk /var/lib | awk 'NR==2 {print $4}')" -gt 1048576 ] || fail '1 GiB of free space'
+for p in /var/lib/skifflet-alpha1 /run/skifflet-alpha1; do
+  if [ -e "$p" ] || [ -L "$p" ]; then
+    [ "$(stat -c '%u:%g:%a:%F' "$p")" = '0:0:700:directory' ] || fail "private root directory $p"
+  fi
+done
+cd /usr/lib/skifflet
+sha256sum --check --quiet manifest || fail 'the installed build manifest'
+echo "Skifflet preflight passed on $PRETTY_NAME (amd64, systemd $manager)"

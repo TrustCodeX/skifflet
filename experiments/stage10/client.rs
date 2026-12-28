@@ -59,7 +59,7 @@ fn offer(data: &[u8]) -> Result<&'static str> {
     let f = fs::OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-        .open("/var/lib/skifflet-stage10/outbox");
+        .open(Path::new(BASE).join("outbox"));
     let mut f = match f {
         Err(e) if e.raw_os_error() == Some(libc::ENXIO) => return Ok("disconnected"),
         other => other?,
@@ -124,7 +124,7 @@ pub fn query(
         "PrivateNetwork=yes",
         "PrivateTmp=yes",
         "CapabilityBoundingSet=",
-        "InaccessiblePaths=/var/lib/skifflet-stage10 -/var/lib/skifflet-stage9 -/run/skifflet-stage10 /run/systemd/private -/run/dbus",
+        "InaccessiblePaths=-/var/lib/skifflet-stage10 -/var/lib/skifflet-stage9 -/run/skifflet-stage10 -/var/lib/skifflet-alpha1 -/run/skifflet-alpha1 /run/systemd/private -/run/dbus",
         "SystemCallFilter=~@network-io",
         "SystemCallErrorNumber=EPERM",
         "MemoryMax=48M",
@@ -136,13 +136,10 @@ pub fn query(
     ] {
         cmd.args(["-p", property]);
     }
-    cmd.args([
-        "/usr/bin/python3",
-        "-IB",
-        "/opt/skifflet-stage10/reader.py",
-        "--isolated",
-    ])
-    .args(args);
+    cmd.args(["/usr/bin/python3", "-IB"])
+        .arg(Path::new(BIN).with_file_name("reader.py"))
+        .arg("--isolated")
+        .args(args);
     if json_output {
         cmd.arg("--json");
     }

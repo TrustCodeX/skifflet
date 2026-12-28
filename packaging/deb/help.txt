@@ -1,0 +1,17 @@
+Skifflet 0.1.0-alpha.1  |  Local developer trial on a disposable VM
+
+  sudo skifflet doctor
+  sudo systemctl start skifflet
+  sudo skifflet run checkout-a --revision v1 --request demo-1
+  sudo skifflet ps
+  sudo skifflet services
+  sudo skifflet instances checkout
+  sudo skifflet inspect ID
+  sudo skifflet logs ID
+  sudo skifflet stop ID --request stop-1
+  sudo skifflet wait ID
+  sudo skifflet rm ID --request remove-1
+  sudo skifflet impact drain B --scenario baseline
+
+Use an invocation ID from ps. Append --json for machine-readable output.
+Fixed offline fixtures only. Read /usr/share/doc/skifflet/README.md before use.

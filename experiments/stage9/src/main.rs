@@ -27,19 +27,27 @@ use std::{
 
 #[cfg(not(feature = "catalog"))]
 const BASE: &str = "/var/lib/skifflet-stage9";
-#[cfg(feature = "catalog")]
+#[cfg(feature = "alpha")]
+const BASE: &str = "/var/lib/skifflet-alpha1";
+#[cfg(all(feature = "catalog", not(feature = "alpha")))]
 const BASE: &str = "/var/lib/skifflet-stage10";
 #[cfg(not(feature = "catalog"))]
 const BIN: &str = "/opt/skifflet-stage9/skifflet";
-#[cfg(feature = "catalog")]
+#[cfg(feature = "alpha")]
+const BIN: &str = "/usr/lib/skifflet/skifflet";
+#[cfg(all(feature = "catalog", not(feature = "alpha")))]
 const BIN: &str = "/opt/skifflet-stage10/skifflet";
 #[cfg(not(feature = "catalog"))]
 const SOCK: &str = "/run/skifflet-stage9/control";
-#[cfg(feature = "catalog")]
+#[cfg(feature = "alpha")]
+const SOCK: &str = "/run/skifflet-alpha1/control";
+#[cfg(all(feature = "catalog", not(feature = "alpha")))]
 const SOCK: &str = "/run/skifflet-stage10/control";
 #[cfg(not(feature = "catalog"))]
 const CONTROLLER: &str = "/system.slice/skifflet-stage9.service";
-#[cfg(feature = "catalog")]
+#[cfg(feature = "alpha")]
+const CONTROLLER: &str = "/system.slice/skifflet.service";
+#[cfg(all(feature = "catalog", not(feature = "alpha")))]
 const CONTROLLER: &str = "/system.slice/skifflet-stage10.service";
 const TEMPLATE: &str = include_str!("../../stage1/config.template.json");
 
@@ -92,6 +100,26 @@ fn main() -> Result<()> {
         };
         ensure!(cg.trim() == format!("0::{expected}"));
         return launcher::run(BASE).map_err(|e| anyhow::anyhow!("{e}"));
+    }
+    #[cfg(feature = "alpha")]
+    if args == ["--version"] || args == ["version"] {
+        println!("skifflet 0.1.0-alpha.1");
+        return Ok(());
+    }
+    #[cfg(feature = "alpha")]
+    if args.is_empty() || args == ["--help"] || args == ["help"] {
+        print!("{}", include_str!("../../../packaging/deb/help.txt"));
+        return Ok(());
+    }
+    #[cfg(feature = "alpha")]
+    if args == ["doctor"] {
+        ensure!(
+            std::process::Command::new("/usr/lib/skifflet/preflight")
+                .status()?
+                .success(),
+            "host preflight failed"
+        );
+        return Ok(());
     }
     if args == ["controller"] {
         ensure!(

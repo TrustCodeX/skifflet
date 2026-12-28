@@ -1,0 +1,17 @@
+[Unit]
+Description=Skifflet local alpha controller
+After=systemd-journald.service
+
+[Service]
+Type=exec
+ExecStartPre=/usr/lib/skifflet/preflight
+ExecStart=/usr/lib/skifflet/skifflet controller
+StateDirectory=skifflet-alpha1
+StateDirectoryMode=0700
+RuntimeDirectory=skifflet-alpha1
+RuntimeDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+MemoryMax=192M
+TasksMax=48
+Restart=no

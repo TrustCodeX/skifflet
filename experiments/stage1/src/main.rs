@@ -233,7 +233,7 @@ pub fn run(base: &str) -> Result<()> {
     #[cfg(all(feature = "stage4", feature = "stage8"))]
     assert!(matches!(
         base,
-        "/var/lib/skifflet-stage9" | "/var/lib/skifflet-stage10"
+        "/var/lib/skifflet-stage9" | "/var/lib/skifflet-stage10" | "/var/lib/skifflet-alpha1"
     ));
     let action = env::args().nth(1).unwrap_or_default();
     if action.is_empty() {

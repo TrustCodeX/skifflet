@@ -402,6 +402,8 @@ def main():
         for name in (
             "/var/lib/skifflet-stage10",
             "/run/skifflet-stage10",
+            "/var/lib/skifflet-alpha1",
+            "/run/skifflet-alpha1",
             "/var/lib/skifflet-stage9",
         ):
             check(not os.access(name, os.R_OK | os.X_OK))
