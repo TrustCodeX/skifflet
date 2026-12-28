@@ -217,5 +217,7 @@ an inferred relationship as an approved dependency.
 Open for review. [Stage 6](../../experiments/stage6/results/README.md)
 observed a real replacement without changing the surviving peer's IDs.
 [Stage 7](../../experiments/stage7/results/README.md) replayed simulated
-reports independently. Connecting these inputs requires an explicit
-identity and uncertainty contract. Neither trial connected real hosts.
+reports independently. [Stage 11](../../experiments/stage11/results/README.md)
+applied the [identity and uncertainty contract](0023-versioned-catalog-reports.md)
+to fixed services on five hosts. Each caller supplied its own path evidence.
+Automatic discovery of undeclared dependencies remains open.

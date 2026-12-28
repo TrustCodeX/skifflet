@@ -136,6 +136,9 @@ A blocked reader must drop data within its budget and resynchronize.
 
 Open for review. The [stage 10 trial](../../experiments/stage10/results/README.md)
 verified local full snapshots through the CLI, identity checks in a bounded
-receiver and all 92 synthetic caller assessments. Collector history across
-process loss and live reporter authentication remain open.
-Live reporting and controlled calls require a separate experiment.
+receiver and all 92 synthetic caller assessments.
+[Stage 11](../../experiments/stage11/results/README.md) authenticated five
+fixture reporters with temporary certificates. A new invocation at the
+same address inherited neither successes nor denials. Durable collector
+history, operational identity management and transport for general
+engine reports remain open.

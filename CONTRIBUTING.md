@@ -55,6 +55,11 @@ isolated and the distributed inputs explicitly synthetic. Compare the
 stage 7 matrix byte for byte. Publish only aggregate reader counts and
 the reviewed build manifest. Keep guest reports and ledgers private.
 
+For [stage 11](experiments/stage11/README.md), keep the forecast separate
+from the driver. Preserve unknown answers in the comparison. Keep raw
+observations, SSH configuration and temporary identities private. Check
+restoration and guest shutdown before publishing the aggregate results.
+
 For the separate [Apple silicon trial](experiments/macos/README.md),
 keep the guest isolated and its evidence separate from the amd64 series.
 Commit only source, build instructions and sanitized observations.
