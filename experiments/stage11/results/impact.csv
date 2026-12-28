@@ -1,0 +1,13 @@
+case,caller,forecast,before,during,restored,verdict
+stale,A,reduced redundancy,BC,C,BC,matched
+stale,D,blocked,B,-,B,matched
+stale,E,unknown,BC,C,BC,abstained
+direct,A,reduced redundancy,BC,C,BC,matched
+direct,D,blocked,B,-,B,matched
+direct,E,reduced redundancy,BC,C,BC,matched
+replacement,A,unknown,BC,C,BC,abstained
+replacement,D,unknown,B,-,B,abstained
+replacement,E,unknown,BC,C,BC,abstained
+gateway,A,blocked,BC,-,BC,matched
+gateway,D,blocked,B,-,B,matched
+gateway,E,reduced redundancy,BC,C,BC,matched

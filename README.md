@@ -5,7 +5,14 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Stage 10** · [Integrated service catalog](experiments/stage10/results/README.md) · [Local Rust engine and CLI](experiments/stage9/results/README.md) · [Startup cancellation and deadlines](experiments/stage8/results/README.md) · [Impact by caller](experiments/stage7/results/README.md) · [Local catalog](experiments/stage6/results/README.md) · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+**Stage 11** · [Live caller impact](experiments/stage11/results/README.md) · [Integrated service catalog](experiments/stage10/results/README.md) · [Local Rust engine and CLI](experiments/stage9/results/README.md) · [Startup cancellation and deadlines](experiments/stage8/results/README.md) · [Impact by caller](experiments/stage7/results/README.md) · [Local catalog](experiments/stage6/results/README.md) · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+
+In a [five-VM trial](experiments/stage11/README.md), draining one payment
+replica blocked checkout D while A could still place orders. When A's
+route to the other replica went through the drained host, A also lost
+service. Eight definite forecasts matched real requests. The catalog
+withheld four answers because evidence had expired or a replica had
+been replaced.
 
 The [catalog CLI](experiments/stage10/README.md) lists services, instances,
 dependencies and consumers from local engine observations and declarations.
@@ -152,9 +159,11 @@ apply to one single-vCPU setup.
 [Stage 6](experiments/stage6/README.md) checks a read-only local inventory
 against reconciled execution records with and without a reader.
 [Stage 7](experiments/stage7/results/README.md) evaluates synthetic reports
-for seven hosts at a fixed time. Real multi-host communication, registries,
-image builds, networking between containers and orchestration stay outside
-the Linux experiment.
+for seven hosts at a fixed time.
+[Stage 11](experiments/stage11/results/README.md) tests caller impact with
+authenticated traffic between dedicated fixture services on isolated VMs.
+Registry access, image builds, general container networking and orchestration
+stay outside the Linux experiment.
 The [decision index](docs/adr/README.md) separates project policy from open
 technical questions.
 

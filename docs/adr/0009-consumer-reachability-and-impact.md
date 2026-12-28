@@ -198,4 +198,7 @@ Open for review. The [stage 7 matrix](../../experiments/stage7/results/impact.cs
 contains 92 assessments from 23 synthetic scenarios. In the gateway case,
 losing B removes A's path to C and blocks the upstream store. The
 [replay](../../experiments/stage7/results/README.md) used seven modeled
-hosts. Comparing predictions with real requests remains open.
+hosts. [Stage 11](../../experiments/stage11/results/README.md) compared
+frozen predictions with real checkout requests on five VMs. All eight
+definite predictions matched. Four stayed unknown until fresh evidence
+arrived. The trial covered one required payment dependency.
