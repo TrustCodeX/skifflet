@@ -23,6 +23,7 @@ would change the decision. The first record establishes the process.
 | [0015](0015-macos-linux-guest.md) | Can a Mac run the Linux trial in one disposable ARM64 guest? | Proposed |
 | [0016](0016-pinned-hub-image.md) | Can the offline Mac guest run a reviewed Docker Hub image? | Proposed |
 | [0017](0017-macos-image-commands.md) | Can Alpine and BusyBox run operator commands in the offline Mac guest? | Proposed |
+| [0018](0018-macos-interactive-shell.md) | Can a local terminal control an Alpine shell inside the disposable Mac guest? | Proposed |
 
 ## Stage 1 findings
 
