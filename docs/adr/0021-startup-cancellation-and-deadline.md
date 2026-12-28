@@ -117,6 +117,22 @@ A stranded init, leaked gate, repeated start, lost result, wrong signal
 or a required outcome left ambiguous fails the proposal. Failure to arm
 the deadline must prevent release.
 
+### Keep immediate exits behind the runtime state write
+
+The Ubuntu package trial recorded both application markers and exit 42,
+then found an empty runtime state file. The manager killed the residual
+launcher during teardown. In Youki 0.9.0, start sends the notification
+before saving the running state. Saving truncates the state file before
+serializing it. A short job can therefore finish before that write ends.
+
+Extend the private gate with a one-way acknowledgement. The launcher
+sets it only after start returns successfully and the runtime state file
+has been synchronized. Trusted init must see that acknowledgement before
+attempting passage. Keep the expiry race, independent deadline and
+single release attempt. A missing acknowledgement cannot authorize exec.
+Preserve malformed state for investigation. Never reconstruct an exit or
+delete an unverified runtime directory to make a test pass.
+
 ## Outcome
 
 Open for review. The [stage 8 series](../../experiments/stage8/results/README.md)
