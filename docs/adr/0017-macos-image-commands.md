@@ -32,11 +32,17 @@ these reviewed manifest digests. Tags and other images stay out of scope.
 - Require an explicit command. Resolve it inside the image. Keep stdin
   closed to input, with no terminal. Shell syntax requires an explicit
   shell such as `sh -c`. Do not use credentials or secrets in arguments.
-- Keep [ADR 0006](0006-isolation.md) and the existing ARM64 boundary with
-  two command-specific changes. Extend the seccomp allowlist for dynamic
-  loading, file operations and bounded shell processes. Capture stdout
-  and stderr in separate private, size-limited guest files instead of
-  interpreting arbitrary journal messages as control records.
+- Keep [ADR 0006](0006-isolation.md) and extend the ARM64 seccomp allowlist
+  for dynamic loading, file operations and bounded shell processes.
+  Capture stdout and stderr in separate private guest files. Set a
+  32,769-byte regular file size limit to detect overflow. This also
+  limits each scratch file.
+- Permit only the devices listed in ADR 0006. The original read-only
+  remount also applies `nodev`, which prevents shell redirection to
+  `/dev/null`. For command profiles, require a private, root-owned
+  `0555` device directory with `nosuid,noexec`. Check the device set,
+  permissions and allowed device numbers before release. Reject device
+  creation. Keep the original remount for the other profiles.
 - Require UID and GID 65532, no capabilities, no new privileges, a read-only
   root and private scratch. Preserve the half-CPU, 64 MiB and 32-task
   workload limits. Keep the six-second service runtime deadline and
