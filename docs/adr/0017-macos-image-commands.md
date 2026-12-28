@@ -73,5 +73,9 @@ as status, a leaked VM, an unverified exit or a silent fallback.
 
 ## Outcome
 
-Open for review. This trial cannot qualify untrusted images, long-running
-services, interactive shells or [host cost measurements](0007-evaluation.md).
+Open for review. The [command trial](../../experiments/macos/results/commands.md)
+ran Alpine and BusyBox commands in separate offline guests, including a
+shell pipeline. Its six-second runtime cap remains a batch constraint.
+[Interactive sessions](0018-macos-interactive-shell.md) and the
+[Linux startup deadline](0021-startup-cancellation-and-deadline.md)
+address different lifetimes.

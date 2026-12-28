@@ -83,10 +83,20 @@ justify a signal, a forced delete or a replacement.
 An in-memory event stream is simpler but loses events during downtime.
 Polling the service manager alone loses completed transient units. A durable
 record adds failure modes such as a full disk and an interrupted write. The
-storage format remains open until we can test these failure modes.
+[local storage proposal](0013-local-state-and-reconciliation.md) separates
+helper evidence from controller transactions.
 
 ## Rejection criteria
 
 A duplicate start, silent loss of a required exit result, cleanup of a newer
 invocation or recovery that signals a reused PID blocks acceptance. A safe
 unknown outcome is still a failed test when the expected result is known.
+
+## Outcome
+
+[Stage 2](../../experiments/stage2/results/README.md) recovered one known
+replica. [Stage 3](../../experiments/stage3/results/README.md) recovered
+200 short-job results across retries. Each invocation produced one
+canonical exit result. This gives no guarantee about application side effects.
+The [local API](0022-local-api-and-cli.md) must preserve this distinction
+when requests overlap or the caller loses a response.

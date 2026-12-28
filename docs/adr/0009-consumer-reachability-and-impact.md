@@ -73,8 +73,9 @@ serving Instance unknown. Never credit every backend with that success.
    Identify the requested change and the callers in scope. Report missing
    coverage, including gaps in host reports or route inventory.
 2. For each Dependency, count distinct provider Instances eligible for **new**
-   requests. Require a fresh host lease, a ready target Interface, no active
-   drain and at least one reachable intended path to that Instance. Count a
+   requests. Require fresh host coverage and an unexpired Instance lease,
+   confirmed liveness, a ready target Interface, confirmed acceptance of
+   new work and at least one reachable intended path to that Instance. Count a
    replica once even if it has several addresses. Report excluded and unknown
    candidates separately, with reasons.
 3. Apply the proposed change to a copy. A host drain excludes its Instances
@@ -84,6 +85,11 @@ serving Instance unknown. Never credit every backend with that success.
 4. Compare each operation's dependencies. Show the current and projected
    candidates, changes in redundancy, remaining alternatives and uncertainty.
    Separate existing failures from failures introduced by the change.
+
+An absent readiness observation differs from an explicit refusal of new
+work. In the [versioned report](0023-versioned-catalog-reports.md), missing
+readiness or drain evidence leaves an otherwise viable candidate unknown.
+A healthy sibling Interface cannot fill the gap.
 
 One eligible replica establishes a remaining path for that Dependency.
 With none confirmed, report **unknown** if a possible path remains unresolved.
@@ -159,7 +165,7 @@ independently of the catalog.
 
 ## Validation and rejection criteria
 
-Review the worked example on paper. The following variations are independent
+Replay the worked example at a fixed time. The following variations are independent
 of the [single-host experiment](0007-evaluation.md).
 
 1. Give C two addresses. A still counts one remaining Instance. Reuse one
@@ -182,5 +188,8 @@ topology or requires synchronous catalog access to serve a request.
 
 ## Outcome
 
-Open for review. The examples are predictions. No implementation, network
-probe, maintenance action or runtime experiment is part of this proposal.
+Open for review. The [stage 7 matrix](../../experiments/stage7/results/impact.csv)
+contains 92 assessments from 23 synthetic scenarios. In the gateway case,
+losing B removes A's path to C and blocks the upstream store. The
+[replay](../../experiments/stage7/results/README.md) used seven modeled
+hosts. Comparing predictions with real requests remains open.

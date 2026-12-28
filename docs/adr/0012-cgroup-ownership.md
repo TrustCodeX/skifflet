@@ -95,5 +95,13 @@ missing required results or leaked resources.
 Open for review. The [revised OCI series](../../experiments/stage1/results/README.md#what-changed)
 checked workload placement and limits. All 811 result writers ran in
 `.control`, including after the [pre-start timeout](0011-process-ownership-and-lifecycle.md#launcher-loss-before-oci-start).
-Whether teardown retains enough capacity under exhaustion and whether
-every attempted write stays within the delegation boundary remain open.
+In [stage 4](../../experiments/stage4/results/README.md), all 35 exit
+records including the five neighbors came from `.control`. Workload
+memory and task exhaustion left the neighboring streams intact. The
+selected traces cannot exclude every possible ancestor write. Concurrent
+leaf removal during attachment and guest-wide exhaustion remain open.
+
+Keep the [proposed deadline helper](0021-startup-cancellation-and-deadline.md)
+outside the workload leaf. It must not become another cgroup writer.
+Check its ability to complete under workload pressure independently of
+the exit writer.

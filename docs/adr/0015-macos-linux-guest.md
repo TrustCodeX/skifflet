@@ -71,5 +71,7 @@ recovery or establish production readiness.
 
 ## Outcome
 
-Open for review. The first trial is limited to local compatibility and
-the lifetime of one disposable session.
+Open for review. The [original series](../../experiments/macos/results/README.md)
+completed five boots and 15 invocations with verified results and cleanup.
+ADRs 0016–0019 describe separate opt-in profiles. Keep their evidence and
+session lifetimes separate from the [Linux alpha](0024-alpha-release-criteria.md).

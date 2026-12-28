@@ -59,3 +59,10 @@ experiment. Each needs its own requirements before becoming a project goal.
 Expand the workload set only after the [failure tests](0007-evaluation.md)
 produce reproducible results. If bundle preparation requires a running
 container engine on the test host, the dependency boundary needs revision.
+
+## Outcome
+
+The [OCI trial](../../experiments/stage1/results/README.md) exercised all
+three fixture behaviors. Keep this boundary for the [Linux alpha](0024-alpha-release-criteria.md).
+The [Mac image and terminal trials](0015-macos-linux-guest.md) use separate
+profiles. Their exceptions do not expand the Linux workload set.

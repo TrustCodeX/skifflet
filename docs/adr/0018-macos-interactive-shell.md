@@ -64,5 +64,8 @@ fallback to a host shell, missing evidence or orphaned VM.
 
 ## Outcome
 
-Open for review. This experiment cannot establish support for general
-interactive programs, remote access or persistent sessions.
+Open for review. The [terminal trial](../../experiments/macos/results/terminal.md)
+verified foreground interruption, continued input, exit 42 and local
+terminal restoration. Keep this session offline. The
+[package profile](0019-macos-alpine-egress.md) is a separate opt-in
+exception. Neither profile supports remote attachment or persistence.

@@ -22,8 +22,11 @@ the private management network, using a key and a regular account with
 private key off the guest. Apply updates before freezing the guest for trials.
 Block external workload traffic and access to the management network.
 
-Keep the controller interface local and restrict write access to the
-operator. Run only fixed, operator-prepared fixtures. Require explicit
+Keep the controller interface local and restrict access to the authorized
+operator. The [proposed Linux socket](0022-local-api-and-cli.md) stays in
+a private guest directory. Exclude it from workload and reader namespaces,
+inherited descriptors and host forwarding. Run only fixed,
+operator-prepared fixtures. Require explicit
 [approval of the experiment](0001-record-decisions-first.md) before
 implementation. A snapshot provides a way to discard the guest after a
 fault. It cannot undo an external action.
@@ -102,3 +105,11 @@ experiment cannot establish the safety of untrusted workloads.
 Block the experiment if baseline protections cannot be demonstrated. Stop
 immediately on unexpected host access, leaked control descriptors, effective
 privileges outside policy or a workload running outside its owned subtree.
+
+## Outcome
+
+The [30 stage 4 cases](../../experiments/stage4/results/README.md) cover
+specific denials and resource limits. The [stage 6 reader](../../experiments/stage6/results/README.md)
+and [stage 7 replay](../../experiments/stage7/results/README.md) ran with
+socket creation denied. Keep those restrictions for offline analysis.
+Live reporting, probes and traffic need a new scope and safety review.

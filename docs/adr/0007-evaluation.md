@@ -82,7 +82,10 @@ the handoff. A Service name alone cannot disambiguate concurrent replicas.
 
 ### Regression tests for the OCI handoff
 
-Before generalizing the two stage 1 findings, test both sides of each race.
+[ADR 0021](0021-startup-cancellation-and-deadline.md) proposes a policy for
+these two stage 1 findings. Keep the original series intact. For any new
+trial, declare the expected winner, evidence and deadlines in advance.
+Match each outcome independently of the controller.
 
 - [Stop during startup](0011-process-ownership-and-lifecycle.md#stop-during-oci-startup) —
   Hold release until cancellation wins and prove that user code never runs,
@@ -172,8 +175,8 @@ only and do not change [Skifflet's policy](0006-isolation.md).
 
 Include the cost of local identity tracking in the engine baseline. Exclude
 remote reporting, telemetry collection and discovery from both sides of this
-comparison. Review synthetic examples independently of runtime work. For a
-future local projection, compare a failed creation, a job with no Interface,
+comparison. Review synthetic examples independently of runtime work. For
+the local projection, compare a failed creation, a job with no Interface,
 two replicas and a replacement against the reconciled evidence. Disconnect
 the reader and verify the same execution trace.
 
@@ -183,6 +186,24 @@ Simulate draining B. Expect reduced redundancy for A, a blocked payment
 operation for D and an unknown outcome for E. Test lease expiry, duplicate
 updates, gaps and address reuse separately. Using real hosts or traffic
 would require another scope and safety review.
+
+### Evidence after stage 7
+
+- [Stage 5](../../experiments/stage5/results/README.md) completed five
+  paired rounds on the 1-vCPU profile. At 100 sleeping jobs the median
+  paired reduction in additional guest memory above clean boot was 91.7%.
+  This compares whole stacks. Idle CPU was inconclusive. Preserve the
+  interrupted series and exclude stalled profiles from timing claims.
+- [Stage 6](../../experiments/stage6/results/README.md) matched all 15
+  projected snapshots. A full pipe dropped four writes. Recovery used
+  a fresh view. The trial did not measure reader latency.
+- [Stage 7](../../experiments/stage7/results/README.md) reproduced 92
+  caller assessments from 23 synthetic scenarios. No real traffic flowed.
+
+[ADR 0024](0024-alpha-release-criteria.md#require-evidence-at-each-milestone)
+proposes stages 8–12. Keep integrated measurements separate from the
+prototype baseline. Each extension requires its own scope and safety
+agreement under [ADR 0001](0001-record-decisions-first.md).
 
 ## Alternatives and consequences
 

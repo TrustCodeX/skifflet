@@ -81,5 +81,9 @@ credentials inside a fixture or an existing runtime daemon.
 
 ## Outcome
 
-Open for review. No guest has been qualified. Provisioning a VM grants no
-approval to start an experiment under [ADR 0001](0001-record-decisions-first.md).
+Open for review. The [OCI trial](../../experiments/stage1/results/README.md#environment-and-reproducibility)
+used Debian 13.8 amd64, Linux 6.12.122, systemd 257.13 and four vCPUs.
+The [timing trial](../../experiments/stage5/results/README.md) used one
+vCPU after stalls on larger profiles. Keep correctness and timing evidence
+separate. Recheck capabilities on each new guest. Provisioning alone
+grants no approval under [ADR 0001](0001-record-decisions-first.md).

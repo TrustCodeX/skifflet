@@ -42,8 +42,9 @@ while the workload is still waiting to start.
    cannot prove acceptance. Read back
    the unit's main PID, invocation, active state and notification restrictions.
    Match the PID to the still-live pidfd, parent, start time and cgroup again.
-6. **Launcher** — Persist the handoff. If start is still authorized, record
-   start intent, release at most once and exit promptly. Pass no manager
+6. **Launcher** — Persist the handoff. In the [proposed extension](0021-startup-cancellation-and-deadline.md),
+   require a durable release decision for this invocation. Release at
+   most once and exit promptly. Pass no manager
    credentials or control descriptors to the workload. Application readiness
    needs its own evidence. Youki's
    [start path](https://github.com/youki-dev/youki/blob/v0.9.0/crates/libcontainer/src/container/container_start.rs)
@@ -153,6 +154,9 @@ result after the application ran, wrote both markers and ignored SIGTERM.
 Attribution therefore depends on evidence of the launch phase.
 
 A fixed runtime limit would also terminate a healthy long-lived service.
-The owner of a separate startup deadline and the evidence needed to
-retire it safely remain open. [ADR 0007](0007-evaluation.md#regression-tests-for-the-oci-handoff)
+[ADR 0021](0021-startup-cancellation-and-deadline.md) proposes arming
+a manager timer before step 5 and serializing cancellation with release
+at step 6. A release decision cannot prove that init left the start
+socket. Safe expiry during concurrent execution remains open.
+[ADR 0007](0007-evaluation.md#regression-tests-for-the-oci-handoff)
 defines the tests for both decisions.

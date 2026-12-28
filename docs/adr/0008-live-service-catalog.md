@@ -103,14 +103,18 @@ The application owns the fallback. The catalog describes it for operators.
 
 ### Reconcile host reports
 
-Use one reporter per host, preferably the [controller](0003-runtime-boundary.md).
+Use one logical reporter per scoped host. The [controller](0003-runtime-boundary.md)
+owns local reconciliation. A bounded, independently disposable reader
+exports the [versioned view](0023-versioned-catalog-reports.md).
 Publish a snapshot on connection, then changes with a reporter generation,
 sequence number and Instance ID. Authenticate each reporter and limit its
 writes to its own host. The collector assigns lease deadlines using its clock.
 Ignore older generations and duplicate updates without extending the lease.
 After a gap or outage, require a fresh snapshot of reconciled host state
 before claiming complete coverage. A late removal may retire only the
-matching Instance and invocation.
+matching Instance and invocation. Validate bindings across snapshots and
+changes. Quarantine any attempt to assign an existing Instance to another
+invocation, even when the incoming snapshot is internally unique.
 
 Record [process liveness](0004-supervision.md), Interface readiness, draining,
 report freshness and reachability from a caller as separate facts. An expired
@@ -170,8 +174,8 @@ impact assessment must never change a lease, a route or a running workload.
 ## Validation and rejection criteria
 
 Review these cases independently of the [single-host evaluation](0007-evaluation.md).
-A future catalog experiment would replay synthetic events without touching
-real routing or workloads.
+Use synthetic replay for multi-host cases and test local independence
+separately with the reader disabled, online, disconnected and stalled.
 
 1. Drain payments on B while C remains ready and reachable from A. Report
    reduced redundancy and one eligible Instance. Preserve the Dependency.
@@ -197,4 +201,8 @@ an inferred relationship as an approved dependency.
 
 ## Outcome
 
-Open for review. No implementation, benchmark or multi-host test is implied.
+Open for review. [Stage 6](../../experiments/stage6/results/README.md)
+observed a real replacement without changing the surviving peer's IDs.
+[Stage 7](../../experiments/stage7/results/README.md) replayed simulated
+reports independently. Connecting these inputs requires an explicit
+identity and uncertainty contract. Neither trial connected real hosts.
