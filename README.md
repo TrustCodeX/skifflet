@@ -20,13 +20,15 @@ on both streams. Performance remains unmeasured. There is no engine release.
 The [project site](https://skifflet.com/) uses simulated catalog data.
 
 On Apple silicon, the [local macOS experiment](experiments/macos/README.md)
-boots a disposable ARM64 Linux guest. After a local build, try a
-[command or pipeline](experiments/macos/results/commands.md) in either
-reviewed image, or run [hello-world](experiments/macos/results/hello-world.md).
+boots a disposable ARM64 Linux guest. After a local build, open an
+[interactive Alpine shell](experiments/macos/README.md#interactive-alpine-shell),
+run a [command or pipeline](experiments/macos/results/commands.md) or try
+[hello-world](experiments/macos/results/hello-world.md).
 
 ```sh
-./experiments/macos/target/skifflet-mac run alpine cat /etc/os-release
-./experiments/macos/target/skifflet-mac run busybox sh -c 'echo hello | tr a-z A-Z'
+./experiments/macos/target/skifflet run -it alpine sh
+./experiments/macos/target/skifflet run alpine cat /etc/os-release
+./experiments/macos/target/skifflet run busybox sh -c 'echo hello | tr a-z A-Z'
 ```
 
 The [offline smoke test](experiments/macos/results/README.md) still runs

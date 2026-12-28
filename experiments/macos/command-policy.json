@@ -1,6 +1,12 @@
 {
   "env": ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/tmp"],
   "rlimits": [{"type":"RLIMIT_FSIZE","soft":32769,"hard":32769}],
+  "shell": {
+    "mount": {"destination":"/dev/pts","type":"devpts","source":"devpts",
+              "options":["nosuid","noexec","newinstance","max=1","ptmxmode=0600","mode=0600"]},
+    "env": ["TERM=dumb", "PS1=skifflet:\\w$ ", "HISTFILE=/dev/null"],
+    "rule": {"names":["setpgid"],"action":"SCMP_ACT_ALLOW"}
+  },
   "syscalls": [
     {
       "names": [
