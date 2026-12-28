@@ -1,6 +1,21 @@
 {
   "env": ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/tmp"],
   "rlimits": [{"type":"RLIMIT_FSIZE","soft":32769,"hard":32769}],
+  "alpineNetwork": {
+    "user": {"uid":0,"gid":0,"additionalGids":[]},
+    "limit": {"type":"RLIMIT_FSIZE","soft":8388608,"hard":8388608},
+    "env": ["TERM=dumb","PS1=skifflet[apk]:\\w# ","HISTFILE=/dev/null"],
+    "rules": [
+      {"names":["socket"],"action":"SCMP_ACT_ALLOW","args":[
+        {"index":0,"op":"SCMP_CMP_EQ","value":2},
+        {"index":1,"op":"SCMP_CMP_MASKED_EQ","value":15,"valueTwo":1}
+      ]},
+      {"names":["eventfd2"],"action":"SCMP_ACT_ALLOW"},
+      {"names":["connect","getsockopt","setsockopt","getsockname","getpeername","flock",
+                "fchown","fchownat","fallocate","getxattr","fgetxattr","listxattr","flistxattr"],
+       "action":"SCMP_ACT_ALLOW"}
+    ]
+  },
   "shell": {
     "mount": {"destination":"/dev/pts","type":"devpts","source":"devpts",
               "options":["nosuid","noexec","newinstance","max=1","ptmxmode=0600","mode=0600"]},

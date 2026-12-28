@@ -18,7 +18,8 @@ INPUT_LIMIT = 256 * 1024
 
 
 class Console:
-    def __init__(self, emit):
+    def __init__(self, emit, mirror=None):
+        self.mirror = mirror
         self.emit = emit
         self.port = os.open("/dev/hvc0", os.O_RDWR | os.O_NOCTTY)
         tty.setraw(self.port)

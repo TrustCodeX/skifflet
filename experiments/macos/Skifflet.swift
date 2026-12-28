@@ -158,15 +158,18 @@ final class Session: NSObject, VZVirtualMachineDelegate {
     let imageDisk: URL?
     let commandImage: String?
     let terminal: ShellTerminal?
+    let gateway: AlpineGateway?
     let pipe = Pipe()
     private var serial = Data()
     private var cancelled = false
     private var events: [DispatchSourceProtocol] = []
 
-    init(loader: VZLinuxBootLoader, imageDisk: URL?, commandImage: String?, terminal: ShellTerminal?) throws {
+    init(loader: VZLinuxBootLoader, imageDisk: URL?, commandImage: String?,
+         terminal: ShellTerminal?, packages: Bool) throws {
         self.imageDisk = imageDisk
         self.commandImage = commandImage
         self.terminal = terminal
+        gateway = packages ? AlpineGateway() : nil
         let config = VZVirtualMachineConfiguration()
         config.bootLoader = loader
         config.cpuCount = 2
@@ -176,14 +179,16 @@ final class Session: NSObject, VZVirtualMachineDelegate {
         console.attachment = VZFileHandleSerialPortAttachment(
             fileHandleForReading: terminal?.input.fileHandleForReading, fileHandleForWriting: pipe.fileHandleForWriting)
         config.serialPorts = [console]
+        if packages { config.socketDevices = [VZVirtioSocketDeviceConfiguration()] }
         try config.validate()
         guard config.networkDevices.isEmpty, config.storageDevices.isEmpty,
-              config.directorySharingDevices.isEmpty, config.socketDevices.isEmpty else {
+              config.directorySharingDevices.isEmpty, config.socketDevices.count == (packages ? 1 : 0) else {
             throw Problem("unexpected host connection")
         }
         vm = VZVirtualMachine(configuration: config)
         super.init()
         vm.delegate = self
+        try gateway?.install(on: vm)
         terminal?.abort = { [weak self] in self?.cancel() }
     }
 
@@ -238,6 +243,7 @@ final class Session: NSObject, VZVirtualMachineDelegate {
     func cancel() {
         guard !cancelled else { return }
         cancelled = true
+        gateway?.stop()
         terminal?.close()
         guard vm.canStop else { fail("session interrupted") }
         vm.stop { _ in fail("session interrupted, guest stopped") }
@@ -245,6 +251,7 @@ final class Session: NSObject, VZVirtualMachineDelegate {
     }
 
     func guestDidStop(_ virtualMachine: VZVirtualMachine) {
+        gateway?.stop()
         drain()
         if serial.range(of: Data("SKIFFLET/1 FAIL".utf8)) != nil {
             fail("guest rejected the trial")
@@ -273,6 +280,7 @@ final class Session: NSObject, VZVirtualMachineDelegate {
     }
 
     func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) {
+        gateway?.stop()
         fail("guest error. \(error.localizedDescription)")
     }
 }
@@ -281,23 +289,26 @@ final class Session: NSObject, VZVirtualMachineDelegate {
 struct CLI {
     static func main() {
         var args = Array(CommandLine.arguments.dropFirst())
+        let packages = args == ["run", "--network=alpine", "-it", "alpine", "sh"]
+        if packages { args.remove(at: 1) }
         let interactive = args == ["run", "-it", "alpine", "sh"]
         if interactive {
             args.remove(at: 1)
         } else if args.first == "run", args.dropFirst().first?.hasPrefix("-") == true {
-            fail("supported interactive command: skifflet run -it alpine sh")
+            fail("supported interactive command: skifflet run [--network=alpine] -it alpine sh")
         }
         if args == ["self-test"] {
             Report.test()
             CommandResult.test()
             ShellTerminal.test()
+            AlpineGateway.test()
             print("PASS  Serial report checks")
             return
         }
         if args == ["--help"] || args.isEmpty {
             print("Usage: skifflet doctor | smoke | self-test | run hello-world")
             print("       skifflet run (alpine|busybox) COMMAND [ARG ...]")
-            print("       skifflet run -it alpine sh")
+            print("       skifflet run [--network=alpine] -it alpine sh")
             return
         }
         let isImage = args.first == "run" && args.count >= 2
@@ -318,9 +329,15 @@ struct CLI {
             loader.commandLine = "console=hvc0 quiet panic=-1 skifflet.guest=arm64 " +
                 "systemd.unit=\(unit) systemd.show_status=false systemd.log_level=warning"
             if let image { loader.commandLine += " skifflet.image=\(image.name)" }
+            if packages { loader.commandLine += " skifflet.network=alpine" }
             let command = image?.runsCommand == true ? image?.name : nil
             let session = try Session(loader: loader, imageDisk: disk, commandImage: command,
-                                      terminal: interactive ? ShellTerminal() : nil)
+                                      terminal: interactive ? ShellTerminal() : nil, packages: packages)
+            if packages {
+                let intro = "Alpine package mode · disposable root · restricted HTTPS gateway\n" +
+                    "Run apk add curl, then curl -fsS http://127.0.0.1:18080/example\n"
+                FileHandle.standardError.write(Data(intro.utf8))
+            }
             if command != nil { session.run() }
             print("Linux ARM64  ·  2 vCPUs  ·  1 GiB  ·  memory-backed root")
             print("Verified kernel and ramdisk  ·  no network, disks, shares or host sockets")

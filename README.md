@@ -31,6 +31,11 @@ run a [command or pipeline](experiments/macos/results/commands.md) or try
 ./experiments/macos/target/skifflet run busybox sh -c 'echo hello | tr a-z A-Z'
 ```
 
+For a separate [curl installation trial](experiments/macos/README.md#install-curl-in-a-disposable-shell),
+use `run --network=alpine -it alpine sh` and run `apk add curl` inside
+the guest. This mode opts into a disposable root shell and restricted
+package downloads. The default shell stays offline and unprivileged.
+
 The [offline smoke test](experiments/macos/results/README.md) still runs
 three fixed workloads. These trials are separate from the amd64 evaluation.
 

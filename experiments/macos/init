@@ -4,6 +4,13 @@ set -eu
 exec </dev/null >/dev/hvc0 2>&1
 /bin/busybox insmod /virtio-rng.ko
 /bin/busybox insmod /autofs4.ko
+/bin/busybox mount -t proc proc /proc
+if /bin/busybox grep -qw skifflet.network=alpine /proc/cmdline; then
+    /bin/busybox insmod /vsock.ko
+    /bin/busybox insmod /vmw_vsock_virtio_transport_common.ko
+    /bin/busybox insmod /vmw_vsock_virtio_transport.ko
+fi
+/bin/busybox umount /proc
 /bin/busybox mount -t tmpfs -o mode=0755,size=512m tmpfs /newroot
 /bin/busybox cp -a /image/. /newroot/
 /bin/busybox mount --move /dev /newroot/dev

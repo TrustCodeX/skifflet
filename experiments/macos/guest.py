@@ -12,6 +12,7 @@ HERE = Path("/opt/skifflet-stage1")
 sys.path.insert(0, str(HERE))
 import audit
 import commands
+import egress
 import hub
 import shell
 import run as s1
@@ -43,7 +44,7 @@ def preflight():
     hashes = json.loads((HERE / "inputs.json").read_text())
     inputs = (s1.BIN, s1.PAYLOAD, s1.TEMPLATE, HERE / "run.py", HERE / "audit.py", HERE / "guest.py",
               HERE / "hub.py", HERE / "commands.py", HERE / "shell.py", HERE / "command-policy.json",
-              HERE / "images.json")
+              HERE / "images.json", HERE / "egress.py")
     check(set(hashes) == {f.name for f in inputs}, "input set")
     for f in inputs:
         check(not f.is_symlink() and f.is_file() and s1.digest(f) == hashes[f.name], "input drift")
@@ -74,6 +75,8 @@ def main():
     name = images[0] if imported else None
     interactive = "skifflet.tty=1" in Path("/proc/cmdline").read_text().split()
     s1.check(not interactive or name == "alpine", "unexpected terminal")
+    networks = [x for x in Path("/proc/cmdline").read_text().split() if x.startswith("skifflet.network=")]
+    s1.check(not networks or (interactive and networks == ["skifflet.network=alpine"]), "unexpected network")
     image_file = HERE / "image.oci"
     request = HERE / "command.json"
     s1.check(imported == image_file.is_file(), "missing or unsolicited image")
@@ -84,14 +87,14 @@ def main():
             binary = hub.EXECUTABLE
         else:
             try:
-                console = shell.Console(emit) if interactive else None
+                console = shell.Console(emit, egress.Mirror() if networks else None) if interactive else None
                 image = commands.CommandImage(name, image_file.read_bytes(), request.read_bytes(), console)
             except commands.MissingCommand:
                 emit(f"MISSING {name}")
                 cleanup(0)
                 return
             binary = commands.BINARY[name]
-        case = "alpine-tty" if interactive else name
+        case = "alpine-net" if networks else "alpine-tty" if interactive else name
         result = s1.trial(case, run, dict(profile, fixture=binary), image=image)
         attempt, = s1.BASE.iterdir()
         child = (attempt / "created").read_text()
