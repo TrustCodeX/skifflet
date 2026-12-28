@@ -40,6 +40,11 @@ path evidence. Run the offline tests and compare the generated CSV with
 the recorded matrix. Keep the fixture inputs, caller assumptions and
 expected outcomes reviewable together.
 
+For [stage 8](experiments/stage8/README.md), keep the launcher and
+fixture feature flags paired. Run the unprivileged audit tests first.
+The timer experiment requires a separate approved Linux guest profile.
+Do not publish private invocation records or raw journals.
+
 For the separate [Apple silicon trial](experiments/macos/README.md),
 keep the guest isolated and its evidence separate from the amd64 series.
 Commit only source, build instructions and sanitized observations.
