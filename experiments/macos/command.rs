@@ -6,7 +6,9 @@ use std::{fs, os::unix::fs::MetadataExt, path::Path};
 
 pub fn verify(bundle: &Path, name: &str, template: &str) -> Result<()> {
     let expected_hash = match name {
-        "alpine" => "9f13dddddf82f22c0c3083dba22cf37d40838323dc29c65f92e475431c4f73c0",
+        "alpine" | "alpine-tty" => {
+            "9f13dddddf82f22c0c3083dba22cf37d40838323dc29c65f92e475431c4f73c0"
+        }
         "busybox" => "15724c3b3db1d66291db9d5b81ba18327e549a9bb84f6f58f788764ec918828e",
         _ => return Err("unknown command image".into()),
     };
@@ -61,6 +63,24 @@ pub fn verify(bundle: &Path, name: &str, template: &str) -> Result<()> {
             .as_array_mut()
             .unwrap()
             .extend(policy[key].as_array().unwrap().iter().cloned());
+    }
+    if name == "alpine-tty" {
+        assert_eq!(request, ["sh"]);
+        assert_eq!(args, ["/bin/sh"]);
+        let shell = &policy["shell"];
+        expected["process"]["terminal"] = Value::Bool(true);
+        expected["process"]["env"]
+            .as_array_mut()
+            .unwrap()
+            .extend(shell["env"].as_array().unwrap().iter().cloned());
+        expected["mounts"]
+            .as_array_mut()
+            .unwrap()
+            .push(shell["mount"].clone());
+        expected["linux"]["seccomp"]["syscalls"]
+            .as_array_mut()
+            .unwrap()
+            .push(shell["rule"].clone());
     }
     assert!(config == expected, "unexpected command policy");
     Ok(())

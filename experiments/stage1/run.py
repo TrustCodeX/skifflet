@@ -93,7 +93,7 @@ def preflight():
                 fixture=digest(PAYLOAD), template=digest(TEMPLATE), boot=BOOT, limits=LIMITS, filesystem=command("stat", "-fc", "%T", BASE))
 
 
-def observe(pid, start, leaf, launcher, *, custom=False):
+def observe(pid, start, leaf, launcher, *, custom=False, console=None):
     proc = Path(f"/proc/{pid}")
     status = dict(line.split(":", 1) for line in (proc / "status").read_text().splitlines())
     check(status["PPid"].strip() == "1" and status["NSpid"].split() == [str(pid), "1"], "wrong parent")
@@ -108,7 +108,10 @@ def observe(pid, start, leaf, launcher, *, custom=False):
         check(not (proc / "ns" / ns).samefile(f"/proc/{launcher}/ns/{ns}"), f"shared {ns}")
     mounts = (proc / "mountinfo").read_text().splitlines()
     table = {line.split()[4]: set(line.split()[5].split(",")) for line in mounts}
-    check(set(table) == {"/", "/tmp", "/dev", "/proc"} and "ro" in table["/"], mounts)
+    expected = {"/", "/tmp", "/dev", "/proc"}
+    if console:
+        expected.update(("/dev/pts", "/dev/console"))
+    check(set(table) == expected and "ro" in table["/"], mounts)
     check({"nodev", "nosuid", "noexec", "ro"} <= table["/proc"], mounts)
     check(any(" - proc " in line and "subset=pid" in line for line in mounts), "unrestricted procfs")
     if custom:
@@ -118,6 +121,8 @@ def observe(pid, start, leaf, launcher, *, custom=False):
         check({"nosuid", "noexec"} <= table["/dev"] and "nodev" not in table["/dev"], mounts)
         allowed = {"null": 3, "zero": 5, "urandom": 9}
         nodes = {p.name: p.lstat() for p in dev.iterdir() if not p.is_symlink()}
+        if console:
+            console.check_devices(nodes, mounts, proc)
         check(set(nodes) == set(allowed) | {"full", "tty", "random"}, "unexpected device nodes")
         for name, minor in allowed.items():
             st = nodes[name]
@@ -131,12 +136,14 @@ def observe(pid, start, leaf, launcher, *, custom=False):
     check("memfd:stage1" in os.readlink(proc / "exe"), "unprotected waiting init")
     check({"nodev", "nosuid", "noexec"} <= table["/tmp"] and "size=8192k" in "\n".join(mounts), mounts)
     descriptors = {f.name: os.readlink(f) for f in (proc / "fd").iterdir()}
-    check(descriptors["0"] == "/dev/null", descriptors)
+    if not console:
+        check(descriptors["0"] == "/dev/null", descriptors)
     for fd in set(descriptors) - set("012"):
         flags = (proc / "fdinfo" / fd).read_text().split("flags:")[1].split()[0]
         check(int(flags, 8) & os.O_CLOEXEC, ("non-CLOEXEC", fd, descriptors[fd]))
-    for fd in ("1", "2"):
-        check(descriptors[fd] == os.readlink(f"/proc/{launcher}/fd/{fd}"), "changed stream")
+    if not console:
+        for fd in ("1", "2"):
+            check(descriptors[fd] == os.readlink(f"/proc/{launcher}/fd/{fd}"), "changed stream")
     check((leaf / "cgroup.procs").read_text().split() == [str(pid)], "membership")
     check(not (leaf.parent / "cgroup.procs").read_text(), "busy delegation root")
     for key, limit in LIMITS.items():
@@ -182,8 +189,10 @@ def prepare(path, case, token, profile):
 
 
 def trial(case, series, profile, *, image=None):
-    custom = case in ("alpine", "busybox")
+    custom = case in ("alpine", "busybox", "alpine-tty")
     check((case == "hello-world" or custom) == (image is not None), "wrong workload profile")
+    console = image.console if custom else None
+    check(bool(console) == (case == "alpine-tty"), "terminal profile mismatch")
     binary = profile["binary"]
     token = uuid.uuid4().hex
     unit = f"skifflet-{token}.service"
@@ -205,7 +214,11 @@ def trial(case, series, profile, *, image=None):
         # Keep caller-controlled bytes away from control records. The OCI file
         # size limit bounds each stream, including one byte to detect overflow.
         properties = [p for p in PROPERTIES if not p.startswith(("StandardOutput=", "StandardError=", "ExecStop="))]
-        properties += [f"StandardOutput=file:{path}/stdout", f"StandardError=file:{path}/stderr"]
+        if console:
+            properties = [p for p in properties if not p.startswith("RuntimeMaxSec=")]
+            properties += ["RuntimeMaxSec=600s", "StandardOutput=null", "StandardError=journal"]
+        else:
+            properties += [f"StandardOutput=file:{path}/stdout", f"StandardError=file:{path}/stderr"]
     for prop in properties:
         launch += ["-p", prop]
     deadline = time.monotonic() + 36
@@ -241,18 +254,24 @@ def trial(case, series, profile, *, image=None):
             fd = os.pidfd_open(pid)
             try:
                 before = readback(unit, manager, launcher, "main", "activating")
-                observed = observe(pid, child["start"], node / "workload", launcher, custom=custom)
+                if console:
+                    console.receive(launcher)
+                observed = observe(pid, child["start"], node / "workload", launcher, custom=custom, console=console)
                 save(path / "checked", dict(manager=before, child=observed))
                 if case != "waiting":
                     check(record("handoff") == child, "handoff identity")
                     after = readback(unit, manager, pid, "none", "active")
-                    check(observe(pid, child["start"], node / "workload", launcher, custom=custom)
+                    check(observe(pid, child["start"], node / "workload", launcher, custom=custom, console=console)
                           == observed, "drift")
                     check(f"Pid:\t{pid}\n" in Path(f"/proc/self/fdinfo/{fd}").read_text(), "dead pidfd")
                     save(path / "observed", after)
             finally:
                 os.close(fd)
-            if case == "stop":
+            if console:
+                if console.relay():
+                    command("systemctl", "--no-block", "stop", unit)
+                deadline = time.monotonic() + 15
+            elif case == "stop":
                 command("systemctl", "--no-block", "stop", unit)
             elif case in ("term", "force"):
                 wait(lambda: not (node / "launcher/cgroup.procs").read_text().strip(), "launcher exit")

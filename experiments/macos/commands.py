@@ -140,9 +140,12 @@ class MissingCommand(Exception):
 
 
 class CommandImage:
-    def __init__(self, name, data, request):
+    def __init__(self, name, data, request, console=None):
         self.name = name
+        self.console = console
         self.args = arguments(request)
+        if console:
+            check(name == "alpine" and self.args == ["sh"], "unsupported terminal")
         self.raw = layer(name, data)
         with tarfile.open(mode="r:", fileobj=io.BytesIO(self.raw)) as archive:
             entries = inventory(archive)
@@ -174,6 +177,12 @@ class CommandImage:
         dev, = (m for m in spec["mounts"] if m["destination"] == "/dev")
         dev["options"] = ["nosuid", "noexec", "mode=555", "size=1m"]
         spec["linux"]["readonlyPaths"].remove("/dev")
+        if self.console:
+            shell = POLICY["shell"]
+            process.update(terminal=True, env=process["env"] + shell["env"])
+            spec["mounts"].append(shell["mount"])
+            spec["linux"]["seccomp"]["syscalls"].append(shell["rule"])
+            self.console.listen(path)
         config = root.parent / "config.json"
         config.write_text(json.dumps(spec))
         config.chmod(0o444)
@@ -183,6 +192,11 @@ class CommandImage:
 
     def collect(self, path, status):
         reason, code = outcome(status)
+        if self.console:
+            if self.console.overflow:
+                reason, code = "overflow", 125
+            self.output = f"{reason} {code} {self.console.sent}"
+            return ["terminal"]
         streams = []
         for name in ("stdout", "stderr"):
             with (path / name).open("rb") as f:

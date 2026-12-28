@@ -120,7 +120,7 @@ fn check_bundle(id: &str, case: &str) -> Result<PathBuf> {
         #[cfg(feature = "arm64-guest")]
         "hello-world" => "hello-world",
         #[cfg(feature = "arm64-guest")]
-        "alpine" | "busybox" => case,
+        "alpine" | "busybox" | "alpine-tty" => case,
         "exit0" | "after0" => "exit0",
         "exit42" | "after42" => "exit42",
         "force" => "force",
@@ -145,7 +145,7 @@ fn check_bundle(id: &str, case: &str) -> Result<PathBuf> {
             expected.replace(r#"["/fixture", "hello-world"]"#, r#"["/hello"]"#),
             "rootfs/hello",
         )
-    } else if matches!(case, "alpine" | "busybox") {
+    } else if matches!(case, "alpine" | "busybox" | "alpine-tty") {
         (expected, "rootfs/bin")
     } else {
         (expected, executable)
@@ -168,7 +168,7 @@ fn check_bundle(id: &str, case: &str) -> Result<PathBuf> {
         assert!(!m.is_symlink());
     }
     #[cfg(feature = "arm64-guest")]
-    if matches!(case, "alpine" | "busybox") {
+    if matches!(case, "alpine" | "busybox" | "alpine-tty") {
         command::verify(&bundle, case, &expected)?;
         return Ok(bundle);
     }
@@ -283,9 +283,16 @@ fn main() -> Result<()> {
     }
     #[cfg(feature = "stage4")]
     limits::confirm_leaf(&case, &leaf, &header)?;
-    let (mut container, pty) = ContainerBuilder::new(id.clone(), SyscallType::default())
+    let builder = ContainerBuilder::new(id.clone(), SyscallType::default())
         .with_root_path(env::current_dir()?.join("runtime"))?
-        .with_preserved_fds(0)
+        .with_preserved_fds(0);
+    #[cfg(feature = "arm64-guest")]
+    let builder = if case == "alpine-tty" {
+        builder.with_console_socket(Some(env::current_dir()?.join("console.sock")))
+    } else {
+        builder
+    };
+    let (mut container, pty) = builder
         .as_init(&bundle)
         .with_systemd(false)
         .with_detach(true)

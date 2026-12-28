@@ -35,9 +35,10 @@ touch etc/machine-id
 echo skifflet > etc/hostname
 mkdir -p etc/systemd/system
 install -m 0644 /inputs/session.service etc/systemd/system/session.service
+sed 's/TimeoutStartSec=45s/TimeoutStartSec=645s/' /inputs/session.service > etc/systemd/system/shell.service
 find usr -type d -name __pycache__ -prune -exec rm -r {} +
 cd opt/skifflet-stage1
-install -m 0555 /inputs/{skifflet-stage1,fixture,run.py,audit.py,guest.py,hub.py,commands.py} .
+install -m 0555 /inputs/{skifflet-stage1,fixture,run.py,audit.py,guest.py,hub.py,commands.py,shell.py} .
 install -m 0444 /inputs/{command-policy.json,images.json} .
 sed 's/SCMP_ARCH_X86_64/SCMP_ARCH_AARCH64/' /inputs/config.template.json > config.template.json
 chmod 0444 config.template.json

@@ -13,6 +13,7 @@ sys.path.insert(0, str(HERE))
 import audit
 import commands
 import hub
+import shell
 import run as s1
 
 
@@ -41,7 +42,8 @@ def preflight():
         raise RuntimeError("fixture identity already in use")
     hashes = json.loads((HERE / "inputs.json").read_text())
     inputs = (s1.BIN, s1.PAYLOAD, s1.TEMPLATE, HERE / "run.py", HERE / "audit.py", HERE / "guest.py",
-              HERE / "hub.py", HERE / "commands.py", HERE / "command-policy.json", HERE / "images.json")
+              HERE / "hub.py", HERE / "commands.py", HERE / "shell.py", HERE / "command-policy.json",
+              HERE / "images.json")
     check(set(hashes) == {f.name for f in inputs}, "input set")
     for f in inputs:
         check(not f.is_symlink() and f.is_file() and s1.digest(f) == hashes[f.name], "input drift")
@@ -70,6 +72,8 @@ def main():
     s1.check(len(images) <= 1 and all(name in commands.PROFILES for name in images), "unexpected image")
     imported = bool(images)
     name = images[0] if imported else None
+    interactive = "skifflet.tty=1" in Path("/proc/cmdline").read_text().split()
+    s1.check(not interactive or name == "alpine", "unexpected terminal")
     image_file = HERE / "image.oci"
     request = HERE / "command.json"
     s1.check(imported == image_file.is_file(), "missing or unsolicited image")
@@ -80,13 +84,15 @@ def main():
             binary = hub.EXECUTABLE
         else:
             try:
-                image = commands.CommandImage(name, image_file.read_bytes(), request.read_bytes())
+                console = shell.Console(emit) if interactive else None
+                image = commands.CommandImage(name, image_file.read_bytes(), request.read_bytes(), console)
             except commands.MissingCommand:
                 emit(f"MISSING {name}")
                 cleanup(0)
                 return
             binary = commands.BINARY[name]
-        result = s1.trial(name, run, dict(profile, fixture=binary), image=image)
+        case = "alpine-tty" if interactive else name
+        result = s1.trial(case, run, dict(profile, fixture=binary), image=image)
         attempt, = s1.BASE.iterdir()
         child = (attempt / "created").read_text()
         s1.check(child == (attempt / "handoff").read_text() == (attempt / "start").read_text()
@@ -96,7 +102,7 @@ def main():
             emit("OUTPUT " + image.output)
             emit("PASS hello-world 0")
         else:
-            emit("COMMAND " + image.output)
+            emit(("EXIT " if interactive else "COMMAND ") + image.output)
     else:
         smoke(run, profile, managers, instances)
     cleanup(1 if imported else 3)

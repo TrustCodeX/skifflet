@@ -1,8 +1,9 @@
 # Skifflet on Apple silicon · Local compatibility trial
 
 A native Swift command boots one disposable Linux ARM64 guest per
-session. Run a short command in Alpine or BusyBox, the official Docker Hub
-hello-world image or a local smoke test with three fixed OCI workloads.
+session. Open an Alpine shell, run a short command in Alpine or BusyBox,
+try the official Docker Hub hello-world image or run a local smoke test
+with three fixed OCI workloads.
 The guest runs the [Rust launcher](../stage1/src/main.rs) with Youki
 `libcontainer` 0.9.0 and systemd. See [ADR 0015](../../docs/adr/0015-macos-linux-guest.md)
 for the boundaries and the [local report](results/README.md) for evidence.
@@ -10,10 +11,12 @@ for the boundaries and the [local report](results/README.md) for evidence.
 ## Run a local build
 
 Keep `skifflet-mac`, `Image` and `guest.cpio.gz` together in a trusted
-directory. From `experiments/macos`, as a regular user, run
+directory. The build creates `target/skifflet` as a local link to the
+same executable. From `experiments/macos`, as a regular user, run
 
 ```sh
-./target/skifflet-mac doctor
+./target/skifflet doctor
+./target/skifflet run -it alpine sh
 ./target/skifflet-mac run alpine cat /etc/os-release
 ./target/skifflet-mac run alpine sh -c 'echo "Alpine $(cat /etc/alpine-release)"; uname -m; id'
 ./target/skifflet-mac run busybox sh -c 'busybox | head -1; echo "Hello, Skifflet!" | tr a-z A-Z'
@@ -24,16 +27,71 @@ directory. From `experiments/macos`, as a regular user, run
 `doctor` checks virtualization support, the two embedded input hashes and
 the VM configuration without starting Linux. All execution commands
 require a regular user. Docker is only used during the build.
-Interrupt with Ctrl+C to abort. The command returns nonzero if the guest
-fails, the owner is interrupted or the transcript is incomplete.
+The command returns nonzero if the guest fails, the owner is interrupted
+or the transcript is incomplete.
 
-## Run a command
+## Interactive Alpine shell
+
+To use the short name in your current terminal, start in `experiments/macos`.
+
+```sh
+export PATH="$PWD/target:$PATH"
+skifflet run -it alpine sh
+```
+
+Wait for `skifflet:/$ `. Run these commands inside the guest.
+
+```sh
+cat /etc/alpine-release
+tty
+id
+stty size
+echo hello | tr a-z A-Z
+cd /tmp
+echo "one session" > example
+cat example
+exit 42
+```
+
+Back on the Mac, `echo "$?"` should print `42`. Each invocation gets a
+new Linux VM. The file in `/tmp` disappears with the session.
+
+| Input | Effect |
+| --- | --- |
+| Ctrl+C | Interrupt the foreground command in Linux |
+| Ctrl+Z, then `jobs` and `fg` | Suspend a foreground job, inspect it and bring it back |
+| Ctrl+D at an empty prompt or `exit` | Exit the shell and wait for cleanup |
+| Ctrl+] | Abort the VM locally and return a failure |
+| Resize the Mac terminal | Update the size of the Linux PTY |
+
+Only the exact `run -it alpine sh` form is enabled. Use a foreground
+terminal with input and output attached. The shell runs as UID and GID
+65532 with a read-only root and private `/tmp`. The guest has no network
+adapter, shared host directory or forwarded credentials. Keep secrets out
+of the session. The CLI does not save a transcript. Your terminal may
+retain scrollback.
+
+The terminal combines stdout and stderr. Output is live and untrusted.
+The Mac permits printable text and a small set of line-editing controls.
+Clipboard writes, device queries and other terminal commands are filtered.
+Expect a simple shell with `TERM=dumb`. Full-screen applications, remote
+attach, reconnect and persistent sessions are outside the trial.
+
+The shell gets up to **10 minutes**, **256 KiB of keyboard input** and
+**1 MiB of PTY output**, including echoed input. A stalled input channel
+or oversized paste can abort the session. Timeout returns 124 and output
+overflow returns 125. The regular file size limit also applies inside
+`/tmp`. See the [interactive trial](results/terminal.md) and
+[ADR 0018 proposal](https://github.com/TrustCodeX/skifflet/pull/17).
+
+## Run a batch command
 
 Use `run alpine COMMAND [ARG ...]` or `run busybox COMMAND [ARG ...]`.
 The names select [pinned](images.json) Linux ARM64 v8 manifests for
 [Alpine](https://hub.docker.com/_/alpine) 3.25.1 and
 [BusyBox](https://hub.docker.com/_/busybox) 1.38.0-glibc. Tags, other
-repositories, a TTY and interactive input are outside this trial.
+repositories and interactive input are outside these batch commands.
+Ctrl+C aborts a batch run.
 
 The CLI passes arguments literally. Give an executable name or its full
 path in the image's `PATH`. Use `sh -c` for pipes and redirects. Single
@@ -139,7 +197,7 @@ are in the report. Start in `experiments/macos`.
 ```sh
 rustup target add aarch64-unknown-linux-gnu aarch64-unknown-linux-musl
 ./build.sh
-python3 -B -m unittest -v test_session test_hub.Admission test_commands.Admission
+python3 -B -m unittest -v test_session test_hub.Admission test_commands.Admission test_terminal.Admission
 ```
 
 Review the [build script](build.sh) and [guest file list](assemble.sh)
@@ -165,7 +223,8 @@ ownership and do not change files while launching.
 
 1. [The host](Skifflet.swift) uses Apple's
    [Virtualization framework](https://developer.apple.com/documentation/virtualization)
-   with two virtual CPUs, 1 GiB RAM, entropy and an output-only serial port.
+   with two virtual CPUs, 1 GiB RAM, entropy and one serial port. Only
+   the interactive invocation enables input on that port.
    It supplies no disk, network adapter, host socket or shared directory.
 2. [Early init](init) builds a 512 MiB memory-backed root and switches
    to Debian's systemd as PID 1. A [one-shot unit](session.service)
@@ -177,14 +236,17 @@ ownership and do not change files while launching.
    GID 65532, no capabilities, per-workload limits and verified ownership.
    The [smoke auditor](../stage1/audit.py) checks distinct manager and
    reserved Instance IDs and both log streams. The hello-world path checks
-   a fixed journal transcript. Custom commands write to separate bounded
-   files in the guest. Every executed command requires the result from
+   a fixed journal transcript. Batch commands write to separate bounded
+   files. The [guest relay](shell.py) receives a PTY master from Youki
+   for the interactive shell. Every executed command requires the result from
    `.control`, collection and runtime deletion.
 4. The guest emits a fixed sequence of versioned records and powers off.
-   The host limits total console input to 256 KiB, checks the order and
-   contents of the records and requires a normal VM stop. Custom output
-   travels as Base64 inside a dedicated record. The outer VM deadline is
-   75 seconds. The service deadline inside the guest is 45 seconds.
+   The host checks record order and contents and requires a normal VM
+   stop. Batch reports are limited to 256 KiB, with a 75-second VM
+   deadline and a 45-second observer deadline. The [interactive client](Terminal.swift)
+   validates a sequence of Base64 frames with byte offsets, separately
+   limits diagnostics to 256 KiB and allows up to 75 seconds to attach.
+   Its observer deadline is 645 seconds and its outer deadline is 675 seconds.
 
 `self-test` checks the serial parser without booting Linux.
 [test_session.py](test_session.py) also tests altered images, interrupted
@@ -196,4 +258,13 @@ the command trials in isolated copies, run
 
 ```sh
 SKIFFLET_HUB_TEST=1 python3 -B -m unittest -v test_hub test_session test_commands
+```
+
+Run the [interactive tests](test_terminal.py) separately. They allocate
+their own controlling terminals, run the shell with the reviewed Alpine
+cache or pull the image if needed, and compare terminal settings before
+and after the CLI exits. Keep unrelated VM activity stable during the test.
+
+```sh
+SKIFFLET_TTY_TEST=1 python3 -B -m unittest -v test_terminal
 ```

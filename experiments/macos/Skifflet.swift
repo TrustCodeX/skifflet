@@ -134,6 +134,7 @@ struct Problem: Error, CustomStringConvertible {
 }
 
 func fail(_ message: String) -> Never {
+    restoreTerminal()
     FileHandle.standardError.write(Data("skifflet: \(message)\n".utf8))
     exit(1)
 }
@@ -156,14 +157,16 @@ final class Session: NSObject, VZVirtualMachineDelegate {
     let vm: VZVirtualMachine
     let imageDisk: URL?
     let commandImage: String?
+    let terminal: ShellTerminal?
     let pipe = Pipe()
     private var serial = Data()
     private var cancelled = false
     private var events: [DispatchSourceProtocol] = []
 
-    init(loader: VZLinuxBootLoader, imageDisk: URL?, commandImage: String?) throws {
+    init(loader: VZLinuxBootLoader, imageDisk: URL?, commandImage: String?, terminal: ShellTerminal?) throws {
         self.imageDisk = imageDisk
         self.commandImage = commandImage
+        self.terminal = terminal
         let config = VZVirtualMachineConfiguration()
         config.bootLoader = loader
         config.cpuCount = 2
@@ -171,7 +174,7 @@ final class Session: NSObject, VZVirtualMachineDelegate {
         config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
         let console = VZVirtioConsoleDeviceSerialPortConfiguration()
         console.attachment = VZFileHandleSerialPortAttachment(
-            fileHandleForReading: nil, fileHandleForWriting: pipe.fileHandleForWriting)
+            fileHandleForReading: terminal?.input.fileHandleForReading, fileHandleForWriting: pipe.fileHandleForWriting)
         config.serialPorts = [console]
         try config.validate()
         guard config.networkDevices.isEmpty, config.storageDevices.isEmpty,
@@ -181,6 +184,7 @@ final class Session: NSObject, VZVirtualMachineDelegate {
         vm = VZVirtualMachine(configuration: config)
         super.init()
         vm.delegate = self
+        terminal?.abort = { [weak self] in self?.cancel() }
     }
 
     private func drain() {
@@ -189,6 +193,16 @@ final class Session: NSObject, VZVirtualMachineDelegate {
         while true {
             let bytes = read(fd, &buffer, buffer.count)
             if bytes <= 0 { return }
+            if let terminal {
+                do { try terminal.consume(buffer.prefix(bytes)) }
+                catch {
+                    terminal.close()
+                    FileHandle.standardError.write(Data("skifflet: \(error)\n".utf8))
+                    cancel()
+                    return
+                }
+                continue
+            }
             guard serial.count + bytes <= 256 * 1024 else { cancel(); return }
             serial.append(contentsOf: buffer.prefix(bytes))
         }
@@ -201,14 +215,19 @@ final class Session: NSObject, VZVirtualMachineDelegate {
         reader.setEventHandler { self.drain() }
         reader.resume()
         events.append(reader)
-        for sig in [SIGTERM, SIGINT] {
+        for sig in [SIGTERM, SIGINT, SIGHUP, SIGQUIT] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
             source.setEventHandler { self.cancel() }
             source.resume()
             events.append(source)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 75) { self.cancel() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 75) {
+            if self.terminal?.awaitingAttach ?? true { self.cancel() }
+        }
+        if terminal != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 675) { self.cancel() }
+        }
         vm.start { result in
             if let disk = self.imageDisk { try? FileManager.default.removeItem(at: disk) }
             if case .failure(let error) = result { fail("boot failed. \(error.localizedDescription)") }
@@ -219,6 +238,7 @@ final class Session: NSObject, VZVirtualMachineDelegate {
     func cancel() {
         guard !cancelled else { return }
         cancelled = true
+        terminal?.close()
         guard vm.canStop else { fail("session interrupted") }
         vm.stop { _ in fail("session interrupted, guest stopped") }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { fail("shutdown deadline") }
@@ -230,6 +250,7 @@ final class Session: NSObject, VZVirtualMachineDelegate {
             fail("guest rejected the trial")
         }
         guard !cancelled else { fail("session interrupted") }
+        if let terminal { terminal.finish() }
         if let name = commandImage {
             guard let result = CommandResult(serial, name: name) else { fail("incomplete command result") }
             CommandResult.write(result.stdout, to: .standardOutput)
@@ -259,16 +280,24 @@ final class Session: NSObject, VZVirtualMachineDelegate {
 @main
 struct CLI {
     static func main() {
-        let args = Array(CommandLine.arguments.dropFirst())
+        var args = Array(CommandLine.arguments.dropFirst())
+        let interactive = args == ["run", "-it", "alpine", "sh"]
+        if interactive {
+            args.remove(at: 1)
+        } else if args.first == "run", args.dropFirst().first?.hasPrefix("-") == true {
+            fail("supported interactive command: skifflet run -it alpine sh")
+        }
         if args == ["self-test"] {
             Report.test()
             CommandResult.test()
+            ShellTerminal.test()
             print("PASS  Serial report checks")
             return
         }
         if args == ["--help"] || args.isEmpty {
-            print("Usage: skifflet-mac doctor | smoke | self-test | run hello-world")
-            print("       skifflet-mac run (alpine|busybox) COMMAND [ARG ...]")
+            print("Usage: skifflet doctor | smoke | self-test | run hello-world")
+            print("       skifflet run (alpine|busybox) COMMAND [ARG ...]")
+            print("       skifflet run -it alpine sh")
             return
         }
         let isImage = args.first == "run" && args.count >= 2
@@ -278,17 +307,20 @@ struct CLI {
         guard VZVirtualMachine.isSupported else { fail("virtualization unavailable") }
         var disk: URL?
         do {
+            if interactive { try ShellTerminal.requireTTY() }
             let kernel = try checkedInput("Image", kernelSHA)
             let loader = VZLinuxBootLoader(kernelURL: kernel)
             let base = try checkedInput("guest.cpio.gz", ramdiskSHA)
             let image = isImage ? try Hub.selected(args[1]) : nil
             if let image { disk = try image.ramdisk(base, arguments: Array(args.dropFirst(2))) }
             loader.initialRamdiskURL = disk ?? base
+            let unit = interactive ? "shell.service skifflet.tty=1" : "session.service"
             loader.commandLine = "console=hvc0 quiet panic=-1 skifflet.guest=arm64 " +
-                "systemd.unit=session.service systemd.show_status=false systemd.log_level=warning"
+                "systemd.unit=\(unit) systemd.show_status=false systemd.log_level=warning"
             if let image { loader.commandLine += " skifflet.image=\(image.name)" }
             let command = image?.runsCommand == true ? image?.name : nil
-            let session = try Session(loader: loader, imageDisk: disk, commandImage: command)
+            let session = try Session(loader: loader, imageDisk: disk, commandImage: command,
+                                      terminal: interactive ? ShellTerminal() : nil)
             if command != nil { session.run() }
             print("Linux ARM64  ·  2 vCPUs  ·  1 GiB  ·  memory-backed root")
             print("Verified kernel and ramdisk  ·  no network, disks, shares or host sockets")
