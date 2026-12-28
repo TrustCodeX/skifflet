@@ -1,5 +1,8 @@
 # Apple silicon compatibility report
 
+This report covers the original three-fixture build. The
+[Docker Hub trial](hello-world.md) records a separate build and run.
+
 On 2026-12-27 five consecutive [sessions](../README.md) completed on
 macOS 27.0.1 on Apple silicon. Each session used a fresh guest and three
 sequential OCI invocations. The VM powered off after the observer finished.

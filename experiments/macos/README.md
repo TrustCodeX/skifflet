@@ -1,7 +1,8 @@
 # Skifflet on Apple silicon · Local compatibility trial
 
-A native Swift command boots a single disposable Linux ARM64 guest,
-checks three real OCI workloads and exits after the guest powers off.
+A native Swift command boots one disposable Linux ARM64 guest per
+session. Choose the official Docker Hub hello-world image or a local
+smoke test with three fixed OCI workloads.
 The guest runs the [Rust launcher](../stage1/src/main.rs) with Youki
 `libcontainer` 0.9.0 and systemd. See [ADR 0015](../../docs/adr/0015-macos-linux-guest.md)
 for the boundaries and the [local report](results/README.md) for evidence.
@@ -13,15 +14,52 @@ directory. From `experiments/macos`, as a regular user, run
 
 ```sh
 ./target/skifflet-mac doctor
+./target/skifflet-mac run hello-world
 ./target/skifflet-mac smoke
 ```
 
 `doctor` checks virtualization support, the two embedded input hashes and
-the VM configuration without starting Linux. `smoke` starts a fresh VM,
-executes the fixed plan below and prints the checks after shutdown.
+the VM configuration without starting Linux. Both execution commands
+require a regular user. Docker is only used during the build.
 Interrupt with Ctrl+C to abort. The command returns nonzero if the guest
-fails, the owner is interrupted or the transcript is incomplete. The run
-needs no Docker service, network, administrator rights or installed agent.
+fails, the owner is interrupted or the transcript is incomplete.
+
+## Run the official hello-world image
+
+`run hello-world` prints the verified journal output of the
+[official application](https://hub.docker.com/_/hello-world), beginning
+with `Hello from Docker!`. Its text describes Docker installation steps.
+Skifflet actually starts `/hello` through embedded Youki under systemd.
+The final line reports status and cleanup after guest shutdown.
+
+The [host client](Hub.swift) downloads the reviewed ARM64 v8 manifest,
+configuration and compressed layer on first use. This requires a writable
+build directory and HTTPS access to Docker Hub and its blob CDN. Only an
+anonymous, repository-scoped bearer token is requested. The client never
+reads Docker credentials. It strips authorization on the allowed HTTPS
+redirect. The host caches the three public objects together in
+`hello-world-<manifest digest>.oci` beside the executable. This is a
+private cache format. Each run checks every length and SHA-256. If that
+file is damaged, move it aside to request a fresh download.
+
+The client appends the validated objects to a temporary copy of the
+initial RAM disk under one fixed path. The [guest importer](hub.py)
+verifies the OCI descriptors, platform, exact command and working directory,
+compressed layer, uncompressed DiffID and single regular executable.
+Only `/hello` is written into the read-only bundle alongside the empty
+mount points. The operator profile supplies the environment and security
+policy. The Rust launcher independently checks the binary and runtime
+configuration. The guest stays offline even on the first run.
+
+Only this exact image and invocation are supported. Tags, arbitrary
+commands, extra layers and host mounts are outside the
+[ADR 0016 proposal](https://github.com/TrustCodeX/skifflet/pull/13).
+See the [Hub trial report](results/hello-world.md) for digests and limits.
+
+## Run the offline smoke test
+
+`smoke` starts a fresh VM, executes the following plan and prints the
+checks after shutdown. This path never contacts a registry.
 
 | Invocation | Expected outcome |
 | --- | --- |
@@ -29,8 +67,7 @@ needs no Docker service, network, administrator rights or installed agent.
 | Failing job | Application exit 42, both markers and the matching manager result |
 | Service | Catch SIGTERM and exit 0 with both markers |
 
-The CLI accepts no command, image, mount or network arguments. There is no
-persistent VM, background daemon, TCP listener, guest login or catalog.
+There is no persistent VM, background daemon, TCP listener, guest login or catalog.
 This path only tests the prepared workloads. Closing the owner destroys
 the guest and all its local records.
 
@@ -45,7 +82,7 @@ are in the report. Start in `experiments/macos`.
 ```sh
 rustup target add aarch64-unknown-linux-gnu aarch64-unknown-linux-musl
 ./build.sh
-python3 -B -m unittest -v test_session
+python3 -B -m unittest -v test_session test_hub.Admission
 ```
 
 Review the [build script](build.sh) and [guest file list](assemble.sh)
@@ -78,19 +115,23 @@ ownership and do not change files while launching.
    runs the [guest observer](guest.py). The guest checks the platform,
    cgroup controllers, journal, idle identity, input digests and seccomp
    policy. The only network interface is loopback.
-3. The observer runs the [stage 1 driver](../stage1/run.py) and
-   [evidence auditor](../stage1/audit.py) for each invocation. The existing
+3. The observer runs the [stage 1 driver](../stage1/run.py). The existing
    safeguards apply before release, including separate namespaces, UID and
    GID 65532, no capabilities, per-workload limits and verified ownership.
-   The observer checks distinct manager and reserved Instance IDs, results
-   from `.control`, both log streams, collection and runtime deletion.
+   The [smoke auditor](../stage1/audit.py) checks distinct manager and
+   reserved Instance IDs and both log streams. The Hub path checks a
+   single application's journal output. Both require the result from
+   `.control`, collection and runtime deletion.
 4. The guest emits a fixed sequence of versioned records and powers off.
    The host limits total console input to 256 KiB, checks the order and
-   contents of the records and requires a normal VM stop. It does not
-   forward guest text to the terminal. The outer session deadline is
+   contents of the records and requires a normal VM stop. Only application
+   output matching the reviewed digest may reach the terminal. The outer VM deadline is
    75 seconds. The service deadline inside the guest is 45 seconds.
 
 `self-test` checks the serial parser without booting Linux.
 [test_session.py](test_session.py) also tests altered images, interrupted
 ownership and five complete boots. Run it while other VM activity is
 stable, since it checks differences in the host VM process list.
+
+To test the actual public download, verified cache replay and tampering
+in an isolated copy, run `SKIFFLET_HUB_TEST=1 python3 -B -m unittest -v test_hub`.

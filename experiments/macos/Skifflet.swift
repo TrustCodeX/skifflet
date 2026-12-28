@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import Foundation
 import Virtualization
@@ -13,12 +12,23 @@ struct Report {
         "SKIFFLET/1 CLEAN 3",
     ]
 
-    static func valid(_ serial: Data) -> Bool {
+    static func frames(_ serial: Data) -> [String] {
         guard serial.count <= 256 * 1024, serial.last == 10,
-              let text = String(data: serial, encoding: .utf8) else { return false }
-        let frames = text.replacingOccurrences(of: "\r\n", with: "\n")
+              let text = String(data: serial, encoding: .utf8) else { return [] }
+        return text.replacingOccurrences(of: "\r\n", with: "\n")
             .split(separator: "\n").filter { $0.contains("SKIFFLET/") }.map(String.init)
-        return frames == expected
+    }
+
+    static func valid(_ serial: Data) -> Bool { frames(serial) == expected }
+
+    static func imageOutput(_ serial: Data) -> String? {
+        let rows = frames(serial)
+        let prefix = "SKIFFLET/1 OUTPUT "
+        guard rows.count == 4, rows[0] == expected[0], rows[1].hasPrefix(prefix),
+              rows[2] == "SKIFFLET/1 PASS hello-world 0", rows[3] == "SKIFFLET/1 CLEAN 1",
+              let data = Data(base64Encoded: String(rows[1].dropFirst(prefix.count))),
+              sha256(data) == Hub.output else { return nil }
+        return String(data: data, encoding: .ascii)
     }
 
     static func test() {
@@ -56,19 +66,21 @@ func checkedInput(_ name: String, _ digest: String) throws -> URL {
         throw Problem("invalid input \(name)")
     }
     let data = try Data(contentsOf: url, options: .mappedIfSafe)
-    let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    let actual = sha256(data)
     guard actual == digest else { throw Problem("digest mismatch for \(name)") }
     return url
 }
 
 final class Session: NSObject, VZVirtualMachineDelegate {
     let vm: VZVirtualMachine
+    let imageDisk: URL?
     let pipe = Pipe()
     private var serial = Data()
     private var cancelled = false
     private var events: [DispatchSourceProtocol] = []
 
-    init(loader: VZLinuxBootLoader) throws {
+    init(loader: VZLinuxBootLoader, imageDisk: URL?) throws {
+        self.imageDisk = imageDisk
         let config = VZVirtualMachineConfiguration()
         config.bootLoader = loader
         config.cpuCount = 2
@@ -115,6 +127,7 @@ final class Session: NSObject, VZVirtualMachineDelegate {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 75) { self.cancel() }
         vm.start { result in
+            if let disk = self.imageDisk { try? FileManager.default.removeItem(at: disk) }
             if case .failure(let error) = result { fail("boot failed. \(error.localizedDescription)") }
         }
         dispatchMain()
@@ -133,7 +146,14 @@ final class Session: NSObject, VZVirtualMachineDelegate {
         if serial.range(of: Data("SKIFFLET/1 FAIL".utf8)) != nil {
             fail("guest rejected the trial")
         }
-        guard !cancelled, Report.valid(serial) else { fail("guest stopped without complete evidence") }
+        guard !cancelled else { fail("session interrupted") }
+        if imageDisk != nil {
+            guard let output = Report.imageOutput(serial) else { fail("image evidence incomplete") }
+            print("\n--- hello-world output ---\n\(output)\n--- end of image output ---")
+            print("Skifflet · /hello exited 0 · cleanup verified · guest powered off")
+            exit(0)
+        }
+        guard Report.valid(serial) else { fail("guest stopped without complete evidence") }
         print("PASS  One Linux ARM64 boot with systemd and cgroup v2")
         print("PASS  OCI jobs exited with 0 and 42")
         print("PASS  Service handled SIGTERM and exited with 0")
@@ -157,25 +177,35 @@ struct CLI {
             return
         }
         if args == ["--help"] || args.isEmpty {
-            print("Usage: skifflet-mac doctor | smoke | self-test")
+            print("Usage: skifflet-mac doctor | smoke | run hello-world | self-test")
             return
         }
-        guard args == ["doctor"] || args == ["smoke"] else { fail("unsupported command") }
+        let isImage = args == ["run", "hello-world"]
+        guard args == ["doctor"] || args == ["smoke"] || isImage else { fail("unsupported command") }
         guard getuid() != 0, geteuid() != 0 else { fail("run as an unprivileged user") }
+        umask(0o077)
         guard VZVirtualMachine.isSupported else { fail("virtualization unavailable") }
+        var disk: URL?
         do {
             let kernel = try checkedInput("Image", kernelSHA)
             let loader = VZLinuxBootLoader(kernelURL: kernel)
-            loader.initialRamdiskURL = try checkedInput("guest.cpio.gz", ramdiskSHA)
+            let base = try checkedInput("guest.cpio.gz", ramdiskSHA)
+            if isImage { disk = try Hub.ramdisk(base) }
+            loader.initialRamdiskURL = disk ?? base
             loader.commandLine = "console=hvc0 quiet panic=-1 skifflet.guest=arm64 " +
                 "systemd.unit=session.service systemd.show_status=false systemd.log_level=warning"
-            let session = try Session(loader: loader)
+            if isImage { loader.commandLine += " skifflet.image=hello-world" }
+            let session = try Session(loader: loader, imageDisk: disk)
             print("Linux ARM64  ·  2 vCPUs  ·  1 GiB  ·  memory-backed root")
             print("Verified kernel and ramdisk  ·  no network, disks, shares or host sockets")
-            if args == ["smoke"] {
+            if args == ["smoke"] || isImage {
+                if isImage { print("Running /hello with Skifflet, Youki and systemd") }
                 fflush(stdout)
                 session.run()
             }
-        } catch { fail(String(describing: error)) }
+        } catch {
+            if let disk { try? FileManager.default.removeItem(at: disk) }
+            fail(String(describing: error))
+        }
     }
 }

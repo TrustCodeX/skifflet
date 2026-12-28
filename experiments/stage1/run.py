@@ -167,14 +167,16 @@ def prepare(path, case, token, profile):
     return digest(config)
 
 
-def trial(case, series, profile):
+def trial(case, series, profile, *, image=None):
+    check((case == "hello-world") == (image is not None), "wrong workload profile")
     binary = profile["binary"]
     token = uuid.uuid4().hex
     unit = f"skifflet-{token}.service"
     path = BASE / token
     node = Path("/sys/fs/cgroup/skifflet.slice") / unit
     path.mkdir(mode=0o700)
-    config = prepare(path, case, token, profile)
+    config = (prepare(path, case, token, profile) if image is None else
+              image.prepare(path, token, profile, TEMPLATE))
     name = {"after0":"exit0", "after42":"exit42"}.get(case, case)
     save(path / "intent", dict(run=series, invocation=token, boot=BOOT, unit=unit,
         service=["example.test", "lab", "fixtures", name], revision="stage1-v1",
@@ -246,10 +248,16 @@ def trial(case, series, profile):
               and "/workload" not in result["writer"], result)
         kind = (result["result"], result["kind"], result["status"])
         validate(case, kind)
-        messages = command("journalctl", "--no-pager", "-o", "cat", f"_SYSTEMD_INVOCATION_ID={manager}")
-        markers = [s for s in messages.splitlines() if s.startswith("stage1 ")]
         released = case not in ("before", "waiting", "ready", "probe")
-        check(sorted(markers) == (sorted(MARKERS) if released else []), (case, markers, messages[-300:]))
+        if image is None:
+            messages = command("journalctl", "--no-pager", "-o", "cat", f"_SYSTEMD_INVOCATION_ID={manager}")
+            markers = [s for s in messages.splitlines() if s.startswith("stage1 ")]
+            check(sorted(markers) == (sorted(MARKERS) if released else []), (case, markers, messages[-300:]))
+        else:
+            command("journalctl", "--sync")
+            messages = command("journalctl", "--no-pager", "-o", "json", "_TRANSPORT=stdout",
+                               f"_SYSTEMD_INVOCATION_ID={manager}", f"_SYSTEMD_UNIT={unit}")
+            markers = [image.verify_output(messages)]
         check((path / "start").exists() == released, "unexpected start intent")
         if case in ("stop", "term", "force", "ready"):
             boundary = fields((path / "stop").read_text())

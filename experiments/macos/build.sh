@@ -55,7 +55,7 @@ cargo build --manifest-path ../stage1/Cargo.toml --locked --release \
     --target aarch64-unknown-linux-gnu --features arm64-guest
 cp "$CARGO_TARGET_DIR/aarch64-unknown-linux-gnu/release/skifflet-stage1" target/skifflet-stage1
 
-for f in init session.service guest.py assemble.sh ../stage1/{run.py,audit.py,config.template.json} \
+for f in init session.service guest.py hub.py assemble.sh ../stage1/{run.py,audit.py,config.template.json} \
          target/{fixture,skifflet-stage1}; do
     docker cp "$f" "$builder:/inputs/"
 done
@@ -67,7 +67,7 @@ printf 'let kernelSHA = "%s"\nlet ramdiskSHA = "%s"\n' \
     "$(shasum -a 256 target/Image | cut -d' ' -f1)" \
     "$(shasum -a 256 target/guest.cpio.gz | cut -d' ' -f1)" > target/Inputs.swift
 swiftc -O -warnings-as-errors -target arm64-apple-macosx14.0 \
-    Skifflet.swift target/Inputs.swift -o target/skifflet-mac
+    Skifflet.swift Hub.swift target/Inputs.swift -o target/skifflet-mac
 codesign --force --sign - --entitlements entitlements.plist target/skifflet-mac
 codesign --verify --strict target/skifflet-mac
 target/skifflet-mac self-test

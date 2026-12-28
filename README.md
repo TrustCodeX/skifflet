@@ -20,9 +20,11 @@ on both streams. Performance remains unmeasured. There is no engine release.
 The [project site](https://skifflet.com/) uses simulated catalog data.
 
 On Apple silicon, the [local macOS experiment](experiments/macos/README.md)
-boots one disposable ARM64 Linux guest and runs three fixed OCI workloads.
-The [compatibility report](experiments/macos/results/README.md) is separate
-from the Linux amd64 evaluation.
+boots a disposable ARM64 Linux guest. After a local build, run
+`./experiments/macos/target/skifflet-mac run hello-world` to execute the
+[reviewed Docker Hub image](experiments/macos/results/hello-world.md).
+The [offline smoke test](experiments/macos/results/README.md) still runs
+three fixed workloads. These trials are separate from the amd64 evaluation.
 
 ## One service across several hosts
 

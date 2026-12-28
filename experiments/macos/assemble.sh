@@ -37,7 +37,7 @@ mkdir -p etc/systemd/system
 install -m 0644 /inputs/session.service etc/systemd/system/session.service
 find usr -type d -name __pycache__ -prune -exec rm -r {} +
 cd opt/skifflet-stage1
-install -m 0555 /inputs/{skifflet-stage1,fixture,run.py,audit.py,guest.py} .
+install -m 0555 /inputs/{skifflet-stage1,fixture,run.py,audit.py,guest.py,hub.py} .
 sed 's/SCMP_ARCH_X86_64/SCMP_ARCH_AARCH64/' /inputs/config.template.json > config.template.json
 chmod 0444 config.template.json
 python3 - <<'PY'

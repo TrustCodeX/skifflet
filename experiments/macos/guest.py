@@ -11,6 +11,7 @@ import uuid
 HERE = Path("/opt/skifflet-stage1")
 sys.path.insert(0, str(HERE))
 import audit
+import hub
 import run as s1
 
 
@@ -38,7 +39,8 @@ def preflight():
             continue
         raise RuntimeError("fixture identity already in use")
     hashes = json.loads((HERE / "inputs.json").read_text())
-    inputs = (s1.BIN, s1.PAYLOAD, s1.TEMPLATE, HERE / "run.py", HERE / "audit.py", HERE / "guest.py")
+    inputs = (s1.BIN, s1.PAYLOAD, s1.TEMPLATE, HERE / "run.py", HERE / "audit.py", HERE / "guest.py",
+              HERE / "hub.py")
     check(set(hashes) == {f.name for f in inputs}, "input set")
     for f in inputs:
         check(not f.is_symlink() and f.is_file() and s1.digest(f) == hashes[f.name], "input drift")
@@ -62,6 +64,25 @@ def main():
     run = uuid.uuid4().hex
     managers, instances = set(), set()
     emit("READY arm64 systemd cgroup2")
+    imported = "skifflet.image=hello-world" in Path("/proc/cmdline").read_text().split()
+    image_file = HERE / "image.oci"
+    s1.check(imported == image_file.is_file(), "missing or unsolicited image")
+    if imported:
+        image = hub.Image(image_file.read_bytes())
+        result = s1.trial("hello-world", run, dict(profile, fixture=hub.EXECUTABLE), image=image)
+        attempt, = s1.BASE.iterdir()
+        child = (attempt / "created").read_text()
+        s1.check(child == (attempt / "handoff").read_text() == (attempt / "start").read_text()
+                 and audit.load(attempt / "intent")["run"] == run, "handoff drift")
+        s1.check(result["result"] == ("success", "exited", "0") and image.output, "image failed")
+        emit("OUTPUT " + image.output)
+        emit("PASS hello-world 0")
+    else:
+        smoke(run, profile, managers, instances)
+    cleanup(1 if imported else 3)
+
+
+def smoke(run, profile, managers, instances):
     for case, code in (("exit0", 0), ("exit42", 42), ("term", 0)):
         result = s1.trial(case, run, profile)
         paths = [f for f in s1.BASE.glob("*/intent") if audit.load(f)["case"] == case]
@@ -77,17 +98,20 @@ def main():
         managers.add(manager)
         instances.add(instance)
         emit(f"PASS {case} {code} streams=2")
-    s1.check(len(list(s1.BASE.iterdir())) == 3, "unexpected invocation")
+
+
+def cleanup(expected):
+    s1.check(len(list(s1.BASE.iterdir())) == expected, "unexpected invocation")
     s1.check(not s1.command("systemctl", "list-units", "--all", "--no-legend", "skifflet-*.service"),
              "uncollected unit")
     s1.check(not list(Path("/sys/fs/cgroup").rglob("skifflet-*.service")), "orphan cgroup")
     s1.check(str(s1.BASE) not in Path("/proc/self/mountinfo").read_text(), "leftover mount")
     for proc in Path("/proc").glob("[0-9]*/comm"):
         try:
-            s1.check(proc.read_text().strip() not in ("fixture", "skifflet-stage1"), "leftover process")
+            s1.check(proc.read_text().strip() not in ("fixture", "hello", "skifflet-stage1"), "leftover process")
         except (FileNotFoundError, ProcessLookupError):
             pass
-    emit("CLEAN 3")
+    emit(f"CLEAN {expected}")
 
 
 if __name__ == "__main__":
