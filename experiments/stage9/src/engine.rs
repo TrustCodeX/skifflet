@@ -231,6 +231,13 @@ CREATE TABLE IF NOT EXISTS receipts(
  id TEXT NOT NULL REFERENCES attempts(id), PRIMARY KEY(uid,name,key)
 );";
 
+// Only the manager's controller environment can enable the additional fixed
+// stage 9 fault cases on a disposable guest. CLI arguments cannot opt in.
+fn qualification() -> bool {
+    cfg!(feature = "alpha")
+        && env::var_os("SKIFFLET_QUALIFICATION").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
 fn checkpoint(name: &str) -> Result<()> {
     // A root-only one-shot test barrier. No request argument can enable it.
     let p = Path::new(BASE).join(format!("pause-{name}"));
@@ -462,10 +469,12 @@ impl Engine {
             }
             ["run", name, "--revision", _, "--request", key] => {
                 #[cfg(feature = "catalog")]
-                if !matches!(
-                    *name,
-                    "checkout-a" | "checkout-b" | "job-error" | "setup-failure"
-                ) {
+                if !qualification()
+                    && !matches!(
+                        *name,
+                        "checkout-a" | "checkout-b" | "job-error" | "setup-failure"
+                    )
+                {
                     return Ok(rejected());
                 }
                 let mode = match *name {
@@ -538,7 +547,12 @@ impl Engine {
                 [&name],
                 |r| r.get::<_, u64>(0),
             )? > 0
-                || self.active()?.len() >= if cfg!(feature = "catalog") { 2 } else { 8 }
+                || self.active()?.len()
+                    >= if cfg!(feature = "catalog") && !qualification() {
+                        2
+                    } else {
+                        8
+                    }
             {
                 return Ok(conflict());
             }

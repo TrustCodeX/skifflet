@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+case "$1" in
+  remove|upgrade|deconfigure)
+    if [ -d /run/systemd/system ]; then
+      units=$(systemctl list-units --no-legend --plain --no-pager --state=active,activating,deactivating,reloading 'skifflet.service' 'skifflet-*.service' 's8d*.timer' 's8d*.service')
+      if [ -n "$units" ]; then
+        echo "Finish the Skifflet workloads and timers, then stop skifflet.service before removal or upgrade." >&2
+        exit 1
+      fi
+    fi ;;
+esac

@@ -16,7 +16,11 @@ driver prepares the units, verifies the handoff and observes the outcome.
    checkpoint. The resumed launcher must record its refusal. The stop
    path requests teardown of the original unit.
 2. **Did trusted init get past the wait?** The [Rust guard](startup.rs)
-   wraps the default Youki executor. After the start notification, a
+   wraps the default Youki executor. Since the Linux alpha review, the
+   executor waits for the launcher to sync the runtime state and set a
+   separate acknowledgement word after the start notification. See the
+   [fast-exit finding](../../docs/adr/0021-startup-cancellation-and-deadline.md).
+   Expiry remains armed during this wait. Once acknowledged, a
    compare-and-exchange competes with the timer helper for the same waiting
    word. Passage disarms the expiry action. Expiry prevents late execution.
    Only a matching process in the original boot, invocation, manager unit and

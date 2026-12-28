@@ -25,6 +25,7 @@ struct Gate {
     entered: AtomicU32,
     refused: AtomicU32,
     checking: AtomicU32,
+    saved: AtomicU32,
 }
 
 fn map(create: bool) -> Result<&'static Gate> {
@@ -70,6 +71,27 @@ pub struct Guard {
 }
 
 impl Guard {
+    pub fn state_saved(&self) {
+        self.gate.saved.store(1, SeqCst);
+    }
+
+    fn wait_for_save(&self) -> bool {
+        // The OCI notification precedes the runtime state write. A fast
+        // payload must never trigger launcher teardown during that write.
+        for _ in 0..2500 {
+            if self.gate.state.load(SeqCst) != WAITING {
+                return false;
+            }
+            if self.gate.saved.load(SeqCst) == 1 {
+                return true;
+            }
+            unsafe {
+                libc::poll(std::ptr::null_mut(), 0, 2);
+            }
+        }
+        false
+    }
+
     pub fn new(case: &str) -> Result<Self> {
         Ok(Self {
             gate: map(true)?,
@@ -85,6 +107,10 @@ impl Executor for Guard {
         DefaultExecutor {}.validate(spec)
     }
     fn exec(&self, spec: &Spec) -> std::result::Result<(), ExecutorError> {
+        if !self.wait_for_save() {
+            self.gate.refused.store(1, SeqCst);
+            unsafe { libc::_exit(125) }
+        }
         self.gate.entered.store(1, SeqCst);
         if self.race {
             // Rendezvous with the helper just before its CAS. Both
@@ -325,4 +351,33 @@ pub fn check(id: &str, unit: &str, cg: &str, action: &str) -> Result<()> {
         .success());
     finish("stop")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+
+    #[test]
+    fn runtime_save_cannot_override_expiry() {
+        let guard = Guard {
+            gate: Box::leak(Box::new(Gate {
+                state: AtomicU32::new(WAITING),
+                entered: AtomicU32::new(0),
+                refused: AtomicU32::new(0),
+                checking: AtomicU32::new(0),
+                saved: AtomicU32::new(0),
+            })),
+            hold: false,
+            race: false,
+            bad_exec: false,
+        };
+        let executor = guard.clone();
+        let worker = std::thread::spawn(move || executor.wait_for_save());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(!worker.is_finished());
+        guard.state_saved();
+        assert!(worker.join().unwrap());
+        guard.gate.state.store(EXPIRED, SeqCst);
+        assert!(!guard.wait_for_save());
+    }
 }

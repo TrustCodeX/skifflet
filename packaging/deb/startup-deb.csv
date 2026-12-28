@@ -1,0 +1,17 @@
+case,attempts,passed_gate,expired,waiting,max_late_us
+armfail,100,0,0,100,
+badexec,100,100,0,0,60557
+cancel,100,0,100,0,79462
+claimed,100,0,100,0,62143
+exit0,100,100,0,0,60853
+exit42,100,100,0,0,87555
+expiry,100,0,100,0,63261
+fast-direct,100,100,0,0,74719
+fast-observed,100,100,0,0,144172
+lost,100,100,0,0,73618
+race,100,0,100,0,110028
+replacement,100,100,0,0,58255
+retry,100,0,100,0,214515
+slow-direct,100,100,0,0,80637
+slow-observed,100,100,0,0,79807
+unclaimed,100,0,100,0,66131

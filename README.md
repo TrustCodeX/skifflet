@@ -43,7 +43,12 @@ one running OCI workload through a clean controller stop and a forced kill.
 It checks the process identity, durable Instance binding and numbered output
 on both streams. The [host cost trial](experiments/stage5/results/README.md)
 compares Skifflet and Docker Engine across five paired rounds with up to
-100 sleeping containers. There is no engine release.
+100 sleeping containers. The [developer alpha package](packaging/deb/README.md)
+targets disposable Debian 13 and Ubuntu 26.04 amd64 guests. Review the
+[qualification results and timing limitations](packaging/deb/RESULTS.md)
+before using it. See the [release notes](packaging/deb/NOTES.md) and
+[beta APT instructions](packaging/deb/BETA.md).
+
 The [local catalog trial](experiments/stage6/results/README.md) followed
 two replicas through replacement on one guest. [Replay the inventory](experiments/stage6/README.md#try-the-recorded-inventory)
 to see which Instance survived. The [project site](https://skifflet.com/)
