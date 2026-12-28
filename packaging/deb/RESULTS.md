@@ -146,3 +146,19 @@ repeated the qualification on the candidate.
 These observations constrain the recommendation to dedicated disposable
 guests. No hard real-time, performance, production, physical host,
 arbitrary image or Docker Compose support is claimed.
+
+## Public beta verification
+
+After maintainer approval, the [public beta](https://store.trustcode.me/apps/skifflet?channel=beta)
+listed one amd64 package with the reviewed SHA-256. The stable APT index
+contained no Skifflet entry. The public API returned a ready Linux x86_64
+artifact. The downloaded package matched the reviewed file byte for byte.
+
+We removed the local installation from each test guest. APT selected
+`0.1.0~alpha.1` with the [scoped beta preferences](BETA.md). Ubuntu used
+the live HTTPS repository. DNS resolution failed in the Debian test VM,
+so we copied the public InRelease, indexes and package to a local file
+repository on that guest. APT verified the signed metadata there. Direct
+HTTPS installation on Debian remains unverified. Both installations
+stayed inactive until requested, passed package and preflight checks,
+matched the executable digest and recovered the original exit 42.
