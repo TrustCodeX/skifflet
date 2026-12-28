@@ -17,7 +17,7 @@ mod command;
 #[cfg(feature = "stage4")]
 #[path = "../../stage4/limits.rs"]
 mod limits;
-#[cfg(all(feature = "stage8", any(feature = "arm64-guest", feature = "stage4")))]
+#[cfg(all(feature = "stage8", feature = "arm64-guest"))]
 compile_error!("stage 8 requires its own Linux amd64 profile");
 mod protect;
 #[cfg(feature = "stage8")]
@@ -219,7 +219,19 @@ fn cleanup(id: &str, cg: &str) -> Result<()> {
     Ok(())
 }
 
+#[allow(dead_code)]
 fn main() -> Result<()> {
+    #[cfg(not(feature = "stage8"))]
+    let base = "/var/lib/skifflet-stage1";
+    #[cfg(feature = "stage8")]
+    let base = "/var/lib/skifflet-stage8";
+    run(base)
+}
+
+pub fn run(base: &str) -> Result<()> {
+    // Only the integrated engine may combine both experiment profiles.
+    #[cfg(all(feature = "stage4", feature = "stage8"))]
+    assert_eq!(base, "/var/lib/skifflet-stage9");
     let action = env::args().nth(1).unwrap_or_default();
     if action.is_empty() {
         protect::reexec()?;
@@ -231,10 +243,6 @@ fn main() -> Result<()> {
     for token in [&id, &manager] {
         assert!(token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()));
     }
-    #[cfg(not(feature = "stage8"))]
-    let base = "/var/lib/skifflet-stage1";
-    #[cfg(feature = "stage8")]
-    let base = "/var/lib/skifflet-stage8";
     assert_eq!(env::current_dir()?, Path::new(base).join(&id));
     let unit = format!("skifflet-{id}.service");
     let cg = format!("/skifflet.slice/{unit}");
@@ -263,7 +271,10 @@ fn main() -> Result<()> {
             ),
         )?;
         #[cfg(feature = "stage4")]
-        limits::snapshot(&case, &cg, &header)?;
+        if !cfg!(feature = "stage8") || matches!(case.as_str(), "deny" | "cpu" | "pids" | "memory")
+        {
+            limits::snapshot(&case, &cg, &header)?;
+        }
         return Ok(());
     }
     assert!(action.is_empty());
@@ -282,7 +293,14 @@ fn main() -> Result<()> {
     let node = Path::new("/sys/fs/cgroup").join(&cg[1..]);
     assert!(fs::read_to_string(node.join("cgroup.procs"))?.is_empty());
     #[cfg(feature = "stage4")]
-    limits::before_setup(&case, &node)?;
+    if !cfg!(feature = "stage8")
+        || matches!(
+            case.as_str(),
+            "deny" | "cpu" | "pids" | "memory" | "controller" | "missing"
+        )
+    {
+        limits::before_setup(&case, &node)?;
+    }
     fs::write(node.join("cgroup.subtree_control"), "+cpu +memory +pids")?;
     #[cfg(feature = "stage4")]
     limits::delegate(&case, &node)?;

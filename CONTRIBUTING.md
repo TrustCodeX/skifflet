@@ -45,6 +45,11 @@ fixture feature flags paired. Run the unprivileged audit tests first.
 The timer experiment requires a separate approved Linux guest profile.
 Do not publish private invocation records or raw journals.
 
+For [stage 9](experiments/stage9/README.md), run the Rust and Python
+checks first. The privileged series uses a private controller socket,
+fault injection and a separately approved guest reboot. Publish only the
+aggregate matrix and sanitized observations.
+
 For the separate [Apple silicon trial](experiments/macos/README.md),
 keep the guest isolated and its evidence separate from the amd64 series.
 Commit only source, build instructions and sanitized observations.

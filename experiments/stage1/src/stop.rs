@@ -1,5 +1,5 @@
 //! Bounded ExecStop observation. Only systemd delivers signals.
-use crate::{linux::Child, publish, value, Result};
+use super::{linux::Child, publish, value, Result};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
