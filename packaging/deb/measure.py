@@ -3,6 +3,7 @@
 import csv
 import json
 import os
+import socket
 import statistics
 import subprocess
 import sys
@@ -30,6 +31,22 @@ def cli(*args):
 def settled(state, ids):
     time.sleep(4)
     samples = []
+    residents = set()
+    transient_sets = []
+    if state != "stopped":
+        residents.add(
+            int(command("systemctl", "show", "skifflet", "-p", "MainPID", "--value"))
+        )
+    for i in ids:
+        fields = dict(
+            line.split("=", 1)
+            for line in (BASE / i / "created").read_text().splitlines()
+        )
+        residents.add(int(fields["pid"]))
+    require(
+        len(residents) == len(ids) + (state != "stopped") and 0 not in residents,
+        "resident bindings",
+    )
     for _ in range(9):
         memory = {
             k: int(v.split()[0])
@@ -49,21 +66,35 @@ def settled(state, ids):
             for f in root.rglob("cgroup.procs")
             for p in f.read_text().split()
         }
-        require(
-            len(pids) == len(ids) + (state != "stopped"), "unexpected process count"
-        )
+        require(residents <= pids, "lost resident")
+        transient_sets.append(pids - residents)
         pss = 0
-        for pid in pids:
+        for pid in residents:
             data = Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()
             pss += next(
                 int(line.split()[1]) for line in data if line.startswith("Pss:")
             )
-        samples.append((len(pids), pss, total))
+        samples.append((pss, total))
         time.sleep(0.25)
+    require(not set.intersection(*transient_sets), "unexpected resident helper")
     return [
         state,
+        len(residents),
+        max(map(len, transient_sets)),
         *(int(statistics.median(values)) for values in zip(*samples, strict=True)),
     ]
+
+
+def routes():
+    table = json.loads(command("ip", "-j", "route", "show", "table", "all"))
+    expiry = {}
+    for route in table:
+        if route.get("protocol") == "ra" and "expires" in route:
+            remaining = route.pop("expires")
+            key = json.dumps(route, sort_keys=True)
+            require(key not in expiry and remaining > 0, "ambiguous route lifetime")
+            expiry[key] = time.monotonic() + remaining
+    return table, expiry
 
 
 def inventory(ids):
@@ -79,7 +110,7 @@ def inventory(ids):
     )
     return (
         sorted(line.split()[0] for line in units.splitlines()),
-        command("ip", "route", "show", "table", "all"),
+        routes(),
         [cli("inspect", i) for i in ids],
     )
 
@@ -109,18 +140,42 @@ def main():
         else:
             raise TimeoutError("start")
     rows.append(settled("two-replicas", ids))
-    before = inventory(ids)
-    require(len(before[0]) == 3, "resident helper")
-    result = cli("impact", "drain", "B", "--scenario", "baseline")
-    require(result["source"] == "synthetic", "scenario source")
-    expected = {"A": "reduced redundancy", "D": "blocked", "E": "unknown"}
-    answers = {r["before"]["caller"]["host"]: r["impact"] for r in result["answers"]}
-    require(
-        all(answers[h] == state for h, state in expected.items()), "caller predictions"
-    )
-    cli("services")
-    cli("instances", "checkout")
-    require(before == inventory(ids), "query changed the host")
+    # Subscribe before the first snapshot. Reject any IPv4/IPv6 route event,
+    # including a transient change that disappears before the second read.
+    with socket.socket(
+        socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE
+    ) as sock:
+        sock.bind((0, 0x40 | 0x400))  # RTMGRP_IPV4_ROUTE | RTMGRP_IPV6_ROUTE
+        before = inventory(ids)
+        require(len(before[0]) == 3, "resident helper")
+        result = cli("impact", "drain", "B", "--scenario", "baseline")
+        require(result["source"] == "synthetic", "scenario source")
+        expected = {"A": "reduced redundancy", "D": "blocked", "E": "unknown"}
+        answers = {
+            r["before"]["caller"]["host"]: r["impact"] for r in result["answers"]
+        }
+        require(
+            all(answers[h] == state for h, state in expected.items()),
+            "caller predictions",
+        )
+        cli("services")
+        cli("instances", "checkout")
+        after = inventory(ids)
+        sock.setblocking(False)
+        try:
+            sock.recv(65536)
+        except BlockingIOError:
+            pass
+        else:
+            raise ValueError("kernel reported a route change")
+    require(before[0] == after[0], "unit inventory changed")
+    require(before[2] == after[2], "invocation changed")
+    require(before[1][0] == after[1][0], "routing table changed")
+    first, last = before[1][1], after[1][1]
+    # Kernel RA lifetimes are whole seconds remaining. Compare their
+    # monotonic expiry times, allowing one second of rounding and read cost.
+    require(first.keys() == last.keys(), "route lifetime inventory changed")
+    require(all(abs(first[k] - last[k]) < 1.1 for k in first), "route expiry changed")
     for i in ids:
         cli("stop", i, "--request", "end-" + i)
         require(cli("wait", i)["result"]["code"] == 0, "stop")
@@ -141,7 +196,15 @@ def main():
     command("systemctl", "stop", "skifflet")
     (BASE / "review-job").write_text(job)
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(["state", "processes", "pss_kib", "guest_used_kib"])
+    writer.writerow(
+        [
+            "state",
+            "residents",
+            "peak_extra_processes",
+            "resident_pss_kib",
+            "guest_used_kib",
+        ]
+    )
     writer.writerows(rows)
 
 

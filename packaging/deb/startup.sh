@@ -4,6 +4,8 @@ set -euo pipefail
 cd /opt/skifflet-alpha-review
 mode=${1:?smoke or series}
 [[ "$mode" = smoke || "$mode" = series ]]
+jobs=${2:-8}
+[[ $jobs =~ ^[1-8]$ ]]
 base=/var/lib/skifflet-alpha1
 test ! -e "$base/ledger.db"
 test ! -e "/root/alpha-$mode"
@@ -20,7 +22,7 @@ test ! -e "$drop/review.conf"
 cat >"$drop/review.conf" <<EOF
 [Service]
 ExecStart=
-ExecStart=/usr/bin/python3 -IB $dest/trial.py $mode --jobs 8
+ExecStart=/usr/bin/python3 -IB $dest/trial.py $mode --jobs $jobs
 MemoryMax=512M
 TasksMax=128
 StandardOutput=file:/root/alpha-$mode.log

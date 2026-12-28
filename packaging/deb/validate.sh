@@ -14,6 +14,14 @@ quiet_guest() {
     test ! -S /run/skifflet-alpha1/control
 }
 
+qualification() {
+    install -d -m 0755 "$drop"
+    test ! -e "$drop/qualification.conf"
+    # Allow deliberate controller kills in quick succession.
+    printf '[Unit]\nStartLimitIntervalSec=0\n[Service]\nEnvironment=SKIFFLET_QUALIFICATION=1\n' >"$drop/qualification.conf"
+    systemctl daemon-reload
+}
+
 case "${1:-}" in
   startup)
     mode=${2:?smoke or series}
@@ -37,18 +45,19 @@ case "${1:-}" in
     quiet_guest
     test ! -e "$base"
     install -d -m 0700 "$base"
-    install -d -m 0755 "$drop"
-    test ! -e "$drop/qualification.conf"
-    # Allow deliberate controller kills in quick succession.
-    printf '[Unit]\nStartLimitIntervalSec=0\n[Service]\nEnvironment=SKIFFLET_QUALIFICATION=1\n' >"$drop/qualification.conf"
-    systemctl daemon-reload
+    qualification
     python3 -IB test9.py before
     ;;
   after)
+    # Reboot cleared the transient setting. Use the same fault profile to
+    # distinguish a busy checkout-c from an unsupported normal workload.
+    qualification
     python3 -IB test9.py after
     python3 -IB audit9.py "$base" >/root/engine.csv
     quiet_guest
     test ! -e /root/alpha-engine
+    mv "$drop/qualification.conf" /root/alpha-engine.conf
+    systemctl daemon-reload
     mv "$base" /root/alpha-engine
     ;;
   catalog)
