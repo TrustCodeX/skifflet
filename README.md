@@ -5,7 +5,7 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Stage 5** · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+**Stage 6** · [Local service catalog](experiments/stage6/results/README.md) · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
 The [Linux process trial](experiments/stage0/results/README.md) recovered
 short-job exits after systemd collected the transient services. The
@@ -19,7 +19,10 @@ It checks the process identity, durable Instance binding and numbered output
 on both streams. The [host cost trial](experiments/stage5/results/README.md)
 compares Skifflet and Docker Engine across five paired rounds with up to
 100 sleeping containers. There is no engine release.
-The [project site](https://skifflet.com/) uses simulated catalog data.
+The [local catalog trial](experiments/stage6/results/README.md) followed
+two replicas through replacement on one guest. [Replay the inventory](experiments/stage6/README.md#try-the-recorded-inventory)
+to see which Instance survived. The [project site](https://skifflet.com/)
+shows measured host costs and simulated multi-host scenarios.
 
 On Apple silicon, the [local macOS experiment](experiments/macos/README.md)
 boots a disposable ARM64 Linux guest. After a local build, open an
@@ -118,6 +121,8 @@ Stage 4 tests isolation, resource exhaustion and guest reboot.
 [Stage 5](experiments/stage5/README.md) measures the whole guest, including
 the experimental Python controller and the Rust launcher. Its results
 apply to one single-vCPU setup.
+[Stage 6](experiments/stage6/README.md) checks a read-only local inventory
+against reconciled execution records with and without a reader.
 Registries, image builds, networking between containers and orchestration
 stay outside the experiment. The shared catalog has a separate
 [validation plan](docs/adr/0008-live-service-catalog.md#validation-and-rejection-criteria).
