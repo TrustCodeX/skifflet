@@ -75,6 +75,20 @@ Reserve `services`, `instances`, `dependencies`, `consumers` and
 An impact query selects a frozen, scoped view and explains uncertainty.
 It cannot request maintenance, probe a destination or acquire write access.
 
+### Scope future Compose commands separately
+
+The [native project commands](0029-compose-project-lifecycle.md) target a
+scoped project and container generation. Preserve the [configuration
+review](0025-compose-compatibility.md#resolve-the-project-before-acquiring-resources)
+as a read-only operation. Before mutation translate the validated plan
+into explicit controller actions. The native `rm INVOCATION` command never
+acquires project teardown or volume deletion semantics.
+
+The [optional Docker protocol](0030-docker-engine-api.md) has its own
+socket, versioning and client-visible exit conventions. It cannot relax
+controller admission or silently map a container ID to a new invocation
+on retry. Keep the private native socket and its framing unchanged.
+
 ## Alternatives and consequences
 
 Direct database access would expose private evidence and couple clients to

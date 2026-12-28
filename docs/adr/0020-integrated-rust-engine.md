@@ -61,6 +61,21 @@ For the first profile, refuse an incompatible upgrade with live units or
 pending evidence. Record the executable, library lock, policy and schema
 versions for each run. Exclude live upgrades and automatic replacement.
 
+### Leave room for Compose without requiring it
+
+The first engine must work with a prepared bundle alone. A later
+[project planner](0029-compose-project-lifecycle.md) can submit typed
+actions to the same controller. Separate a container generation and its
+resource references from the invocations it starts. Keep acquisition of
+[images](0026-image-management-and-oci-storage.md), [mounts](0027-volumes-and-bind-mounts.md)
+and [network bindings](0028-networking-and-ports.md) outside the launcher.
+Record ownership and verify the prepared inputs before OCI release.
+
+The [Docker API adapter](0030-docker-engine-api.md) is optional. A native
+start must require neither that adapter nor a project planner, registry
+connection or catalog. These boundaries guide design review without
+adding Compose operations to the stage 9 experiment.
+
 ## Alternatives and consequences
 
 Keeping the drivers independent is useful for comparison but leaves startup,

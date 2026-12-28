@@ -45,6 +45,12 @@ to a loopback listener on the origin host.
 | A monitoring agent gets a refusal at the host's private address. | If only the gateway is intended, flag the misconfigured check. The refusal says nothing about the gateway path. |
 | Another client still resolves the previous address. | Its destination differs. Keep its result separate until the intended route is verified from that context. |
 
+For a [Compose project](0028-networking-and-ports.md), a peer using
+service DNS and a host client using a published port have different
+paths. Losing the publication can leave the internal path intact. A
+`service_healthy` startup condition supplies no caller-specific proof.
+Keep both answers unknown until the relevant evidence is available.
+
 ### Keep evidence attached to the path
 
 Record the source, observation time, validity interval, caller, destination

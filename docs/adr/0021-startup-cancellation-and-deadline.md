@@ -119,6 +119,12 @@ the deadline must prevent release.
 
 ## Outcome
 
-Open for review. This is a candidate policy for stage 8. The safety of the
-expiry mechanism and its interaction with [cgroup ownership](0012-cgroup-ownership.md)
-still require review. No stage 8 implementation or result is implied.
+Open for review. The [stage 8 series](../../experiments/stage8/results/README.md)
+matched 1,600 expected outcomes on fixed workloads. Expiry won every
+contended case. Earlier passage was verified in separate cases. The trial
+does not establish a hard real-time bound or application readiness.
+
+For [Compose operations](0029-compose-project-lifecycle.md#separate-startup-order-from-runtime-dependencies),
+keep dependency waits outside this timer. A project or health timeout
+cannot retroactively cancel a successful release. An authorized stop must
+still identify the exact running invocation.

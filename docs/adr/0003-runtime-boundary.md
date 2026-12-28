@@ -43,6 +43,11 @@ A future host reporter could read reconciled state asynchronously. A slow or
 absent reader must never block process creation, handoff, exit capture or
 cleanup. The launcher must still exit after handoff.
 
+A future [image worker](0026-image-management-and-oci-storage.md) can
+supply a verified root. The controller must still approve the effective
+command, mounts, namespace and policy. Keep Compose parsing, registry
+credentials and build contexts outside the launcher.
+
 ## Why a separate process?
 
 The [upstream example](https://github.com/youki-dev/youki/blob/v0.9.0/crates/libcontainer/examples/run.rs)

@@ -54,6 +54,23 @@ Neither observation alone resolves a race between stop and release. On
 recovery preserve the original startup deadline across retries and reject
 late actions targeting a different attempt.
 
+### Extend the ledger for future projects
+
+The [Compose lifecycle](0029-compose-project-lifecycle.md) needs durable
+records above the invocation. Keep the native receipt model for each
+action and link child actions to their parent project operation.
+
+| Record | Identity and invariant |
+| --- | --- |
+| Project operation | Authenticated caller, scoped project, request key, normalized input revision and action receipts. Preserve partial progress on retry. |
+| Container generation | Immutable object ID, replica slot, admitted revision, resolved image, root and mount references. Preserve across process restarts. Allocate a new object on recreation. |
+| Resource reference | Object ID, generation, owner, driver and pending or confirmed references. A name alone cannot authorize deletion. |
+| Live attachment | Container generation, invocation and binding ID. Reconcile mounts, DNS and published ports against observed ownership before cleanup. |
+
+Persist references for stopped containers separately from live bindings.
+A stale cleanup must never remove the current generation's resources.
+These records describe a future extension to the fixed-bundle trial.
+
 ### Let evidence outlive the unit
 
 Before launch, publish an immutable, minimal invocation descriptor for the

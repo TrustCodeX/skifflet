@@ -30,6 +30,12 @@ For example, a projected drain can show that checkout on D would lose
 `payments.charge`. Neither the projection nor a later expired lease may
 drain the host, reroute calls, authorize access or restart a replica.
 
+The [native Compose planner](0029-compose-project-lifecycle.md) and the
+[optional Engine API adapter](0030-docker-engine-api.md) are control
+clients. Neither can use the reporter as a command channel. Network
+discovery and forwarding must continue if the catalog disconnects.
+Enabling a local compatibility socket grants no remote management mode.
+
 ### Preserve the same host behavior in each mode
 
 - **Standalone** — Default. Store the Service contract, invocation and

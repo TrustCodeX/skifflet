@@ -30,6 +30,23 @@ would change the decision. The first record establishes the process.
 | [0022](0022-local-api-and-cli.md) | How can a local operator safely retry a request and identify its result? | Proposed |
 | [0023](0023-versioned-catalog-reports.md) | How can host reports preserve identity and unknown evidence across revisions? | Proposed |
 | [0024](0024-alpha-release-criteria.md) | What must a Linux developer alpha demonstrate before release? | Proposed |
+| [0025](0025-compose-compatibility.md) | How do we measure file, behavior and client compatibility with Docker Compose? | Proposed |
+| [0026](0026-image-management-and-oci-storage.md) | How do image resolution and writable roots survive restarts and recreation? | Proposed |
+| [0027](0027-volumes-and-bind-mounts.md) | Which mounts retain data and who can remove them? | Proposed |
+| [0028](0028-networking-and-ports.md) | Which names and ports should peers and host clients be able to reach? | Proposed |
+| [0029](0029-compose-project-lifecycle.md) | How should the controller reconcile project operations, dependencies and replicas? | Proposed |
+| [0030](0030-docker-engine-api.md) | How could the original Compose client use an optional local Engine API adapter? | Proposed |
+
+## Docker Compose interoperability
+
+Start with the [acceptance project](0025-compose-compatibility.md#first-acceptance-project).
+Trace the database through [image selection](0026-image-management-and-oci-storage.md),
+[volume attachment](0027-volumes-and-bind-mounts.md) and
+[project networking](0028-networking-and-ports.md). Check which identities
+survive a [restart or recreation](0029-compose-project-lifecycle.md#map-project-and-runtime-identity).
+Compare the same behavior through the [optional API adapter](0030-docker-engine-api.md)
+separately. These proposals describe future work. The
+[Linux alpha scope](0024-alpha-release-criteria.md) remains unchanged.
 
 ## Review after the proof of concept
 
@@ -41,14 +58,16 @@ Approval of a scope, technical acceptance and release approval are separate.
 | Records | Evidence for review | Decision still needed |
 | --- | --- | --- |
 | 0002, 0003, 0006, 0010 | [OCI handoff](../../experiments/stage1/results/README.md) and [isolation](../../experiments/stage4/results/README.md) on Debian amd64 | Consider adopting the fixed workload profile and short-lived launcher for this guest. Recheck dependencies for the integrated build. |
-| 0004, 0011, 0012 | [Linux process](../../experiments/stage0/results/README.md), [OCI races](0011-process-ownership-and-lifecycle.md#outcome) and [resource limits](0012-cgroup-ownership.md#outcome) | Keep general supervision open pending [startup cancellation and expiry](0021-startup-cancellation-and-deadline.md). |
+| 0004, 0011, 0012 | [Linux process](../../experiments/stage0/results/README.md), [OCI races](0011-process-ownership-and-lifecycle.md#outcome) and [resource limits](0012-cgroup-ownership.md#outcome) | Recheck [startup cancellation and expiry](0021-startup-cancellation-and-deadline.md#outcome) with the integrated controller before generalizing supervision. |
 | 0005, 0013 | [Running replica](../../experiments/stage2/results/README.md) and [short jobs](../../experiments/stage3/results/README.md) | Consider adopting invocation identity and independent exit evidence. Verify shared-ledger recovery and the [client contract](0022-local-api-and-cli.md) together. |
 | 0007 | [Five paired rounds](../../experiments/stage5/results/README.md) on one vCPU | Retain the measurement method. Repeat it with the [integrated controller](0020-integrated-rust-engine.md) before generalizing. |
 | 0008, 0009, 0014 | [Local projection](../../experiments/stage6/results/README.md) and [synthetic impact](../../experiments/stage7/results/README.md) | Consider adopting read-only observation and caller-specific answers. Verify the [shared report contract](0023-versioned-catalog-reports.md) before connecting hosts. |
 | 0015–0019 | [Apple silicon results](../../experiments/macos/results/README.md) from separate session profiles | Review each exception independently. Keep Mac features outside the Linux release criteria. |
 
-Start the next design review with the [proposed alpha scope and milestones](0024-alpha-release-criteria.md).
-Stages 8–12 are proposals. No follow-up implementation is part of this review.
+The [stage 8 experiment](../../experiments/stage8/results/README.md)
+evaluated startup cancellation and expiry with fixed workloads. See the
+[alpha milestones](0024-alpha-release-criteria.md) for the remaining
+integration and release criteria.
 
 ## Stage 1 findings
 

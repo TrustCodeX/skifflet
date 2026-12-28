@@ -43,6 +43,20 @@ contents and credentials. Enforce scope on ingestion and reads. Bound bytes,
 rows and retained history. Refuse malformed or unsupported reports as a
 whole. Never publish a partial snapshot as complete.
 
+### Include Compose evidence in the existing report
+
+Map an authorized [Compose Service](0029-compose-project-lifecycle.md#map-project-and-runtime-identity)
+to a scoped Service key. Use the replica slot as a workload. Keep a
+container generation as optional provenance, never as an Instance ID.
+Do not export private paths, raw labels or resolved environment values.
+
+A declared port is configuration. A confirmed [host mapping](0028-networking-and-ports.md)
+and an internal network endpoint have different bindings. Emit only
+verified bindings with a known Interface mapping. Otherwise leave coverage
+incomplete. A container health result without an explicit Interface
+mapping leaves that Interface's readiness unknown. On restart or recreation
+require fresh evidence for the new Instance even if names and ports match.
+
 ### Preserve identity across revisions
 
 For each scope, maintain immutable confirmed bindings in both directions.
