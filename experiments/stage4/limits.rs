@@ -1,5 +1,5 @@
 //! Hooks enabled only in the stage 4 build of the fixed launcher.
-use crate::{checkpoint, publish, Result};
+use super::{checkpoint, publish, Result};
 use serde_json::json;
 use std::{fs, path::Path, process};
 

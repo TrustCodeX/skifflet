@@ -104,4 +104,6 @@ integration fails. Never silently switch supervision strategies.
 
 Open for review. [ADR 0024](0024-alpha-release-criteria.md) separates the
 proposed Linux milestone from the [Apple silicon trials](0015-macos-linux-guest.md).
-The integrated implementation has yet to be evaluated.
+The [stage 9 trial](../../experiments/stage9/results/README.md) recovered
+two replicas and short jobs through one controller. Its polling loop and
+unread snapshot test leave sustained reporting pressure open.

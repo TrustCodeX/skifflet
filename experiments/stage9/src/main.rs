@@ -1,0 +1,98 @@
+//! One Linux binary. The manager owns helper entry points and workload lifetimes.
+#[cfg(any(
+    not(feature = "stage8"),
+    not(feature = "stage4"),
+    feature = "arm64-guest"
+))]
+compile_error!("stage 9 requires the stage 8 amd64 guard alone");
+mod engine;
+mod host;
+#[path = "../../stage1/src/main.rs"]
+mod launcher;
+mod wire;
+
+use anyhow::{ensure, Result};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::os::unix::fs::MetadataExt;
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+
+const BASE: &str = "/var/lib/skifflet-stage9";
+const BIN: &str = "/opt/skifflet-stage9/skifflet";
+const SOCK: &str = "/run/skifflet-stage9/control";
+const TEMPLATE: &str = include_str!("../../stage1/config.template.json");
+
+fn token(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+fn digest(data: impl AsRef<[u8]>) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
+fn boot() -> Result<String> {
+    Ok(fs::read_to_string("/proc/sys/kernel/random/boot_id")?
+        .trim()
+        .into())
+}
+fn private(p: &Path) -> Result<()> {
+    let m = p.symlink_metadata()?;
+    ensure!(
+        m.is_dir() && m.uid() == 0 && m.mode() & 0o077 == 0,
+        "private directory required"
+    );
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let mut args: Vec<_> = env::args().skip(1).collect();
+    if env::var_os("STAGE1_ID").is_some() {
+        let id = env::var("STAGE1_ID")?;
+        ensure!(unsafe { libc::geteuid() } == 0 && token(&id) && args.len() <= 1);
+        let dir = Path::new(BASE).join(&id);
+        private(&dir)?;
+        ensure!(env::current_dir()? == dir);
+        let spec: engine::Intent = serde_json::from_slice(&fs::read("intent")?)?;
+        ensure!(
+            spec.id == id
+                && spec.profile == env::var("STAGE1_CASE")?
+                && spec.fixture == env::var("STAGE1_FIXTURE")?
+        );
+        let role = args.first().map(String::as_str).unwrap_or("");
+        if role != "cleanup" {
+            ensure!(spec.boot == boot()?);
+        }
+        let cg = fs::read_to_string("/proc/self/cgroup")?;
+        let unit = format!("/skifflet.slice/skifflet-{id}.service");
+        let expected = match role {
+            "" => format!("{unit}/launcher"),
+            "stop" | "post" => format!("{unit}/.control"),
+            "expire" => format!("/system.slice/s8d{id}.service"),
+            "cleanup" | "cancel" => "/system.slice/skifflet-stage9.service".into(),
+            _ => anyhow::bail!("invalid helper"),
+        };
+        ensure!(cg.trim() == format!("0::{expected}"));
+        return launcher::run(BASE).map_err(|e| anyhow::anyhow!("{e}"));
+    }
+    if args == ["controller"] {
+        ensure!(
+            unsafe { libc::geteuid() } == 0
+                && fs::read_to_string("/proc/self/cgroup")?.trim()
+                    == "0::/system.slice/skifflet-stage9.service"
+        );
+        unsafe {
+            libc::umask(0o077);
+        }
+        private(Path::new(BASE))?;
+        private(Path::new(SOCK).parent().unwrap())?;
+        return wire::serve();
+    }
+    let json_output = args.last().is_some_and(|x| x == "--json");
+    if json_output {
+        args.pop();
+    }
+    wire::client(args, json_output)
+}

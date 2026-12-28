@@ -5,7 +5,12 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Stage 8** · [Startup cancellation and deadlines](experiments/stage8/results/README.md) · [Impact by caller](experiments/stage7/results/README.md) · [Local catalog](experiments/stage6/results/README.md) · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+**Stage 9** · [Local Rust engine and CLI](experiments/stage9/results/README.md) · [Startup cancellation and deadlines](experiments/stage8/results/README.md) · [Impact by caller](experiments/stage7/results/README.md) · [Local catalog](experiments/stage6/results/README.md) · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+
+The [integrated Linux experiment](experiments/stage9/README.md) now runs
+two replicas through one local Rust controller and CLI. It recovers both
+identities after controller loss, replaces one replica and retains job
+results across a guest reboot. The profile accepts only reviewed fixtures.
 
 The [Linux process trial](experiments/stage0/results/README.md) recovered
 short-job exits after systemd collected the transient services. The

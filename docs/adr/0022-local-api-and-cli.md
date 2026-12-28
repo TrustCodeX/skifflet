@@ -108,6 +108,8 @@ Reject any implicit retry with a new key or client loss that stops a unit.
 
 ## Outcome
 
-Open for review. The command forms describe a proposed Linux interface.
+Open for review. The [stage 9 CLI](../../experiments/stage9/README.md#local-commands)
+exercised all seven lifecycle commands with a single root operator and
+fixed workloads. Its bounded journal tail has no continuation cursor.
 The [Mac prototype](../../experiments/macos/README.md) has a separate
 session and exit-code contract.
