@@ -1,6 +1,16 @@
 //! An instrumented experiment, never a general workload launcher.
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-compile_error!("stage 1 requires Linux x86-64");
+#[cfg(not(all(
+    target_os = "linux",
+    any(
+        all(target_arch = "x86_64", not(feature = "arm64-guest")),
+        all(
+            target_arch = "aarch64",
+            feature = "arm64-guest",
+            not(feature = "stage4")
+        )
+    )
+)))]
+compile_error!("use Linux x86-64 for stage 1 or the separate ARM64 guest profile");
 #[cfg(feature = "stage4")]
 #[path = "../../stage4/limits.rs"]
 mod limits;
@@ -104,6 +114,8 @@ fn checkpoint(name: &str) -> std::io::Result<()> {
 
 fn check_bundle(id: &str, case: &str) -> Result<PathBuf> {
     let mode = match case {
+        #[cfg(feature = "arm64-guest")]
+        "hello-world" => "hello-world",
         "exit0" | "after0" => "exit0",
         "exit42" | "after42" => "exit42",
         "force" => "force",
@@ -115,6 +127,22 @@ fn check_bundle(id: &str, case: &str) -> Result<PathBuf> {
     let expected = include_str!("../config.template.json")
         .replace("@MODE@", mode)
         .replace("@ID@", id);
+    #[cfg(feature = "arm64-guest")]
+    let expected = expected.replace("SCMP_ARCH_X86_64", "SCMP_ARCH_AARCH64");
+    let executable = "rootfs/fixture";
+    #[cfg(feature = "arm64-guest")]
+    let (expected, executable) = if case == "hello-world" {
+        assert_eq!(
+            value("STAGE1_FIXTURE"),
+            "aadcf773dad62f26c8fc7f2e4a0298aaca63ec90ec0e2e467191479baa20baec"
+        );
+        (
+            expected.replace(r#"["/fixture", "hello-world"]"#, r#"["/hello"]"#),
+            "rootfs/hello",
+        )
+    } else {
+        (expected, executable)
+    };
     #[cfg(feature = "stage4")]
     let expected = limits::policy(expected, case);
     let bundle = env::current_dir()?.join("bundle");
@@ -122,7 +150,7 @@ fn check_bundle(id: &str, case: &str) -> Result<PathBuf> {
         "",
         "config.json",
         "rootfs",
-        "rootfs/fixture",
+        executable,
         "rootfs/dev",
         "rootfs/tmp",
         "rootfs/proc",
@@ -134,7 +162,7 @@ fn check_bundle(id: &str, case: &str) -> Result<PathBuf> {
     }
     assert_eq!(fs::read_dir(bundle.join("rootfs"))?.count(), 4);
     assert_eq!(fs::read_to_string(bundle.join("config.json"))?, expected);
-    let bytes = fs::read(bundle.join("rootfs/fixture"))?;
+    let bytes = fs::read(bundle.join(executable))?;
     assert_eq!(
         format!("{:x}", Sha256::digest(bytes)),
         value("STAGE1_FIXTURE")
