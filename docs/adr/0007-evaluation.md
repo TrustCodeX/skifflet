@@ -121,6 +121,53 @@ from launch measurements.
   journal limits and measurement tools. Publish per-run data with identifiers
   sanitized so others can reproduce the comparison.
 
+#### Host timing and alternate VM profiles
+
+Treat a guest CPU stall or a long clocksource readout during the test as
+a failed precondition for timing. The 4-vCPU pilot logged multi-second
+gaps with and without an attached SSH session. Keep these attempts outside
+the measurements. The driver rejects windows outside [60, 63) seconds.
+Check for scheduling gaps independently in the guest and hypervisor logs.
+
+On this host, evaluate 2 vCPUs and then 1 if necessary, with the same
+8 GiB guest, storage, journal, application and limits. Require both pilots
+including 100 instances on the same profile. Keep that CPU count fixed
+through all ten restores. Never pool different profiles or attribute a
+guest-wide pause to an engine without independent evidence.
+
+#### Observe exec independently of launcher exit
+
+The first cost trial stopped while admitting job 88 in the 100-job
+Skifflet window. The controller observed the launcher leave and failed
+an immediate executable comparison. The original process later matched
+the fixture and emitted both markers. One durable request still had no
+binding. Preserve this failed trial separately.
+
+Use the [stage 1 check](../../experiments/stage1/run.py) with a bounded
+wait for the same pidfd-backed process to execute the reviewed file. Keep
+the handoff and start evidence, verify the manager again and bind only
+then. A timeout or dead process still fails the trial. Do not retry launch.
+Test the highest density in both pilots before repeating the full plan.
+
+#### Reference profile for Docker 26.1.5
+
+The first reference pilots stopped before readiness. The stage 1 policy
+prevented [runc 1.1.15](https://github.com/opencontainers/runc/blob/v1.1.15/libcontainer/standard_init_linux.go)
+from opening the exec FIFO and then [enumerating its own file descriptors](https://github.com/opencontainers/runc/blob/v1.1.15/libcontainer/utils/utils_unix.go).
+A third pilot reached the application and rejected a nonempty group list.
+
+For this comparison only, [Docker's OCI translation](https://github.com/moby/moby/blob/v26.1.5/daemon/oci_linux.go#L206-L207)
+repeats the primary GID in the group list. Require exactly that single
+copy of 65532 on Docker and an empty list on Skifflet. Reject every
+other group. Keep the same non-root credentials and empty capabilities.
+The reference runtime needs two close-on-exec forms of `openat` without
+creation, plus `fstatfs` and `getdents64` during initialization. The
+fixed, static fixture must deny those operations again on **both** sides
+before readiness and verify denial. A filter on flags cannot constrain
+pathnames. Report this startup difference, Docker's managed mounts and
+its injected hostname. These restrictions concern this trusted fixture
+only and do not change [Skifflet's policy](0006-isolation.md).
+
 ### Stages 6 and 7 · Evaluate the catalog independently
 
 Include the cost of local identity tracking in the engine baseline. Exclude
