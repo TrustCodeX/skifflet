@@ -28,8 +28,8 @@ from the file containing them and that the index agrees with each status.
 
 Keep design review and implementation in separate pull requests. The
 [stage 0](experiments/stage0/README.md), [stage 1](experiments/stage1/README.md),
-[stage 2](experiments/stage2/README.md), [stage 3](experiments/stage3/README.md)
-and [stage 4](experiments/stage4/README.md)
+[stage 2](experiments/stage2/README.md), [stage 3](experiments/stage3/README.md),
+[stage 4](experiments/stage4/README.md) and [stage 5](experiments/stage5/README.md)
 instructions cover Rust builds, unprivileged audit tests and privileged
 trials on a disposable VM. Keep raw host records private. A passing stage
 does not authorize the next one.

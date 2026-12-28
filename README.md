@@ -5,7 +5,7 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Stage 4** · [Isolation and limits](experiments/stage4/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+**Stage 5** · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
 The [Linux process trial](experiments/stage0/results/README.md) recovered
 short-job exits after systemd collected the transient services. The
@@ -16,7 +16,9 @@ a gap between supervisor readiness and the application's signal handler.
 The [controller recovery trial](experiments/stage2/results/README.md) follows
 one running OCI workload through a clean controller stop and a forced kill.
 It checks the process identity, durable Instance binding and numbered output
-on both streams. Performance remains unmeasured. There is no engine release.
+on both streams. The [host cost trial](experiments/stage5/results/README.md)
+compares Skifflet and Docker Engine across five paired rounds with up to
+100 sleeping containers. There is no engine release.
 The [project site](https://skifflet.com/) uses simulated catalog data.
 
 On Apple silicon, the [local macOS experiment](experiments/macos/README.md)
@@ -108,6 +110,9 @@ with a controlled Linux process. Stage 1 uses a prepared OCI bundle.
 Stage 2 introduces a local Rust controller and SQLite state for one replica.
 Stage 3 follows short jobs through exit, result import and cleanup.
 Stage 4 tests isolation, resource exhaustion and guest reboot.
+[Stage 5](experiments/stage5/README.md) measures the whole guest, including
+the experimental Python controller and the Rust launcher. Its results
+apply to one single-vCPU setup.
 Registries, image builds, networking between containers and orchestration
 stay outside the experiment. The shared catalog has a separate
 [validation plan](docs/adr/0008-live-service-catalog.md#validation-and-rejection-criteria).
