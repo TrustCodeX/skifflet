@@ -98,8 +98,9 @@ def observe(pid, start, leaf, launcher, *, custom=False, console=None):
     status = dict(line.split(":", 1) for line in (proc / "status").read_text().splitlines())
     check(status["PPid"].strip() == "1" and status["NSpid"].split() == [str(pid), "1"], "wrong parent")
     check((proc / "stat").read_text().rsplit(") ", 1)[1].split()[19] == start, "PID reused")
+    packages = bool(console and console.mirror)
     for key in ("Uid", "Gid"):
-        check(status[key].split() == ["65532"] * 4, key)
+        check(status[key].split() == ["0" if packages else "65532"] * 4, key)
     check(not status["Groups"].strip(), "supplementary groups")
     for key in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"):
         check(int(status[key], 16) == 0, key)
@@ -111,7 +112,7 @@ def observe(pid, start, leaf, launcher, *, custom=False, console=None):
     expected = {"/", "/tmp", "/dev", "/proc"}
     if console:
         expected.update(("/dev/pts", "/dev/console"))
-    check(set(table) == expected and "ro" in table["/"], mounts)
+    check(set(table) == expected and ("rw" if packages else "ro") in table["/"], mounts)
     check({"nodev", "nosuid", "noexec", "ro"} <= table["/proc"], mounts)
     check(any(" - proc " in line and "subset=pid" in line for line in mounts), "unrestricted procfs")
     if custom:
@@ -132,7 +133,7 @@ def observe(pid, start, leaf, launcher, *, custom=False, console=None):
         check("ro" in table["/dev"], "writable devices")
     for name in ("full", "tty", "random"):
         st = (proc / "root/dev" / name).stat()
-        check(st.st_uid == 0 and st.st_mode & 0o777 == 0, "unexpected device permissions")
+        check(st.st_uid == (65534 if packages else 0) and st.st_mode & 0o777 == 0, "unexpected device permissions")
     check("memfd:stage1" in os.readlink(proc / "exe"), "unprotected waiting init")
     check({"nodev", "nosuid", "noexec"} <= table["/tmp"] and "size=8192k" in "\n".join(mounts), mounts)
     descriptors = {f.name: os.readlink(f) for f in (proc / "fd").iterdir()}
@@ -189,10 +190,12 @@ def prepare(path, case, token, profile):
 
 
 def trial(case, series, profile, *, image=None):
-    custom = case in ("alpine", "busybox", "alpine-tty")
+    custom = case in ("alpine", "busybox", "alpine-tty", "alpine-net")
     check((case == "hello-world" or custom) == (image is not None), "wrong workload profile")
     console = image.console if custom else None
-    check(bool(console) == (case == "alpine-tty"), "terminal profile mismatch")
+    check(bool(console) == (case in ("alpine-tty", "alpine-net")), "terminal profile mismatch")
+    mirror = console.mirror if console else None
+    check(bool(mirror) == (case == "alpine-net"), "package profile mismatch")
     binary = profile["binary"]
     token = uuid.uuid4().hex
     unit = f"skifflet-{token}.service"
@@ -256,6 +259,8 @@ def trial(case, series, profile, *, image=None):
                 before = readback(unit, manager, launcher, "main", "activating")
                 if console:
                     console.receive(launcher)
+                if mirror:
+                    mirror.start(pid)
                 observed = observe(pid, child["start"], node / "workload", launcher, custom=custom, console=console)
                 save(path / "checked", dict(manager=before, child=observed))
                 if case != "waiting":
@@ -268,7 +273,12 @@ def trial(case, series, profile, *, image=None):
             finally:
                 os.close(fd)
             if console:
-                if console.relay():
+                try:
+                    overflow = console.relay()
+                finally:
+                    if mirror:
+                        mirror.stop()
+                if overflow:
                     command("systemctl", "--no-block", "stop", unit)
                 deadline = time.monotonic() + 15
             elif case == "stop":

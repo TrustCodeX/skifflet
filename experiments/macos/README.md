@@ -64,8 +64,8 @@ new Linux VM. The file in `/tmp` disappears with the session.
 | Ctrl+] | Abort the VM locally and return a failure |
 | Resize the Mac terminal | Update the size of the Linux PTY |
 
-Only the exact `run -it alpine sh` form is enabled. Use a foreground
-terminal with input and output attached. The shell runs as UID and GID
+Use a foreground terminal with input and output attached. The default
+`run -it alpine sh` invocation runs as UID and GID
 65532 with a read-only root and private `/tmp`. The guest has no network
 adapter, shared host directory or forwarded credentials. Keep secrets out
 of the session. The CLI does not save a transcript. Your terminal may
@@ -83,6 +83,62 @@ or oversized paste can abort the session. Timeout returns 124 and output
 overflow returns 125. The regular file size limit also applies inside
 `/tmp`. See the [interactive trial](results/terminal.md) and
 [ADR 0018 proposal](https://github.com/TrustCodeX/skifflet/pull/17).
+
+## Install curl in a disposable shell
+
+Opt into the package profile from a Mac terminal. Use the short name
+after setting `PATH` as above, or call `./target/skifflet` directly.
+
+```sh
+skifflet run --network=alpine -it alpine sh
+```
+
+Wait for `skifflet[apk]:/#`. Run these commands **inside Alpine**.
+
+```sh
+apk add curl
+apk info -e curl
+curl --version
+curl -fsS http://127.0.0.1:18080/example | grep -o 'Example Domain' | head -1
+exit
+```
+
+The last request should print `Example Domain`. The HTTP address belongs
+to the private loopback interface of the container. Each GET on `/example`
+asks the Mac to fetch `https://example.com/` over HTTPS. The Mac checks
+the TLS certificate. Direct connections from the shell to the internet
+or a LAN have no route. Public DNS inside the shell, arbitrary packages,
+general web browsing and port publishing are outside this trial.
+
+| Setting | Default shell | `--network=alpine` |
+| --- | --- | --- |
+| UID and GID in the container | 65532 | 0 |
+| Root filesystem | Read-only | Disposable, with writable package directories |
+| Regular file limit | 32,769 bytes | 8 MiB |
+| Network access | Offline | Loopback mirror for curl packages and one test page |
+| On exit | Discard session | Discard session, including the installation |
+
+Both modes use the same pinned ARM64 Alpine image, PTY controls,
+ten-minute runtime deadline, half-CPU quota, 64 MiB workload memory
+limit and 32-task ceiling. Never run the Mac CLI with sudo. The package
+mode accepts only the exact flag and command combination above.
+
+The [guest mirror](egress.py) exposes the v3.25 main ARM64 index and
+the packages needed by curl. The image's own apk checks signatures.
+A session-scoped Virtio socket connects the mirror to the
+[Mac gateway](Egress.swift). For each allowed object the gateway runs
+the macOS system `/usr/bin/curl` with a fixed HTTPS destination, a
+checked public IPv4 address and no inherited environment or curl
+configuration. The curl you install and run inside Alpine is an
+independent Linux executable.
+
+The gateway permits up to 48 requests and 16 MiB of successful response
+bodies per VM. Each package or index is limited to 2 MiB and the test
+page to 64 KiB. The gateway rejects redirects. A denied local path
+returns 403. A failed upstream request returns 502. If installation
+fails, check host IPv4 and HTTPS connectivity, repository availability
+and the [trial limits](results/egress.md). Version and dependency changes
+in the upstream index may require review. Do not disable signature checks.
 
 ## Run a batch command
 
@@ -225,15 +281,17 @@ ownership and do not change files while launching.
    [Virtualization framework](https://developer.apple.com/documentation/virtualization)
    with two virtual CPUs, 1 GiB RAM, entropy and one serial port. Only
    the interactive invocation enables input on that port.
-   It supplies no disk, network adapter, host socket or shared directory.
+   It supplies no disk, network adapter or shared directory. Only the
+   package mode adds a Virtio socket device for the restricted gateway.
 2. [Early init](init) builds a 512 MiB memory-backed root and switches
    to Debian's systemd as PID 1. A [one-shot unit](session.service)
    runs the [guest observer](guest.py). The guest checks the platform,
    cgroup controllers, journal, idle identity, input digests and seccomp
    policy. The only network interface is loopback.
 3. The observer runs the [stage 1 driver](../stage1/run.py). The existing
-   safeguards apply before release, including separate namespaces, UID and
-   GID 65532, no capabilities, per-workload limits and verified ownership.
+   safeguards apply before release, including separate namespaces, the
+   selected profile's UID and GID, empty capabilities, per-workload limits
+   and verified ownership.
    The [smoke auditor](../stage1/audit.py) checks distinct manager and
    reserved Instance IDs and both log streams. The hello-world path checks
    a fixed journal transcript. Batch commands write to separate bounded
@@ -248,7 +306,7 @@ ownership and do not change files while launching.
    limits diagnostics to 256 KiB and allows up to 75 seconds to attach.
    Its observer deadline is 645 seconds and its outer deadline is 675 seconds.
 
-`self-test` checks the serial parser without booting Linux.
+`self-test` checks serial parsing and host download policy without booting Linux.
 [test_session.py](test_session.py) also tests altered images, interrupted
 ownership and five complete boots. Run it while other VM activity is
 stable, since it checks differences in the host VM process list.
@@ -267,4 +325,12 @@ and after the CLI exits. Keep unrelated VM activity stable during the test.
 
 ```sh
 SKIFFLET_TTY_TEST=1 python3 -B -m unittest -v test_terminal
+```
+
+Run the [package tests](test_egress.py) with access to the two public
+HTTPS destinations. They include an actual install in a fresh guest,
+a second boot and a regression check of the offline shell.
+
+```sh
+SKIFFLET_EGRESS_TEST=1 python3 -B -m unittest -v test_egress
 ```

@@ -18,15 +18,17 @@ from test_session import ROOT, vm_processes
 
 CLI = ROOT / "skifflet"
 PROMPT = b"skifflet:/$ "
+PACKAGE_PROMPT = b"skifflet[apk]:/# "
 
 
-def owner():
+def owner(packages=False):
     # Keep the session leader alive until we can check the restored attributes.
     # macOS revokes the slave on session leader exit.
     os.setsid()
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
     before = termios.tcgetattr(0)
-    with subprocess.Popen([CLI, "run", "-it", "alpine", "sh"]) as task:
+    options = ["--network=alpine"] if packages else []
+    with subprocess.Popen([CLI, "run", *options, "-it", "alpine", "sh"]) as task:
         signal.signal(signal.SIGTERM, lambda *_: task.terminate())
         status = task.wait()
     if termios.tcgetattr(0) != before:
@@ -81,20 +83,20 @@ class Admission(unittest.TestCase):
                 CommandImage(image, b"", command, console=object())
 
 
-@unittest.skipUnless(os.getenv("SKIFFLET_TTY_TEST") == "1", "requires Apple silicon and the Alpine cache or Hub")
-class TerminalTrial(unittest.TestCase):
-    def start(self):
+class TerminalCase(unittest.TestCase):
+    def start(self, *, packages=False):
         original = vm_processes()
         self.master, self.slave = pty.openpty()
         self.addCleanup(os.close, self.master)
         self.addCleanup(os.close, self.slave)
         resize(self.slave, 28, 110)
+        mode = "package-owner" if packages else "owner"
         self.task = subprocess.Popen(
-            [sys.executable, "-B", str(Path(__file__).resolve()), "owner"], cwd=Path.home(),
+            [sys.executable, "-B", str(Path(__file__).resolve()), mode], cwd=Path.home(),
             stdin=self.slave, stdout=self.slave, stderr=self.slave,
             env={"PATH": "/usr/bin:/bin", "DOCKER_HOST": "unix:///disabled", "SKIFFLET_HOST_TEST": "host-only"})
         self.addCleanup(self.shutdown)
-        self.until(PROMPT, timeout=145)
+        self.until(PACKAGE_PROMPT if packages else PROMPT, timeout=145)
         self.vm = vm_processes() - original
         self.assertTrue(self.vm)
         self.assertFalse(termios.tcgetattr(self.slave)[3] & termios.ICANON)
@@ -144,6 +146,9 @@ class TerminalTrial(unittest.TestCase):
             time.sleep(0.05)
         self.assertFalse(self.vm & vm_processes(), "session VM remains")
 
+
+@unittest.skipUnless(os.getenv("SKIFFLET_TTY_TEST") == "1", "requires Apple silicon and the Alpine cache or Hub")
+class TerminalTrial(TerminalCase):
     def test_reject_non_terminal_and_unreviewed_requests(self):
         for args in [("-it", "alpine", "sh"), ("-it", "busybox", "sh"), ("-it", "alpine", "sh", "-c", "id"),
                      ("-it", "alpine", "id"), ("-t", "alpine", "sh"), ("-i", "alpine", "sh")]:
@@ -207,6 +212,8 @@ class TerminalTrial(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["package-owner"]:
+        sys.exit(owner(packages=True))
     if sys.argv[1:] == ["owner"]:
         sys.exit(owner())
     unittest.main()

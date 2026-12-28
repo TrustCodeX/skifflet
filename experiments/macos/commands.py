@@ -179,7 +179,18 @@ class CommandImage:
         spec["linux"]["readonlyPaths"].remove("/dev")
         if self.console:
             shell = POLICY["shell"]
-            process.update(terminal=True, env=process["env"] + shell["env"])
+            profile_env = shell["env"]
+            if self.console.mirror:
+                net = POLICY["alpineNetwork"]
+                spec["root"]["readonly"] = False
+                process["user"] = net["user"]
+                process["rlimits"][-1] = net["limit"]
+                for node in spec["linux"]["devices"]:
+                    node["uid"] = 65534
+                spec["linux"]["seccomp"]["syscalls"].extend(net["rules"])
+                profile_env = net["env"]
+                self.console.mirror.prepare(root)
+            process.update(terminal=True, env=process["env"] + profile_env)
             spec["mounts"].append(shell["mount"])
             spec["linux"]["seccomp"]["syscalls"].append(shell["rule"])
             self.console.listen(path)

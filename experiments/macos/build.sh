@@ -55,7 +55,7 @@ cargo build --manifest-path ../stage1/Cargo.toml --locked --release \
     --target aarch64-unknown-linux-gnu --features arm64-guest
 cp "$CARGO_TARGET_DIR/aarch64-unknown-linux-gnu/release/skifflet-stage1" target/skifflet-stage1
 
-for f in init session.service guest.py hub.py commands.py shell.py command-policy.json images.json \
+for f in init session.service guest.py hub.py commands.py shell.py egress.py command-policy.json images.json \
          assemble.sh ../stage1/{run.py,audit.py,config.template.json} \
          target/{fixture,skifflet-stage1}; do
     docker cp "$f" "$builder:/inputs/"
@@ -69,7 +69,7 @@ printf 'let kernelSHA = "%s"\nlet ramdiskSHA = "%s"\n' \
     "$(shasum -a 256 target/guest.cpio.gz | cut -d' ' -f1)" > target/Inputs.swift
 printf 'let imageProfiles = #"""\n%s\n"""#\n' "$(cat images.json)" >> target/Inputs.swift
 swiftc -O -warnings-as-errors -target arm64-apple-macosx14.0 \
-    Skifflet.swift Hub.swift Terminal.swift target/Inputs.swift -o target/skifflet-mac
+    Skifflet.swift Hub.swift Terminal.swift Egress.swift target/Inputs.swift -o target/skifflet-mac
 codesign --force --sign - --entitlements entitlements.plist target/skifflet-mac
 codesign --verify --strict target/skifflet-mac
 if [[ ! -L target/skifflet ]]; then ln -s skifflet-mac target/skifflet; fi
