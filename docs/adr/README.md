@@ -22,6 +22,7 @@ would change the decision. The first record establishes the process.
 | [0014](0014-execution-observation-and-control.md) | How can we observe a host without gaining authority over its workloads? | Proposed |
 | [0015](0015-macos-linux-guest.md) | Can a Mac run the Linux trial in one disposable ARM64 guest? | Proposed |
 | [0016](0016-pinned-hub-image.md) | Can the offline Mac guest run a reviewed Docker Hub image? | Proposed |
+| [0017](0017-macos-image-commands.md) | Can Alpine and BusyBox run operator commands in the offline Mac guest? | Proposed |
 
 ## Stage 1 findings
 
