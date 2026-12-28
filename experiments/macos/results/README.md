@@ -1,7 +1,8 @@
 # Apple silicon compatibility report
 
 This report covers the original three-fixture build. The
-[Docker Hub trial](hello-world.md) records a separate build and run.
+[Docker Hub trial](hello-world.md) and the [Alpine and BusyBox command
+trial](commands.md) record separate builds and runs.
 
 On 2026-12-27 five consecutive [sessions](../README.md) completed on
 macOS 27.0.1 on Apple silicon. Each session used a fresh guest and three

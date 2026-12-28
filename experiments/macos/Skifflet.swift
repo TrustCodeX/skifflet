@@ -47,6 +47,87 @@ struct Report {
     }
 }
 
+struct CommandResult {
+    let status: Int32
+    let stdout: Data
+    let stderr: Data
+
+    init?(_ serial: Data, name: String) {
+        let rows = Report.frames(serial)
+        guard rows.count == 3, rows[0] == Report.expected[0] else { return nil }
+        if rows[1] == "SKIFFLET/1 MISSING \(name)" && rows[2] == "SKIFFLET/1 CLEAN 0" {
+            status = 127
+            stdout = Data()
+            stderr = Data("skifflet: command not found in \(name)\n".utf8)
+            return
+        }
+        let fields = rows[1].components(separatedBy: " ")
+        guard rows[2] == "SKIFFLET/1 CLEAN 1", fields.count == 7,
+              Array(fields.prefix(3)) == ["SKIFFLET/1", "COMMAND", name],
+              let code = Int32(fields[4]), (0...255).contains(code),
+              let out = Self.decode(fields[5]), let err = Self.decode(fields[6]) else { return nil }
+        var diagnostic = ""
+        switch fields[3] {
+        case "exit": break
+        case "signal" where code > 128: diagnostic = "killed by signal \(code - 128)"
+        case "timeout" where code == 124: diagnostic = "command exceeded 6 seconds"
+        case "overflow" where code == 125: diagnostic = "command output exceeded 32 KiB per stream"
+        default: return nil
+        }
+        stdout = out
+        stderr = err + (diagnostic.isEmpty ? Data() : Data("skifflet: \(diagnostic)\n".utf8))
+        status = code
+    }
+
+    private static func decode(_ field: String) -> Data? {
+        if field == "-" { return Data() }
+        guard !field.isEmpty, let data = Data(base64Encoded: field), data.count <= 32768,
+              data.base64EncodedString() == field else { return nil }
+        return data
+    }
+
+    static func test() {
+        func parse(_ row: String, clean: String = "1") -> CommandResult? {
+            let serial = "\(Report.expected[0])\nSKIFFLET/1 \(row)\nSKIFFLET/1 CLEAN \(clean)\n"
+            return CommandResult(Data(serial.utf8), name: "alpine")
+        }
+        let valid = "COMMAND alpine exit 42 Zg== -"
+        precondition(parse(valid)?.stdout == Data([102]))
+        precondition(parse(valid)?.status == 42)
+        precondition(parse(valid, clean: "0") == nil)
+        precondition(parse("MISSING alpine", clean: "0")?.status == 127)
+        precondition(parse("MISSING alpine") == nil)
+        precondition(parse(valid + "\nSKIFFLET/1 FAIL") == nil)
+        precondition(parse("COMMAND busybox exit 42 Zg== -") == nil)
+        precondition(parse("COMMAND alpine exit 256 - -") == nil)
+        precondition(parse("COMMAND alpine timeout 0 - -") == nil)
+        precondition(parse("COMMAND alpine exit 0 !! -") == nil)
+        precondition(parse("COMMAND alpine exit 0 - " + Data(count: 32769).base64EncodedString()) == nil)
+        precondition(terminalText(Data([27, 91, 65, 13, 9, 10])) == "\\u{001b}[A\\u{000d}\t\n")
+    }
+
+    // Preserve bytes for pipes. Never send guest escape sequences to a terminal.
+    static func write(_ bytes: Data, to stream: FileHandle) {
+        if isatty(stream.fileDescriptor) == 0 {
+            stream.write(bytes)
+            return
+        }
+        stream.write(Data(terminalText(bytes).utf8))
+    }
+
+    private static func terminalText(_ bytes: Data) -> String {
+        var text = ""
+        for scalar in String(decoding: bytes, as: UTF8.self).unicodeScalars {
+            if scalar != "\n" && scalar != "\t" && CharacterSet.controlCharacters.contains(scalar) {
+                text += String(format: "\\u{%04x}", scalar.value)
+            } else {
+                text.unicodeScalars.append(scalar)
+            }
+        }
+        return text
+    }
+}
+
 struct Problem: Error, CustomStringConvertible {
     let description: String
     init(_ message: String) { description = message }
@@ -74,13 +155,15 @@ func checkedInput(_ name: String, _ digest: String) throws -> URL {
 final class Session: NSObject, VZVirtualMachineDelegate {
     let vm: VZVirtualMachine
     let imageDisk: URL?
+    let commandImage: String?
     let pipe = Pipe()
     private var serial = Data()
     private var cancelled = false
     private var events: [DispatchSourceProtocol] = []
 
-    init(loader: VZLinuxBootLoader, imageDisk: URL?) throws {
+    init(loader: VZLinuxBootLoader, imageDisk: URL?, commandImage: String?) throws {
         self.imageDisk = imageDisk
+        self.commandImage = commandImage
         let config = VZVirtualMachineConfiguration()
         config.bootLoader = loader
         config.cpuCount = 2
@@ -147,6 +230,12 @@ final class Session: NSObject, VZVirtualMachineDelegate {
             fail("guest rejected the trial")
         }
         guard !cancelled else { fail("session interrupted") }
+        if let name = commandImage {
+            guard let result = CommandResult(serial, name: name) else { fail("incomplete command result") }
+            CommandResult.write(result.stdout, to: .standardOutput)
+            CommandResult.write(result.stderr, to: .standardError)
+            exit(result.status)
+        }
         if imageDisk != nil {
             guard let output = Report.imageOutput(serial) else { fail("image evidence incomplete") }
             print("\n--- hello-world output ---\n\(output)\n--- end of image output ---")
@@ -173,14 +262,16 @@ struct CLI {
         let args = Array(CommandLine.arguments.dropFirst())
         if args == ["self-test"] {
             Report.test()
+            CommandResult.test()
             print("PASS  Serial report checks")
             return
         }
         if args == ["--help"] || args.isEmpty {
-            print("Usage: skifflet-mac doctor | smoke | run hello-world | self-test")
+            print("Usage: skifflet-mac doctor | smoke | self-test | run hello-world")
+            print("       skifflet-mac run (alpine|busybox) COMMAND [ARG ...]")
             return
         }
-        let isImage = args == ["run", "hello-world"]
+        let isImage = args.first == "run" && args.count >= 2
         guard args == ["doctor"] || args == ["smoke"] || isImage else { fail("unsupported command") }
         guard getuid() != 0, geteuid() != 0 else { fail("run as an unprivileged user") }
         umask(0o077)
@@ -190,12 +281,15 @@ struct CLI {
             let kernel = try checkedInput("Image", kernelSHA)
             let loader = VZLinuxBootLoader(kernelURL: kernel)
             let base = try checkedInput("guest.cpio.gz", ramdiskSHA)
-            if isImage { disk = try Hub.ramdisk(base) }
+            let image = isImage ? try Hub.selected(args[1]) : nil
+            if let image { disk = try image.ramdisk(base, arguments: Array(args.dropFirst(2))) }
             loader.initialRamdiskURL = disk ?? base
             loader.commandLine = "console=hvc0 quiet panic=-1 skifflet.guest=arm64 " +
                 "systemd.unit=session.service systemd.show_status=false systemd.log_level=warning"
-            if isImage { loader.commandLine += " skifflet.image=hello-world" }
-            let session = try Session(loader: loader, imageDisk: disk)
+            if let image { loader.commandLine += " skifflet.image=\(image.name)" }
+            let command = image?.runsCommand == true ? image?.name : nil
+            let session = try Session(loader: loader, imageDisk: disk, commandImage: command)
+            if command != nil { session.run() }
             print("Linux ARM64  ·  2 vCPUs  ·  1 GiB  ·  memory-backed root")
             print("Verified kernel and ramdisk  ·  no network, disks, shares or host sockets")
             if args == ["smoke"] || isImage {

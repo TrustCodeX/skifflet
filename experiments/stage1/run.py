@@ -11,6 +11,7 @@ from pathlib import Path
 import platform
 import pwd
 import shutil
+import stat
 import subprocess
 import time
 import uuid
@@ -92,7 +93,7 @@ def preflight():
                 fixture=digest(PAYLOAD), template=digest(TEMPLATE), boot=BOOT, limits=LIMITS, filesystem=command("stat", "-fc", "%T", BASE))
 
 
-def observe(pid, start, leaf, launcher):
+def observe(pid, start, leaf, launcher, *, custom=False):
     proc = Path(f"/proc/{pid}")
     status = dict(line.split(":", 1) for line in (proc / "status").read_text().splitlines())
     check(status["PPid"].strip() == "1" and status["NSpid"].split() == [str(pid), "1"], "wrong parent")
@@ -110,7 +111,20 @@ def observe(pid, start, leaf, launcher):
     check(set(table) == {"/", "/tmp", "/dev", "/proc"} and "ro" in table["/"], mounts)
     check({"nodev", "nosuid", "noexec", "ro"} <= table["/proc"], mounts)
     check(any(" - proc " in line and "subset=pid" in line for line in mounts), "unrestricted procfs")
-    check("ro" in table["/dev"], "writable devices")
+    if custom:
+        dev = proc / "root/dev"
+        info = dev.stat()
+        check(info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o555, "unsafe device directory")
+        check({"nosuid", "noexec"} <= table["/dev"] and "nodev" not in table["/dev"], mounts)
+        allowed = {"null": 3, "zero": 5, "urandom": 9}
+        nodes = {p.name: p.lstat() for p in dev.iterdir() if not p.is_symlink()}
+        check(set(nodes) == set(allowed) | {"full", "tty", "random"}, "unexpected device nodes")
+        for name, minor in allowed.items():
+            st = nodes[name]
+            check(stat.S_ISCHR(st.st_mode) and st.st_rdev == os.makedev(1, minor)
+                  and st.st_uid == 0 and stat.S_IMODE(st.st_mode) == 0o666, "device mismatch")
+    else:
+        check("ro" in table["/dev"], "writable devices")
     for name in ("full", "tty", "random"):
         st = (proc / "root/dev" / name).stat()
         check(st.st_uid == 0 and st.st_mode & 0o777 == 0, "unexpected device permissions")
@@ -168,7 +182,8 @@ def prepare(path, case, token, profile):
 
 
 def trial(case, series, profile, *, image=None):
-    check((case == "hello-world") == (image is not None), "wrong workload profile")
+    custom = case in ("alpine", "busybox")
+    check((case == "hello-world" or custom) == (image is not None), "wrong workload profile")
     binary = profile["binary"]
     token = uuid.uuid4().hex
     unit = f"skifflet-{token}.service"
@@ -185,7 +200,13 @@ def trial(case, series, profile, *, image=None):
     launch = ["systemd-run", "--no-block", "--quiet", "--unit", unit, "--slice=skifflet.slice",
               f"--working-directory={path}", f"-E", f"STAGE1_ID={token}", "-E", f"STAGE1_CASE={case}"]
     launch += ["-E", f"STAGE1_FIXTURE={profile['fixture']}", "-p", f"ReadWritePaths={node}"]
-    for prop in PROPERTIES:
+    properties = PROPERTIES
+    if custom:
+        # Keep caller-controlled bytes away from control records. The OCI file
+        # size limit bounds each stream, including one byte to detect overflow.
+        properties = [p for p in PROPERTIES if not p.startswith(("StandardOutput=", "StandardError=", "ExecStop="))]
+        properties += [f"StandardOutput=file:{path}/stdout", f"StandardError=file:{path}/stderr"]
+    for prop in properties:
         launch += ["-p", prop]
     deadline = time.monotonic() + 36
 
@@ -220,12 +241,13 @@ def trial(case, series, profile, *, image=None):
             fd = os.pidfd_open(pid)
             try:
                 before = readback(unit, manager, launcher, "main", "activating")
-                observed = observe(pid, child["start"], node / "workload", launcher)
+                observed = observe(pid, child["start"], node / "workload", launcher, custom=custom)
                 save(path / "checked", dict(manager=before, child=observed))
                 if case != "waiting":
                     check(record("handoff") == child, "handoff identity")
                     after = readback(unit, manager, pid, "none", "active")
-                    check(observe(pid, child["start"], node / "workload", launcher) == observed, "drift")
+                    check(observe(pid, child["start"], node / "workload", launcher, custom=custom)
+                          == observed, "drift")
                     check(f"Pid:\t{pid}\n" in Path(f"/proc/self/fdinfo/{fd}").read_text(), "dead pidfd")
                     save(path / "observed", after)
             finally:
@@ -247,12 +269,15 @@ def trial(case, series, profile, *, image=None):
         check(result["manager"] == manager and result["writer"].startswith(f"0::/skifflet.slice/{unit}/")
               and "/workload" not in result["writer"], result)
         kind = (result["result"], result["kind"], result["status"])
-        validate(case, kind)
+        if not custom:
+            validate(case, kind)
         released = case not in ("before", "waiting", "ready", "probe")
         if image is None:
             messages = command("journalctl", "--no-pager", "-o", "cat", f"_SYSTEMD_INVOCATION_ID={manager}")
             markers = [s for s in messages.splitlines() if s.startswith("stage1 ")]
             check(sorted(markers) == (sorted(MARKERS) if released else []), (case, markers, messages[-300:]))
+        elif custom:
+            markers = image.collect(path, kind)
         else:
             command("journalctl", "--sync")
             messages = command("journalctl", "--no-pager", "-o", "json", "_TRANSPORT=stdout",

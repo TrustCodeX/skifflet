@@ -1,0 +1,47 @@
+[
+  {
+    "name": "hello-world",
+    "manifest": {
+      "size": 1027,
+      "sha256": "5099b89d7666cc2186cad769ddc262ddc7c335b33f5fe79f9ffe50a01282b23e"
+    },
+    "config": {
+      "size": 592,
+      "sha256": "eb84fdc6f2a3a064445bb2a2fbc89c515666c428d6c96b6ab68a4cd218819688"
+    },
+    "layer": {
+      "size": 3149,
+      "sha256": "58dee6a49ef1c01bb8a00180d70f55b3527c8e7326a05b3c5135c4ff60cfb6d6"
+    }
+  },
+  {
+    "name": "alpine",
+    "manifest": {
+      "size": 1025,
+      "sha256": "b5ac4df5e99669dffdfe70f57cf3002dc86c84de66424814811c8c035428ed4a"
+    },
+    "config": {
+      "size": 627,
+      "sha256": "d465dffe275a416c4cf6fbd2dc0470791424c2b58d101f4b18df22d125314521"
+    },
+    "layer": {
+      "size": 4209212,
+      "sha256": "a41bd753a09b7ed72d1914aefb9f61000832301f2027d58baee9489242c1d0cb"
+    }
+  },
+  {
+    "name": "busybox",
+    "manifest": {
+      "size": 610,
+      "sha256": "5516c7597abcdb5e2e266dc8a8a7347621cd98a74be46e9006b9f3626f8cf83b"
+    },
+    "config": {
+      "size": 477,
+      "sha256": "315a862e3ba995fcbdff20a97145c0f60c9db1a0cc904c418ca2c0141ddd1822"
+    },
+    "layer": {
+      "size": 1916118,
+      "sha256": "181261eb3faf38dde8755970b52f41d15762c451a340eb7f845c129412421748"
+    }
+  }
+]

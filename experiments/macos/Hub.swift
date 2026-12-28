@@ -34,7 +34,7 @@ private final class Fetch: NSObject, URLSessionDataDelegate, @unchecked Sendable
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
         guard response.url?.host == "registry-1.docker.io",
-              response.url?.path.hasPrefix("/v2/library/hello-world/blobs/") == true,
+              response.url?.path.contains("/blobs/sha256:") == true,
               let url = request.url, url.scheme == "https", url.host == "production.cloudfront.docker.com",
               url.user == nil, url.password == nil, url.port == nil else {
             completionHandler(nil)
@@ -55,36 +55,51 @@ private final class Fetch: NSObject, URLSessionDataDelegate, @unchecked Sendable
     }
 }
 
-enum Hub {
-    static let manifest = "5099b89d7666cc2186cad769ddc262ddc7c335b33f5fe79f9ffe50a01282b23e"
-    static let output = "3824ba559f64bf1d449ab4ba7a0337b1a57b074a199a5253fa8a89b524c585b0"
-    // The guest also follows and checks the descriptors inside the manifest.
-    static let parts = [
-        ("manifests", 1027, manifest),
-        ("blobs", 592, "eb84fdc6f2a3a064445bb2a2fbc89c515666c428d6c96b6ab68a4cd218819688"),
-        ("blobs", 3149, "58dee6a49ef1c01bb8a00180d70f55b3527c8e7326a05b3c5135c4ff60cfb6d6"),
-    ]
+struct Hub: Decodable {
+    struct Object: Decodable {
+        let size: Int
+        let sha256: String
+    }
+    let name: String
+    let manifest: Object
+    let config: Object
+    let layer: Object
+    var runsCommand: Bool { name != "hello-world" }
 
-    static func check(_ data: Data) throws {
+    static func selected(_ name: String) throws -> Hub {
+        let profiles = try JSONDecoder().decode([Hub].self, from: Data(imageProfiles.utf8))
+        guard let image = profiles.first(where: { $0.name == name }) else {
+            throw Problem("supported images: alpine, busybox, hello-world")
+        }
+        return image
+    }
+
+    static let output = "3824ba559f64bf1d449ab4ba7a0337b1a57b074a199a5253fa8a89b524c585b0"
+    var parts: [(String, Int, String)] {
+        [("manifests", manifest.size, manifest.sha256), ("blobs", config.size, config.sha256),
+         ("blobs", layer.size, layer.sha256)]
+    }
+
+    func check(_ data: Data) throws {
         var offset = 0
         for (_, size, hash) in parts {
             guard offset + size <= data.count,
                   sha256(data.subdata(in: offset..<(offset + size))) == hash else {
-                throw Problem("hello-world digest mismatch")
+                throw Problem("\(name) digest mismatch")
             }
             offset += size
         }
         guard data.count == offset else { throw Problem("unexpected image bytes") }
     }
 
-    static func pull() throws -> Data {
-        let auth = URL(string: "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/hello-world:pull")!
+    func pull() throws -> Data {
+        let auth = URL(string: "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/\(name):pull")!
         let reply = try Fetch(32768).get(URLRequest(url: auth))
         guard let dict = try JSONSerialization.jsonObject(with: reply) as? [String: Any],
               let token = dict["token"] as? String, !token.isEmpty else { throw Problem("invalid pull token") }
         var data = Data()
         for (path, length, hash) in parts {
-            let url = URL(string: "https://registry-1.docker.io/v2/library/hello-world/\(path)/sha256:\(hash)")!
+            let url = URL(string: "https://registry-1.docker.io/v2/library/\(name)/\(path)/sha256:\(hash)")!
             var request = URLRequest(url: url)
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
@@ -98,30 +113,41 @@ enum Hub {
         return data
     }
 
-    static func image(beside base: URL) throws -> Data {
-        let cache = base.deletingLastPathComponent().appendingPathComponent("hello-world-\(manifest).oci")
+    func image(beside base: URL) throws -> Data {
+        let cache = base.deletingLastPathComponent().appendingPathComponent("\(name)-\(manifest.sha256).oci")
         let data: Data
         if FileManager.default.fileExists(atPath: cache.path) {
             let info = try FileManager.default.attributesOfItem(atPath: cache.path)
             guard info[.type] as? FileAttributeType == .typeRegular,
-                  info[.size] as? Int == 4768 else { throw Problem("invalid image cache") }
+                  info[.size] as? Int == manifest.size + config.size + layer.size else { throw Problem("invalid image cache") }
             data = try Data(contentsOf: cache)
             try check(data)
-            print("Using verified local image")
+            if !runsCommand { print("Using verified local image") }
         } else {
-            print("Pulling docker.io/library/hello-world for linux/arm64/v8")
+            let message = "Pulling docker.io/library/\(name) for linux/arm64/v8"
+            if runsCommand { FileHandle.standardError.write(Data((message + "\n").utf8)) }
+            else { print(message) }
             fflush(stdout)
             data = try pull()
             try check(data)
             try data.write(to: cache, options: .atomic)
         }
-        print("Verified hello-world@sha256:\(manifest)")
+        if !runsCommand { print("Verified hello-world@sha256:\(manifest.sha256)") }
         return data
     }
 
-    // Append a newc segment with a single constant path. No tar member is
+    // Append a newc segment with fixed paths. No tar member is
     // extracted on the Mac. Linux hands the bundle to the isolated observer.
-    static func ramdisk(_ base: URL) throws -> URL {
+    func ramdisk(_ base: URL, arguments: [String]) throws -> URL {
+        let argv = try JSONEncoder().encode(arguments)
+        if runsCommand {
+            guard let first = arguments.first, !first.isEmpty, arguments.count <= 64,
+                  argv.count <= 16384 else { throw Problem("expected a command, at most 64 words and 16 KiB of JSON") }
+            let dirs = ["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin"]
+            let leaf = first.components(separatedBy: "/").last ?? ""
+            guard !["", ".", ".."].contains(leaf), first == leaf || dirs.contains(where: { first == $0 + "/" + leaf })
+            else { throw Problem("use an image command name or an absolute path in its PATH") }
+        } else if !arguments.isEmpty { throw Problem("hello-world takes no arguments") }
         let image = try self.image(beside: base)
         var archive = try Data(contentsOf: base)
         guard sha256(archive) == ramdiskSHA else { throw Problem("ramdisk changed") }
@@ -136,6 +162,7 @@ enum Hub {
             archive.append(body)
         }
         entry("image/opt/skifflet-stage1/image.oci", image, mode: 0o100444)
+        if runsCommand { entry("image/opt/skifflet-stage1/command.json", argv, mode: 0o100444) }
         entry("TRAILER!!!", Data(), mode: 0)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("skifflet-\(UUID().uuidString).cpio")
         try archive.write(to: url, options: .withoutOverwriting)

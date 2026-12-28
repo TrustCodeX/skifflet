@@ -11,6 +11,7 @@ import uuid
 HERE = Path("/opt/skifflet-stage1")
 sys.path.insert(0, str(HERE))
 import audit
+import commands
 import hub
 import run as s1
 
@@ -40,7 +41,7 @@ def preflight():
         raise RuntimeError("fixture identity already in use")
     hashes = json.loads((HERE / "inputs.json").read_text())
     inputs = (s1.BIN, s1.PAYLOAD, s1.TEMPLATE, HERE / "run.py", HERE / "audit.py", HERE / "guest.py",
-              HERE / "hub.py")
+              HERE / "hub.py", HERE / "commands.py", HERE / "command-policy.json", HERE / "images.json")
     check(set(hashes) == {f.name for f in inputs}, "input set")
     for f in inputs:
         check(not f.is_symlink() and f.is_file() and s1.digest(f) == hashes[f.name], "input drift")
@@ -64,19 +65,38 @@ def main():
     run = uuid.uuid4().hex
     managers, instances = set(), set()
     emit("READY arm64 systemd cgroup2")
-    imported = "skifflet.image=hello-world" in Path("/proc/cmdline").read_text().split()
+    images = [arg.split("=", 1)[1] for arg in Path("/proc/cmdline").read_text().split()
+              if arg.startswith("skifflet.image=")]
+    s1.check(len(images) <= 1 and all(name in commands.PROFILES for name in images), "unexpected image")
+    imported = bool(images)
+    name = images[0] if imported else None
     image_file = HERE / "image.oci"
+    request = HERE / "command.json"
     s1.check(imported == image_file.is_file(), "missing or unsolicited image")
+    s1.check((name in commands.BINARY) == request.is_file(), "unexpected command")
     if imported:
-        image = hub.Image(image_file.read_bytes())
-        result = s1.trial("hello-world", run, dict(profile, fixture=hub.EXECUTABLE), image=image)
+        if name == "hello-world":
+            image = hub.Image(image_file.read_bytes())
+            binary = hub.EXECUTABLE
+        else:
+            try:
+                image = commands.CommandImage(name, image_file.read_bytes(), request.read_bytes())
+            except commands.MissingCommand:
+                emit(f"MISSING {name}")
+                cleanup(0)
+                return
+            binary = commands.BINARY[name]
+        result = s1.trial(name, run, dict(profile, fixture=binary), image=image)
         attempt, = s1.BASE.iterdir()
         child = (attempt / "created").read_text()
         s1.check(child == (attempt / "handoff").read_text() == (attempt / "start").read_text()
                  and audit.load(attempt / "intent")["run"] == run, "handoff drift")
-        s1.check(result["result"] == ("success", "exited", "0") and image.output, "image failed")
-        emit("OUTPUT " + image.output)
-        emit("PASS hello-world 0")
+        if name == "hello-world":
+            s1.check(result["result"] == ("success", "exited", "0") and image.output, "image failed")
+            emit("OUTPUT " + image.output)
+            emit("PASS hello-world 0")
+        else:
+            emit("COMMAND " + image.output)
     else:
         smoke(run, profile, managers, instances)
     cleanup(1 if imported else 3)
