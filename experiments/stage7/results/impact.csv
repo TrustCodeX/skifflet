@@ -1,0 +1,93 @@
+case,drain,caller,operation,before,after,impact
+baseline,B,A,checkout.place_order,"B, C",C,reduced redundancy
+baseline,B,D,checkout.place_order,B,none,blocked
+baseline,B,E,checkout.place_order,"B, C?",C?,unknown
+baseline,B,S,store.buy,"A, D",A,reduced redundancy
+second-drain,C,A,checkout.place_order,C,none,blocked
+second-drain,C,D,checkout.place_order,none,none,already blocked
+second-drain,C,E,checkout.place_order,C?,none,blocked
+second-drain,C,S,store.buy,A,none,blocked
+fresh-e,B,A,checkout.place_order,"B, C",C,reduced redundancy
+fresh-e,B,D,checkout.place_order,B,none,blocked
+fresh-e,B,E,checkout.place_order,"B, C",C,reduced redundancy
+fresh-e,B,S,store.buy,"A, D",A,reduced redundancy
+denied-e,B,A,checkout.place_order,"B, C",C,reduced redundancy
+denied-e,B,D,checkout.place_order,B,none,blocked
+denied-e,B,E,checkout.place_order,B,none,blocked
+denied-e,B,S,store.buy,"A, D",A,reduced redundancy
+unready,B,A,checkout.place_order,none,none,already blocked
+unready,B,D,checkout.place_order,none,none,already blocked
+unready,B,E,checkout.place_order,none,none,already blocked
+unready,B,S,store.buy,none,none,already blocked
+lost-b,B,A,checkout.place_order,"B?, C",C,still available
+lost-b,B,D,checkout.place_order,B?,none,blocked
+lost-b,B,E,checkout.place_order,"B?, C?",C?,unknown
+lost-b,B,S,store.buy,"A, D?",A,still available
+lost-both,B,A,checkout.place_order,"B?, C?",C?,unknown
+lost-both,B,D,checkout.place_order,"B?, C?",C?,unknown
+lost-both,B,E,checkout.place_order,"B?, C?",C?,unknown
+lost-both,B,S,store.buy,"A?, D?","A?, D?",unknown
+expired-host,B,A,checkout.place_order,"B, C?",C?,unknown
+expired-host,B,D,checkout.place_order,"B, C?",C?,unknown
+expired-host,B,E,checkout.place_order,"B, C?",C?,unknown
+expired-host,B,S,store.buy,"A, D","A?, D?",unknown
+expired-path,B,A,checkout.place_order,"B, C?",C?,unknown
+expired-path,B,D,checkout.place_order,B,none,blocked
+expired-path,B,E,checkout.place_order,"B, C?",C?,unknown
+expired-path,B,S,store.buy,"A, D",A?,unknown
+gateway,B,A,checkout.place_order,"B, C",none,blocked
+gateway,B,D,checkout.place_order,B,none,blocked
+gateway,B,E,checkout.place_order,"B, C?",C?,unknown
+gateway,B,S,store.buy,"A, D",none,blocked
+opaque,B,A,checkout.place_order,"B, C",C,reduced redundancy
+opaque,B,D,checkout.place_order,B,?,unknown
+opaque,B,E,checkout.place_order,"B, C?",C?,unknown
+opaque,B,S,store.buy,"A, D","A, D?",reduced redundancy
+duplicate,B,A,checkout.place_order,"B, C?",C?,unknown
+duplicate,B,D,checkout.place_order,"B, C?",C?,unknown
+duplicate,B,E,checkout.place_order,"B, C?",C?,unknown
+duplicate,B,S,store.buy,"A, D","A?, D?",unknown
+gap,B,A,checkout.place_order,"B, C?",C?,unknown
+gap,B,D,checkout.place_order,"B, C?",C?,unknown
+gap,B,E,checkout.place_order,"B, C?",C?,unknown
+gap,B,S,store.buy,"A, D","A?, D?",unknown
+resync,B,A,checkout.place_order,"B, C",C,reduced redundancy
+resync,B,D,checkout.place_order,B,none,blocked
+resync,B,E,checkout.place_order,"B, C?",C?,unknown
+resync,B,S,store.buy,"A, D",A,reduced redundancy
+replacement,B,A,checkout.place_order,"B, C?",C?,unknown
+replacement,B,D,checkout.place_order,"B, C?",C?,unknown
+replacement,B,E,checkout.place_order,"B, C?",C?,unknown
+replacement,B,S,store.buy,"A, D","A?, D?",unknown
+reverified,B,A,checkout.place_order,"B, C",C,reduced redundancy
+reverified,B,D,checkout.place_order,"B, C?",C?,unknown
+reverified,B,E,checkout.place_order,"B, C?",C?,unknown
+reverified,B,S,store.buy,"A, D","A, D?",reduced redundancy
+missing-map,B,A,checkout.place_order,"B, C",C,reduced redundancy
+missing-map,B,D,checkout.place_order,B,none,blocked
+missing-map,B,E,checkout.place_order,"B, C?",C?,unknown
+missing-map,B,S,store.buy,"A?, D?, E?","A?, D?, E?",unknown
+cycle,B,A,checkout.place_order,"B, C",C,unknown
+cycle,B,D,checkout.place_order,B,none,blocked
+cycle,B,E,checkout.place_order,"B, C?",C?,unknown
+cycle,B,S,store.buy,"A?, D?",A?,unknown
+trace-loss,B,A,checkout.place_order,"B, C",C,reduced redundancy
+trace-loss,B,D,checkout.place_order,B,none,blocked
+trace-loss,B,E,checkout.place_order,"B, C?",C?,unknown
+trace-loss,B,S,store.buy,"A, D",A,reduced redundancy
+incomplete,B,A,checkout.place_order,"B, C",C,reduced redundancy
+incomplete,B,D,checkout.place_order,B,?,unknown
+incomplete,B,E,checkout.place_order,"B, C?",C?,unknown
+incomplete,B,S,store.buy,"A, D","A, D?",reduced redundancy
+disconnected,B,A,checkout.place_order,unknown,unknown,unknown
+disconnected,B,D,checkout.place_order,unknown,unknown,unknown
+disconnected,B,E,checkout.place_order,unknown,unknown,unknown
+disconnected,B,S,store.buy,unknown,unknown,unknown
+reconnected,B,A,checkout.place_order,"B, C",C,reduced redundancy
+reconnected,B,D,checkout.place_order,B,none,blocked
+reconnected,B,E,checkout.place_order,"B, C?",C?,unknown
+reconnected,B,S,store.buy,"A, D",A,reduced redundancy
+cache-drain,K,A,checkout.place_order,"B, C","B, C",possible degradation
+cache-drain,K,D,checkout.place_order,B,B,possible degradation
+cache-drain,K,E,checkout.place_order,"B, C?","B, C?",possible degradation
+cache-drain,K,S,store.buy,"A, D","A, D",still available
