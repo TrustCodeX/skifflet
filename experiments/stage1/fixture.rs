@@ -10,6 +10,8 @@ unsafe extern "C" {
     fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
     fn signal(sig: i32, action: usize) -> usize;
     fn pause() -> i32;
+    #[cfg(feature = "stage8")]
+    fn poll(fds: *mut u8, nfds: usize, timeout: i32) -> i32;
     fn _exit(code: i32) -> !;
 }
 
@@ -37,6 +39,15 @@ fn main() {
     eprintln!("stage1 err 1");
     // In the coordinated trial the handler is a stop boundary only after both writes.
     unsafe {
+        #[cfg(feature = "stage8")]
+        if mode == "force" {
+            // The stage 8 driver requests stop during this window. Use the
+            // existing poll allowlist without adding a control descriptor.
+            assert_eq!(poll(std::ptr::null_mut(), 0, 500), 0);
+        }
+        #[cfg(feature = "stage8")]
+        let action = stop as *const () as usize;
+        #[cfg(not(feature = "stage8"))]
         let action = if mode == "force" {
             1
         } else {

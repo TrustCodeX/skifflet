@@ -5,13 +5,16 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Stage 7** · [Impact by caller](experiments/stage7/results/README.md) · [Local catalog](experiments/stage6/results/README.md) · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+**Stage 8** · [Startup cancellation and deadlines](experiments/stage8/results/README.md) · [Impact by caller](experiments/stage7/results/README.md) · [Local catalog](experiments/stage6/results/README.md) · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
 The [Linux process trial](experiments/stage0/results/README.md) recovered
 short-job exits after systemd collected the transient services. The
 [OCI trial](experiments/stage1/results/README.md) repeats the handoff
 with Youki's `libcontainer`. A stop racing application startup exposed
 a gap between supervisor readiness and the application's signal handler.
+The [startup trial](experiments/stage8/README.md) separates the decision
+to send start from a final check before exec. A systemd timer can then
+bound the wait even after the launcher dies.
 
 The [controller recovery trial](experiments/stage2/results/README.md) follows
 one running OCI workload through a clean controller stop and a forced kill.

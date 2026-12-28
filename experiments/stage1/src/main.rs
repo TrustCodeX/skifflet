@@ -17,7 +17,12 @@ mod command;
 #[cfg(feature = "stage4")]
 #[path = "../../stage4/limits.rs"]
 mod limits;
+#[cfg(all(feature = "stage8", any(feature = "arm64-guest", feature = "stage4")))]
+compile_error!("stage 8 requires its own Linux amd64 profile");
 mod protect;
+#[cfg(feature = "stage8")]
+#[path = "../../stage8/startup.rs"]
+mod startup;
 mod stop;
 use libcontainer::container::{builder::ContainerBuilder, Container, ContainerStatus};
 use libcontainer::syscall::syscall::SyscallType;
@@ -117,6 +122,13 @@ fn checkpoint(name: &str) -> std::io::Result<()> {
 
 fn check_bundle(id: &str, case: &str) -> Result<PathBuf> {
     let mode = match case {
+        #[cfg(feature = "stage8")]
+        "race" => "exit0",
+        #[cfg(feature = "stage8")]
+        "slow-direct" | "slow-observed" => "force",
+        #[cfg(feature = "stage8")]
+        "fast-direct" | "fast-observed" | "unclaimed" | "claimed" | "cancel" | "lost" | "retry"
+        | "expiry" | "badexec" | "replacement" | "armfail" => "term",
         #[cfg(feature = "arm64-guest")]
         "hello-world" => "hello-world",
         #[cfg(feature = "arm64-guest")]
@@ -219,12 +231,17 @@ fn main() -> Result<()> {
     for token in [&id, &manager] {
         assert!(token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()));
     }
-    assert_eq!(
-        env::current_dir()?,
-        Path::new("/var/lib/skifflet-stage1").join(&id)
-    );
+    #[cfg(not(feature = "stage8"))]
+    let base = "/var/lib/skifflet-stage1";
+    #[cfg(feature = "stage8")]
+    let base = "/var/lib/skifflet-stage8";
+    assert_eq!(env::current_dir()?, Path::new(base).join(&id));
     let unit = format!("skifflet-{id}.service");
     let cg = format!("/skifflet.slice/{unit}");
+    #[cfg(feature = "stage8")]
+    if action == "expire" || action == "cancel" {
+        return startup::check(&id, &unit, &cg, &action);
+    }
     if action == "cleanup" {
         return cleanup(&id, &cg);
     }
@@ -286,6 +303,8 @@ fn main() -> Result<()> {
     let builder = ContainerBuilder::new(id.clone(), SyscallType::default())
         .with_root_path(env::current_dir()?.join("runtime"))?
         .with_preserved_fds(0);
+    #[cfg(feature = "stage8")]
+    let builder = builder.with_executor(startup::Guard::new(&case)?);
     #[cfg(feature = "arm64-guest")]
     let builder = if matches!(case.as_str(), "alpine-tty" | "alpine-net") {
         builder.with_console_socket(Some(env::current_dir()?.join("console.sock")))
@@ -305,6 +324,8 @@ fn main() -> Result<()> {
     let identity = format!("{header}pid={}\nstart={start}\n", child.pid);
     publish("created", &identity)?;
     checkpoint("checked")?;
+    #[cfg(feature = "stage8")]
+    startup::armed(&id, &identity)?;
     if case == "waiting" {
         crash();
     }
@@ -313,6 +334,10 @@ fn main() -> Result<()> {
     assert_eq!(verify_child(&child, &cg)?, start);
     publish("handoff", &identity)?;
     checkpoint("observed")?;
+    #[cfg(feature = "stage8")]
+    if !startup::release(&identity, &case)? {
+        return Ok(());
+    }
     if case == "ready" {
         crash();
     }
@@ -324,6 +349,10 @@ fn main() -> Result<()> {
     publish("start", &identity)?;
     // One release attempt only. A failed response cannot establish that exec failed.
     container.start()?;
+    #[cfg(feature = "stage8")]
+    if case == "lost" {
+        crash();
+    }
     if matches!(case.as_str(), "after0" | "after42") {
         crash();
     }
