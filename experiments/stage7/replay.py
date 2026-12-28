@@ -12,8 +12,9 @@ from impact import assess, review_candidates
 from scenarios import CASES, HOSTS, scenario
 
 
-def report(case, hosts=(), caller=None):
-    view = scenario(case)
+def report(case, hosts=(), caller=None, *, view=None):
+    if view is None:
+        view = scenario(case)
     inv = view.inventory
     default_host = {"second-drain": "C", "cache-drain": "K"}.get(case, "B")
     drain = sorted(set(hosts or (default_host,)))

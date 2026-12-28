@@ -1,0 +1,5 @@
+mode,checkpoints,attempts,instances,accepted,read,full,disconnected,fresh
+off,9,5,4,0,0,0,0,0
+online,9,5,4,9,9,0,0,0
+disconnected,9,5,4,4,4,0,5,1
+stalled,9,5,4,4,0,5,0,1

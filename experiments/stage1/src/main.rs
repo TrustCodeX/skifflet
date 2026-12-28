@@ -231,7 +231,10 @@ fn main() -> Result<()> {
 pub fn run(base: &str) -> Result<()> {
     // Only the integrated engine may combine both experiment profiles.
     #[cfg(all(feature = "stage4", feature = "stage8"))]
-    assert_eq!(base, "/var/lib/skifflet-stage9");
+    assert!(matches!(
+        base,
+        "/var/lib/skifflet-stage9" | "/var/lib/skifflet-stage10"
+    ));
     let action = env::args().nth(1).unwrap_or_default();
     if action.is_empty() {
         protect::reexec()?;

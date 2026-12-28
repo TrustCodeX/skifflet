@@ -134,5 +134,8 @@ A blocked reader must drop data within its budget and resynchronize.
 
 ## Outcome
 
-Open for review. Stage 10 would join local evidence and the offline model.
+Open for review. The [stage 10 trial](../../experiments/stage10/results/README.md)
+verified local full snapshots through the CLI, identity checks in a bounded
+receiver and all 92 synthetic caller assessments. Collector history across
+process loss and live reporter authentication remain open.
 Live reporting and controlled calls require a separate experiment.

@@ -5,6 +5,9 @@
     feature = "arm64-guest"
 ))]
 compile_error!("stage 9 requires the stage 8 amd64 guard alone");
+#[cfg(feature = "catalog")]
+#[path = "../../stage10/client.rs"]
+mod catalog;
 mod engine;
 mod host;
 #[path = "../../stage1/src/main.rs"]
@@ -22,9 +25,22 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(not(feature = "catalog"))]
 const BASE: &str = "/var/lib/skifflet-stage9";
+#[cfg(feature = "catalog")]
+const BASE: &str = "/var/lib/skifflet-stage10";
+#[cfg(not(feature = "catalog"))]
 const BIN: &str = "/opt/skifflet-stage9/skifflet";
+#[cfg(feature = "catalog")]
+const BIN: &str = "/opt/skifflet-stage10/skifflet";
+#[cfg(not(feature = "catalog"))]
 const SOCK: &str = "/run/skifflet-stage9/control";
+#[cfg(feature = "catalog")]
+const SOCK: &str = "/run/skifflet-stage10/control";
+#[cfg(not(feature = "catalog"))]
+const CONTROLLER: &str = "/system.slice/skifflet-stage9.service";
+#[cfg(feature = "catalog")]
+const CONTROLLER: &str = "/system.slice/skifflet-stage10.service";
 const TEMPLATE: &str = include_str!("../../stage1/config.template.json");
 
 fn token(s: &str) -> bool {
@@ -71,7 +87,7 @@ fn main() -> Result<()> {
             "" => format!("{unit}/launcher"),
             "stop" | "post" => format!("{unit}/.control"),
             "expire" => format!("/system.slice/s8d{id}.service"),
-            "cleanup" | "cancel" => "/system.slice/skifflet-stage9.service".into(),
+            "cleanup" | "cancel" => CONTROLLER.into(),
             _ => anyhow::bail!("invalid helper"),
         };
         ensure!(cg.trim() == format!("0::{expected}"));
@@ -80,8 +96,7 @@ fn main() -> Result<()> {
     if args == ["controller"] {
         ensure!(
             unsafe { libc::geteuid() } == 0
-                && fs::read_to_string("/proc/self/cgroup")?.trim()
-                    == "0::/system.slice/skifflet-stage9.service"
+                && fs::read_to_string("/proc/self/cgroup")?.trim() == format!("0::{CONTROLLER}")
         );
         unsafe {
             libc::umask(0o077);

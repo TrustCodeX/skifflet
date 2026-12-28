@@ -5,7 +5,17 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Stage 9** · [Local Rust engine and CLI](experiments/stage9/results/README.md) · [Startup cancellation and deadlines](experiments/stage8/results/README.md) · [Impact by caller](experiments/stage7/results/README.md) · [Local catalog](experiments/stage6/results/README.md) · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+**Stage 10** · [Integrated service catalog](experiments/stage10/results/README.md) · [Local Rust engine and CLI](experiments/stage9/results/README.md) · [Startup cancellation and deadlines](experiments/stage8/results/README.md) · [Impact by caller](experiments/stage7/results/README.md) · [Local catalog](experiments/stage6/results/README.md) · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+
+The [catalog CLI](experiments/stage10/README.md) lists services, instances,
+dependencies and consumers from local engine observations and declarations.
+Compare the same caller before and after a hypothetical gateway failure
+using synthetic evidence. These commands run offline with Python 3.11+.
+
+```sh
+python3 -IB experiments/stage10/reader.py impact drain B --scenario baseline --caller A
+python3 -IB experiments/stage10/reader.py impact drain B --scenario gateway --caller A
+```
 
 The [integrated Linux experiment](experiments/stage9/README.md) now runs
 two replicas through one local Rust controller and CLI. It recovers both

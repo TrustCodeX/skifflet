@@ -29,7 +29,7 @@ def send(collector, host, tick, sequence, kind, *rows, remove=None, generation=1
     return collector.apply((SCOPE, host), Report(SCOPE, host, generation, sequence, kind, rows, remove), tick)
 
 
-def hosts(case):
+def hosts(case, collector_type=Collector):
     rows = {host: instance(host) for host in HOSTS}
     if case == "cache-drain":
         rows["K"] = replace(rows["K"], ready=frozenset(["session"]))
@@ -39,7 +39,7 @@ def hosts(case):
     if case == "second-drain":
         rows["B"] = replace(rows["B"], draining=True)
     old = {"expired-host": "C", "duplicate": "C", "lost-b": "B", "lost-both": "BC"}.get(case, "")
-    collector = Collector(SCOPE, rows)
+    collector = collector_type(SCOPE, rows)
     for host in sorted(rows, key=lambda h: h not in old):
         send(collector, host, 60 if host in old else 90, 1, "snapshot", rows[host])
     if case == "duplicate":
@@ -78,10 +78,10 @@ def declarations(case):
     return operations, interfaces
 
 
-def scenario(case="baseline"):
+def scenario(case="baseline", collector_type=Collector):
     if case not in CASES:
         raise ValueError("unknown scenario")
-    inventory, rows = hosts(case)
+    inventory, rows = hosts(case, collector_type)
     operations, interfaces = declarations(case)
     routes, evidence = [], []
 
