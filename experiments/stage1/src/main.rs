@@ -325,7 +325,9 @@ pub fn run(base: &str) -> Result<()> {
         .with_root_path(env::current_dir()?.join("runtime"))?
         .with_preserved_fds(0);
     #[cfg(feature = "stage8")]
-    let builder = builder.with_executor(startup::Guard::new(&case)?);
+    let guard = startup::Guard::new(&case)?;
+    #[cfg(feature = "stage8")]
+    let builder = builder.with_executor(guard.clone());
     #[cfg(feature = "arm64-guest")]
     let builder = if matches!(case.as_str(), "alpine-tty" | "alpine-net") {
         builder.with_console_socket(Some(env::current_dir()?.join("console.sock")))
@@ -370,6 +372,11 @@ pub fn run(base: &str) -> Result<()> {
     publish("start", &identity)?;
     // One release attempt only. A failed response cannot establish that exec failed.
     container.start()?;
+    #[cfg(feature = "stage8")]
+    {
+        File::open(Path::new("runtime").join(&id).join("state.json"))?.sync_all()?;
+        guard.state_saved();
+    }
     #[cfg(feature = "stage8")]
     if case == "lost" {
         crash();
