@@ -470,6 +470,8 @@ pub fn refusal(mode: &str) -> Result<Option<Value>> {
 impl Intent {
     pub fn describe_main(&self, view: &mut Value) {
         if let Some(process) = &self.process {
+            view["resources"] = json!({"cpu_millis":self.options.cpu_millis,"memory_mib":self.options.memory_mib,"pids":self.options.pids});
+            view["environment_keys"] = json!(self.options.keys().collect::<Vec<_>>());
             view["oci"] = json!({"args":process.args,"cwd":process.cwd,"executable":process.executable,"script":process.script,"handoff":process.handoff});
         }
         if let Some(storage) = &self.storage {
@@ -525,6 +527,7 @@ impl Intent {
             spec["process"]["args"] = json!(p.args);
             spec["process"]["env"] = json!(p.env);
             spec["process"]["cwd"] = json!(p.cwd);
+            spec["annotations"] = json!({"org.skifflet.limits":serde_json::to_string(&self.options.controls()).unwrap()});
             let calls = spec["linux"]["seccomp"]["syscalls"][0]["names"]
                 .as_array_mut()
                 .unwrap();
@@ -581,7 +584,12 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
         let p = intent.process.as_ref().context("missing OCI process")?;
         ensure!(intent.storage.is_none() && intent.network.is_none() && intent.setting.is_none());
         ensure!(
-            *p == store::process(name, &p.replacement, intent.terminal.is_some())?,
+            *p == store::process(
+                name,
+                &p.replacement,
+                intent.terminal.is_some(),
+                &intent.options
+            )?,
             "image process changed"
         );
     } else {

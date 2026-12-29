@@ -41,6 +41,9 @@ pub struct Intent {
     #[cfg(feature = "network")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<String>,
+    #[cfg(feature = "network")]
+    #[serde(default)]
+    pub options: api::Launch,
     config_digest: String,
     revision: String,
     schema: u8,
@@ -76,6 +79,8 @@ impl Intent {
             process: None,
             #[cfg(feature = "network")]
             terminal: None,
+            #[cfg(feature = "network")]
+            options: api::Launch::default(),
             config_digest: String::new(),
             revision: profile::revision(mode)?,
             schema: 1,
@@ -536,12 +541,18 @@ impl Engine {
     }
 
     pub fn handle(&self, a: &[String]) -> Result<Value> {
-        self.handle_checked(a, || Ok(true))
+        self.handle_checked(
+            a,
+            #[cfg(feature = "network")]
+            api::Launch::default(),
+            || Ok(true),
+        )
     }
 
     pub fn handle_checked(
         &self,
         a: &[String],
+        #[cfg(feature = "network")] mut options: api::Launch,
         admitted: impl FnOnce() -> Result<bool>,
     ) -> Result<Value> {
         let rejected = || json!({"outcome":"rejected","reason":"unsupported command or target"});
@@ -627,7 +638,21 @@ impl Engine {
         {
             return Ok(rejected());
         }
+        #[cfg(not(feature = "network"))]
         let canonical = serde_json::to_string(a)?;
+        #[cfg(feature = "network")]
+        let canonical = {
+            if options != api::Launch::default()
+                && !(oci::find(mode).is_some()
+                    && hub::policy().is_some_and(|policy| policy.grants(&options)))
+            {
+                return Ok(
+                    json!({"outcome":"rejected","reason":"denied environment or resources"}),
+                );
+            }
+            options.env.sort();
+            serde_json::to_string(&(a, &options))?
+        };
         let receipt = |id: &str| json!({"outcome":"accepted","invocation":id,"key":key,"workload":name,"operation":a[0]});
         let conflict =
             || json!({"outcome":"conflict","reason":"different input or unresolved attempt"});
@@ -688,8 +713,14 @@ impl Engine {
                 let mut i = i;
                 if oci::find(mode).is_some() {
                     ensure!(i.storage.is_none());
+                    i.options = options;
                     i.terminal = (a[0] == "terminal").then(|| key.to_owned());
-                    let process = match store::process(mode, &a[6..], i.terminal.is_some()) {
+                    let process = match store::process(
+                        mode,
+                        &a[6..],
+                        i.terminal.is_some(),
+                        &i.options,
+                    ) {
                         Ok(p) => p,
                         Err(err) if hub::policy().is_some() => {
                             eprintln!("public process validation failed: {err:#}");
