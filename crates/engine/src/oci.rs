@@ -3,7 +3,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::OnceLock};
 
-const POLICY: &str = "/opt/skifflet-v070/oci.json";
+const POLICY: &str = "/opt/skifflet-v080/oci.json";
 type Admissions = BTreeMap<String, Admission>;
 static IMAGES: OnceLock<Admissions> = OnceLock::new();
 
@@ -14,6 +14,42 @@ pub struct Admission {
     pub size: u64,
     pub tree: String,
     commands: Vec<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<Hub>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hub {
+    repository: String,
+    tag: String,
+}
+impl Hub {
+    pub fn reference(&self) -> String {
+        format!("{}:{}", self.repository, self.tag)
+    }
+    fn validate(&self) -> Result<()> {
+        let valid = |s: &str| {
+            (1..=64).contains(&s.len())
+                && s.bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+                && !s.starts_with('-')
+                && !s.ends_with('-')
+                && !s.contains("--")
+        };
+        ensure!(
+            valid(&self.repository)
+                && (1..=128).contains(&self.tag.len())
+                && self.tag.split('.').all(valid),
+            "unsupported Hub name"
+        );
+        ensure!(
+            !profile::NAMES.contains(&self.repository.as_str())
+                || profile::pin(&self.repository, "tag")? != self.tag,
+            "reserved tag"
+        );
+        Ok(())
+    }
 }
 
 fn hex(s: &str) -> bool {
@@ -27,7 +63,12 @@ fn literal(s: &str) -> bool {
 fn policy(bytes: &[u8]) -> Result<Admissions> {
     let items: Admissions = serde_json::from_slice(bytes)?;
     ensure!(items.len() <= 8, "image limit");
+    let mut tags = std::collections::BTreeSet::new();
     for (name, a) in &items {
+        if let Some(h) = &a.hub {
+            h.validate()?;
+            ensure!(tags.insert(h.reference()), "ambiguous tag");
+        }
         ensure!(hex(&a.manifest) && hex(&a.tree) && name == &format!("oci@sha256:{}", a.manifest));
         ensure!((1..=65536).contains(&a.size) && (1..=16).contains(&a.commands.len()));
         for cmd in &a.commands {
@@ -79,6 +120,13 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 pub fn find(name: &str) -> Option<&'static Admission> {
     IMAGES.get()?.get(name)
 }
+pub fn tagged(value: &str) -> Option<&'static str> {
+    let value = value.strip_prefix("docker.io/library/").unwrap_or(value);
+    IMAGES
+        .get()?
+        .iter()
+        .find_map(|(k, a)| (a.hub.as_ref()?.reference() == value).then_some(k.as_str()))
+}
 pub fn reference(value: &str) -> Option<&'static str> {
     IMAGES
         .get()?
@@ -89,6 +137,28 @@ pub fn reference(value: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scoped_names_only() {
+        let h = |repository: &str, tag: &str| {
+            Hub {
+                repository: repository.into(),
+                tag: tag.into(),
+            }
+            .validate()
+        };
+        assert!(h("alpine", "latest").is_ok());
+        assert!(h("busybox", "1.37.0-musl").is_ok());
+        for (repo, tag) in [
+            ("alpine", "3.23"),
+            ("user/repo", "latest"),
+            ("abc", ".."),
+            ("abc", "bad?"),
+            ("..", "tag"),
+            ("a", "x/y"),
+        ] {
+            assert!(h(repo, tag).is_err());
+        }
+    }
     #[test]
     fn admission_is_data_only() {
         let key = format!("oci@sha256:{}", "a".repeat(64));

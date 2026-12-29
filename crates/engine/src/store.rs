@@ -5,19 +5,25 @@ use std::os::unix::fs::{lchown, PermissionsExt};
 use std::process::{Child, Command, Stdio};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v070/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v070/blobs";
+const WORKER: &str = "/opt/skifflet-v080/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v080/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
+    if let Some(a) = oci::find(name) {
+        return Ok(a.hub.as_ref().context("digest only")?.reference());
+    }
     Ok(format!("{name}:{}", profile::pin(name, "tag")?))
 }
 
 pub fn is_tag(name: &str, reference: &str) -> bool {
-    oci::find(name).is_none() && tag(name).is_ok_and(|t| t == reference)
+    if oci::find(name).is_some() {
+        return oci::tagged(reference) == Some(name);
+    }
+    tag(name).is_ok_and(|t| t == reference)
 }
 
 pub fn resolve(reference: &str) -> Option<&'static str> {
-    if let Some(name) = oci::reference(reference) {
+    if let Some(name) = oci::reference(reference).or_else(|| oci::tagged(reference)) {
         return Some(name);
     }
     profile::NAMES.into_iter().find(|name| {
@@ -69,7 +75,10 @@ fn check_index(index: &Value, name: &str) -> Result<()> {
     ensure!(
         matches.next().is_none()
             && desc["mediaType"] == "application/vnd.oci.image.manifest.v1+json"
-            && desc["size"] == pins[name]["size"]
+            && desc["size"].as_u64()
+                == oci::find(name)
+                    .map(|a| a.size)
+                    .or_else(|| pins[name]["size"].as_u64())
             && desc["digest"] == profile::revision(name)?,
         "unreviewed platform manifest"
     );
@@ -324,7 +333,8 @@ impl Pulls {
             return Ok(json!({"outcome":"rejected","reason":"unreviewed reference"}));
         };
         let digest = profile::revision(name)?;
-        if (oci::find(name).is_some() || matches!(name, "redis" | "nginx"))
+        if ((oci::find(name).is_some() && !is_tag(name, reference))
+            || matches!(name, "redis" | "nginx"))
             && (is_tag(name, reference)
                 || env::var_os("SKIFFLET_OFFLINE").as_deref() != Some(std::ffi::OsStr::new("1")))
         {
