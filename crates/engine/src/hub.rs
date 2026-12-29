@@ -4,7 +4,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-const FILE: &str = "/opt/skifflet-v0140/hub.json";
+const FILE: &str = "/opt/skifflet-v0150/hub.json";
 static POLICY: OnceLock<Policy> = OnceLock::new();
 
 #[derive(Serialize, Deserialize)]

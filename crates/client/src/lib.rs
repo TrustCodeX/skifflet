@@ -12,7 +12,7 @@ mod compose;
 pub use compose::{compose_bind, Job as ComposeJob, OciProject};
 mod launch;
 pub use launch::{cpu, valid_name, Launch};
-pub const SOCKET: &str = "/run/skifflet-v0140/api.sock";
+pub const SOCKET: &str = "/run/skifflet-v0150/api.sock";
 pub const VERSION: [u16; 2] = [0, 2];
 pub const MAX_REQUEST: usize = 4096;
 pub const MAX_REPLY: usize = 65536;
