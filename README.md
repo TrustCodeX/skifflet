@@ -1,5 +1,10 @@
 # Skifflet
 
+**Linux 0.12.0-dev.1** · [Run Compose projects with OCI images](validation/v0120/README.md).
+Two [guest examples](validation/v0120/RESULTS.md) exercise service DNS,
+ordered startup, optional loopback TCP publication and recovery after
+controller loss. The published alpha package is unchanged.
+
 **Linux 0.11.0-dev.1** · [Connect application containers over private DNS](validation/v0110/README.md).
 The [guest trial](validation/v0110/RESULTS.md) exercises a Node.js API backed by
 Python and SQLite, loopback TCP publication, service replacement and controller

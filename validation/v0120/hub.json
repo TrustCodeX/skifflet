@@ -1,0 +1,17 @@
+{
+  "repositories": [
+    "library/node",
+    "library/python"
+  ],
+  "require_digest": true,
+  "allow_defaults": false,
+  "allow_commands": true,
+  "allow_terminal": false,
+  "environment": [
+    "REPORT",
+    "LANG"
+  ],
+  "allow_private_network": true,
+  "allow_loopback_publish": true,
+  "allow_oci_compose": true
+}

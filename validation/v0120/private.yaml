@@ -1,0 +1,27 @@
+name: reports
+services:
+  ledger:
+    image: "python@sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391"
+    pull_policy: never
+    read_only: true
+    mem_limit: 96m
+    cpus: "0.25"
+    pids_limit: 16
+    command:
+      - python3
+      - -c
+      - "import sys,signal;signal.signal(signal.SIGTERM,lambda *_:sys.exit(0));exec(sys.argv[1])"
+      - "import http.server as h,sqlite3;d=sqlite3.connect(':memory:');H=h.BaseHTTPRequestHandler;H.do_GET=lambda s:(s.send_response(200),s.end_headers(),s.wfile.write(str(next(d.execute('SELECT 2*35+3*10'))[0]).encode()));h.HTTPServer(('',7070),H).serve_forever()"
+  worker:
+    image: "node@sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975"
+    pull_policy: never
+    read_only: true
+    mem_limit: 192m
+    cpus: "0.75"
+    pids_limit: 48
+    command:
+      - node
+      - -e
+      - "process.on('SIGTERM',()=>process.exit(0));let h=require('http');setInterval(()=>h.get('http://ledger:7070/',r=>r.on('data',b=>console.log(process.env.REPORT+' '+b))).on('error',()=>{}),500)"
+    environment: {REPORT: "private"}
+    depends_on: [ledger]
