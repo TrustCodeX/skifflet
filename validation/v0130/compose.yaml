@@ -1,0 +1,49 @@
+name: invoices
+services:
+  sales:
+    image: "python@sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391"
+    pull_policy: never
+    read_only: true
+    mem_limit: 96m
+    cpus: "0.25"
+    pids_limit: 16
+    command:
+      - python3
+      - -c
+      - "import sys;exec(''.join(sys.argv[1:]))"
+      - "import signal,sys,time,sqlite3,http.server as h;signal.signal(signal.SIGTERM,lambda *_:sys.exit(0));d=sqlite3.connect('/data/sales.db',isolation_level=None);d.execute('CREATE TABLE IF NOT EXISTS sales(amount INTEGER)');"
+      - "H=h.BaseHTTPRequestHandler;H.ready=True;H.do_GET=lambda s:(s.path=='/invoice' and d.execute('INSERT INTO sales VALUES(100)'),s.path in ('/pause','/resume') and setattr(H,'ready',s.path=='/resume'),"
+      - "s.send_response(503 if s.path=='/health' and not H.ready else 200),s.end_headers(),s.wfile.write(str(next(d.execute('SELECT coalesce(sum(amount),0) FROM sales'))[0]).encode()));time.sleep(2);h.HTTPServer(('',7070),H).serve_forever()"
+    volumes: ["ledger:/data"]
+    restart: "no"
+    healthcheck:
+      test: ["CMD", "/skifflet-init", "probe-http", "7070"]
+      interval: 1s
+      timeout: 1s
+      retries: 2
+    networks: [backend]
+  api:
+    image: "node@sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975"
+    pull_policy: never
+    read_only: false
+    mem_limit: 192m
+    cpus: "0.75"
+    pids_limit: 48
+    command:
+      - node
+      - -e
+      - "eval(process.argv.slice(1).join(''))"
+      - "process.on('SIGTERM',()=>process.exit(0));require('fs').writeFileSync('/work/started','fresh',{flag:'wx'});let h=require('http');"
+      - "h.createServer((q,s)=>h.get('http://sales:7070'+q.url,r=>r.on('data',b=>{console.log('invoice '+b);s.end('total='+b)})).on('error',e=>s.end(e.code))).listen(8080,'0.0.0.0')"
+    restart: "on-failure:2"
+    depends_on:
+      sales:
+        condition: service_healthy
+    networks: [backend]
+    ports: ["127.0.0.1:18080:8080"]
+networks:
+  backend:
+    driver: bridge
+    internal: true
+volumes:
+  ledger: {}
