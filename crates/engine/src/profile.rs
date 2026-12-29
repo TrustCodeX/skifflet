@@ -4,7 +4,21 @@ use engine::Intent;
 use std::os::unix::fs::{symlink, PermissionsExt};
 
 const PINS: &str = include_str!("../images.json");
-const STORE: &str = "/opt/skifflet-v020/images";
+const INIT: &str = "/opt/skifflet-v020d2/skifflet-init";
+fn init_digest(path: &Path) -> Result<String> {
+    let m = immutable(path)?;
+    ensure!(
+        m.is_file() && m.mode() & 0o777 == 0o555 && m.len() < 2 << 20,
+        "unexpected init"
+    );
+    Ok(digest(fs::read(path)?))
+}
+fn binding(name: &str, tree: String, path: &Path) -> Result<String> {
+    if name != "alpine-sleep" {
+        return Ok(tree);
+    }
+    Ok(digest(format!("{tree}:{}", init_digest(path)?)))
+}
 pub const NAMES: [&str; 2] = ["hello-world", "alpine"];
 
 pub fn resolve(name: &str, command: &[&str]) -> Option<&'static str> {
@@ -23,7 +37,7 @@ pub fn image(mode: &str) -> Result<&'static str> {
         _ => anyhow::bail!("unreviewed profile"),
     }
 }
-fn pin(name: &str, field: &str) -> Result<String> {
+pub fn pin(name: &str, field: &str) -> Result<String> {
     let pins: Value = serde_json::from_str(PINS)?;
     Ok(pins[name][field]
         .as_str()
@@ -45,13 +59,15 @@ pub fn log_line(line: &str) -> bool {
 pub fn deployment() -> Result<String> {
     Ok(serde_json::to_string(&json!({
         "identity":fs::read_to_string(Path::new(BASE).join("identity"))?,
-        "schema":1, "policy":digest(TEMPLATE), "images":digest(PINS),
+        "init":init_digest(Path::new(INIT))?,"schema":2, "policy":digest(TEMPLATE), "images":digest(PINS),
         "lock":digest(include_str!("../../../Cargo.lock")),
         "binary":digest(fs::read("/proc/self/exe")?)
     }))?)
 }
 fn program(name: &str) -> &'static str {
-    if name.starts_with("alpine") {
+    if name == "alpine-sleep" {
+        "skifflet-init"
+    } else if name.starts_with("alpine") {
         "bin/busybox"
     } else {
         "hello"
@@ -71,8 +87,26 @@ fn config(id: &str, name: &str) -> String {
         match name {
             "alpine-id" => json!(["/bin/busybox", "id", "-u"]),
             "alpine-sleep" => {
-                calls.extend(["nanosleep", "clock_nanosleep"].map(|call| json!(call)));
-                json!(["/bin/busybox", "sleep", "8"])
+                calls.extend(
+                    [
+                        "nanosleep",
+                        "clock_nanosleep",
+                        "fork",
+                        "wait4",
+                        "rt_sigtimedwait",
+                    ]
+                    .map(|call| json!(call)),
+                );
+                spec["linux"]["seccomp"]["syscalls"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({
+                       "names":["kill"],"action":"SCMP_ACT_ALLOW","args":[
+                         {"index":0,"value":2,"op":"SCMP_CMP_EQ"},
+                         {"index":1,"value":15,"op":"SCMP_CMP_EQ"}
+                       ]
+                    }));
+                json!(["/skifflet-init"])
             }
             _ => json!(["/bin/busybox", "cat", "/etc/alpine-release"]),
         }
@@ -97,6 +131,7 @@ fn immutable(path: &Path) -> Result<fs::Metadata> {
 
 #[derive(Default)]
 struct Tree {
+    bundle_init: bool,
     entries: Vec<String>,
     bytes: u64,
 }
@@ -112,7 +147,11 @@ impl Tree {
                 fs::create_dir(d)?;
             }
             for entry in fs::read_dir(&path)? {
-                self.walk(src, &rel.join(entry?.file_name()), dest)?;
+                let name = entry?.file_name();
+                if self.bundle_init && rel.as_os_str().is_empty() && name == "skifflet-init" {
+                    continue;
+                }
+                self.walk(src, &rel.join(name), dest)?;
             }
             if let Some(d) = &out {
                 fs::set_permissions(d, fs::Permissions::from_mode(m.mode() & 0o777))?;
@@ -148,10 +187,13 @@ impl Tree {
         Ok(())
     }
 }
-fn verify(src: &Path, name: &str, dest: Option<&Path>) -> Result<String> {
+pub fn verify(src: &Path, name: &str, dest: Option<&Path>, bundle_init: bool) -> Result<String> {
     let expected = pin(image(name)?, "tree")?;
     ensure!(immutable(src)?.is_dir());
-    let mut tree = Tree::default();
+    let mut tree = Tree {
+        bundle_init,
+        ..Tree::default()
+    };
     tree.walk(src, Path::new(""), dest)?;
     tree.entries.sort();
     ensure!(
@@ -164,7 +206,9 @@ fn verify(src: &Path, name: &str, dest: Option<&Path>) -> Result<String> {
 pub fn inventory() -> Result<Value> {
     let mut items = vec![];
     for name in NAMES {
-        let tree = verify(&Path::new(STORE).join(name), name, None)?;
+        let Some(tree) = store::cached(name)? else {
+            continue;
+        };
         items.push(
             json!({"image":name,"digest":revision(name)?,"tree":tree,"platform":"linux/amd64",
             "args":serde_json::from_str::<Value>(&config("preview",name))?["process"]["args"]}),
@@ -173,16 +217,44 @@ pub fn inventory() -> Result<Value> {
     Ok(json!({"outcome":"ok","items":items}))
 }
 
+pub fn refusal(mode: &str) -> Result<Option<Value>> {
+    if !store::location(image(mode)?)?.try_exists()? {
+        return Ok(Some(
+            json!({"outcome":"rejected","reason":"image missing, use skifflet pull"}),
+        ));
+    }
+    Ok(None)
+}
+
 impl Intent {
+    pub fn describe_main(&self, view: &mut Value) {
+        view["main_process"] = json!(if self.profile == "alpine-sleep" {
+            "namespace-init"
+        } else {
+            "application"
+        });
+    }
     fn source(&self) -> Result<PathBuf> {
-        Ok(Path::new(STORE).join(image(&self.profile)?))
+        Ok(store::location(image(&self.profile)?)?.join("rootfs"))
     }
     pub fn verify_source(&self) -> Result<String> {
-        verify(&self.source()?, &self.profile, None)
+        let tree = store::cached(image(&self.profile)?)?.context("image missing")?;
+        binding(&self.profile, tree, Path::new(INIT))
     }
     pub fn prepare_root(&self, root: &Path) -> Result<()> {
         fs::create_dir(root.parent().context("bundle path")?)?;
-        ensure!(self.fixture == verify(&self.source()?, &self.profile, Some(root))?);
+        let tree = verify(&self.source()?, &self.profile, Some(root), false)?;
+        if self.profile == "alpine-sleep" {
+            // systemd may give StateDirectory its own mount even on the same device.
+            let target = root.join("skifflet-init");
+            let mut output = fs::File::create_new(&target)?;
+            std::io::copy(&mut fs::File::open(INIT)?, &mut output)?;
+            output.set_permissions(fs::Permissions::from_mode(0o555))?;
+            output.sync_all()?;
+            fs::File::open(root)?.sync_all()?;
+            ensure!(binding(&self.profile, tree.clone(), &target)? == self.fixture);
+        }
+        ensure!(self.fixture == binding(&self.profile, tree, Path::new(INIT))?);
         Ok(())
     }
     pub fn executable(&self) -> &'static str {
@@ -203,13 +275,39 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
     let bundle = env::current_dir()?.join("bundle");
     ensure!(immutable(&bundle)?.is_dir() && immutable(&bundle.join("config.json"))?.is_file());
     ensure!(fs::read_to_string(bundle.join("config.json"))? == config(id, name));
-    ensure!(verify(&bundle.join("rootfs"), name, None)? == env::var("STAGE1_FIXTURE")?);
+    let root = bundle.join("rootfs");
+    let tree = verify(&root, name, None, name == "alpine-sleep")?;
+    ensure!(binding(name, tree, &root.join("skifflet-init"))? == env::var("STAGE1_FIXTURE")?);
     Ok(bundle)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_init_can_signal_the_child() {
+        for name in ["alpine", "hello-world", "alpine-id", "alpine-sleep"] {
+            let spec: Value = serde_json::from_str(&config("abc", name)).unwrap();
+            let rules = spec["linux"]["seccomp"]["syscalls"].as_array().unwrap();
+            let init = name == "alpine-sleep";
+            assert_eq!(
+                rules[0]["names"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("fork")),
+                init
+            );
+            assert_eq!(spec["process"]["args"][0] == "/skifflet-init", init);
+            if init {
+                assert_eq!(rules[1]["names"], json!(["kill"]));
+                assert_eq!(rules[1]["args"][0]["value"], 2);
+                assert_eq!(rules[1]["args"][1]["value"], 15);
+            } else {
+                assert_eq!(rules.len(), 1);
+            }
+        }
+    }
+
     #[test]
     fn commands_are_fixed_and_offline() {
         for name in NAMES {
