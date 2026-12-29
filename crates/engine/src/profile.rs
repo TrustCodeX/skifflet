@@ -455,7 +455,7 @@ fn verify_tree(
     }
     let mut tree = Tree {
         resolver: networked && bundle,
-        extension: if bundle && intent.is_some_and(|i| i.probe.is_some()) {
+        extension: if bundle && intent.is_some_and(|i| i.supervised()) {
             Some("skifflet-init")
         } else {
             (bundle && extension(name)).then(|| program(name))
@@ -521,7 +521,7 @@ impl Intent {
         if let Some(m) = &self.mounts {
             view["storage"] = m.view();
         }
-        view["main_process"] = json!(if self.probe.is_some()
+        view["main_process"] = json!(if self.supervised()
             || matches!(self.profile.as_str(), "alpine-sleep" | "redis" | "nginx")
         {
             "namespace-init"
@@ -553,9 +553,9 @@ impl Intent {
         if let Some(m) = &self.mounts {
             m.verify(root, true)?;
         }
-        if self.probe.is_some() || extension(&self.profile) {
+        if self.supervised() || extension(&self.profile) {
             // systemd may give StateDirectory its own mount even on the same device.
-            let target = root.join(if self.probe.is_some() {
+            let target = root.join(if self.supervised() {
                 "skifflet-init"
             } else {
                 program(&self.profile)
@@ -570,14 +570,22 @@ impl Intent {
         ensure!(self.fixture == binding(&self.profile, tree, extra_path(&self.profile))?);
         Ok(())
     }
+    pub fn ipc(&self) -> bool {
+        self.process
+            .as_ref()
+            .is_some_and(|p| p.scratch_volume.is_some())
+    }
+    fn supervised(&self) -> bool {
+        self.probe.is_some() || self.ipc()
+    }
     pub fn handoff(&self) -> Option<&str> {
-        if self.probe.is_some() {
+        if self.supervised() {
             return None;
         }
         self.process.as_ref()?.handoff.as_deref()
     }
     pub fn executable(&self) -> &str {
-        if self.probe.is_some() {
+        if self.supervised() {
             return "skifflet-init";
         }
         self.process
@@ -588,7 +596,13 @@ impl Intent {
         if let Some(p) = &self.process {
             let mut spec: Value =
                 serde_json::from_str(&TEMPLATE.replace("@ID@", &self.id)).expect("static policy");
-            spec["process"]["args"] = if let Some(port) = self.probe {
+            spec["process"]["args"] = if let Some(path) = &p.scratch_volume {
+                let uid = self.mounts.as_ref().map_or(65532, |m| m.uid);
+                spec["mounts"].as_array_mut().unwrap().push(json!({"destination":path,"source":"tmpfs","type":"tmpfs","options":["nosuid","nodev","noexec","size=1m","mode=700",format!("uid={uid}"),format!("gid={uid}")]}));
+                let mut args = vec!["/skifflet-init".to_string(), "interrupt".to_string()];
+                args.extend(p.args.clone());
+                json!(args)
+            } else if let Some(port) = self.probe {
                 let mut args = vec![
                     "/skifflet-init".to_string(),
                     "supervise".into(),
@@ -636,6 +650,9 @@ impl Intent {
             if let Some(m) = &self.mounts {
                 m.configure(&mut spec);
             }
+            if self.ipc() {
+                ipc_syscalls(&mut spec);
+            }
             return spec.to_string();
         }
         config(
@@ -648,6 +665,30 @@ impl Intent {
     }
 }
 
+// Private IPC and Unix sockets are confined to this container's IPC,
+// mount and network namespaces. No host IPC endpoint is mounted.
+fn ipc_syscalls(spec: &mut Value) {
+    // readonlyPaths adds nodev. The root-owned private tmpfs can
+    // deny directory writes while keeping /dev/null usable.
+    let dev = spec["mounts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|m| m["destination"] == "/dev")
+        .unwrap();
+    dev["options"] = json!(["nosuid", "noexec", "mode=555", "size=1m"]);
+    spec["linux"]["readonlyPaths"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|p| p != "/dev");
+    let rules = spec["linux"]["seccomp"]["syscalls"].as_array_mut().unwrap();
+    rules.push(json!({"action":"SCMP_ACT_ALLOW","names":[
+        "signalfd","signalfd4","shmget","shmat","shmctl","shmdt","semget","semop","semctl","semtimedop",
+        "chmod","fchmodat","link","linkat","rmdir","truncate","preadv","preadv2",
+        "fallocate","sync_file_range","setsid","utimensat","alarm"
+    ]}));
+    rules.push(json!({"action":"SCMP_ACT_ALLOW","names":["socket","socketpair"],"args":[{"index":0,"op":"SCMP_CMP_EQ","value":libc::AF_UNIX}]}));
+}
 pub fn check_bundle(
     id: &str,
     name: &str,
@@ -666,6 +707,12 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
     if oci::find(name).is_some() {
         let p = intent.process.as_ref().context("missing OCI process")?;
         ensure!(intent.setting.is_none());
+        if intent.ipc() {
+            ensure!(intent.mounts.is_some() && intent.probe.is_none() && intent.network.is_some());
+            ensure!(
+                init_digest(&bundle.join("rootfs/skifflet-init"))? == init_digest(Path::new(INIT))?
+            );
+        }
         if let Some(port) = intent.probe {
             ensure!(
                 port >= 1024
@@ -688,11 +735,12 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
             ensure!(token(generation) && intent.terminal.is_none());
         }
         ensure!(
-            *p == store::process(
+            *p == store::service_process(
                 name,
                 &p.replacement,
                 intent.terminal.is_some(),
-                &intent.options
+                &intent.options,
+                intent.ipc()
             )?,
             "image process changed"
         );
@@ -715,6 +763,30 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_ipc_keeps_devices_and_namespaces_scoped() {
+        let mut spec: Value = serde_json::from_str(TEMPLATE).unwrap();
+        ipc_syscalls(&mut spec);
+        let dev = spec["mounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["destination"] == "/dev")
+            .unwrap();
+        assert_eq!(dev["type"], "tmpfs");
+        assert!(dev["options"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("mode=555")));
+        assert!(spec["linux"]["namespaces"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"type":"ipc"})));
+        let rules = spec["linux"]["seccomp"]["syscalls"].to_string();
+        assert!(
+            rules.contains("signalfd4") && !rules.contains("mknod") && !rules.contains("setns")
+        );
+    }
     #[test]
     fn network_profiles_require_separate_namespaces_and_fixed_roles() {
         for mode in [network::CLIENT, network::WEB, network::PUBLISHED] {

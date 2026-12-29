@@ -8,8 +8,13 @@ extern "C" fn caught(_: libc::c_int) {}
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let mut monitor = None;
+    let mut forward = SIGTERM;
     let command = match args.next().as_deref() {
         None => vec!["/bin/busybox".to_owned(), "sleep".into(), "8".into()],
+        Some("interrupt") => {
+            forward = libc::SIGINT;
+            args.collect()
+        }
         Some(mode @ ("supervise" | "probe-http")) => {
             let Some(port) = args
                 .next()
@@ -41,7 +46,9 @@ fn main() -> ExitCode {
     // This statically linked process starts single threaded with no user input.
     // Install the disposition while TERM is blocked. ExecStop observes SigCgt.
     unsafe {
-        if libc::getpid() != 1 || libc::geteuid() != 65532 {
+        if libc::getpid() != 1
+            || !(libc::geteuid() == 65532 || (libc::geteuid() == 70 && forward == libc::SIGINT))
+        {
             return ExitCode::FAILURE;
         }
         let mut mask: libc::sigset_t = std::mem::zeroed();
@@ -81,7 +88,7 @@ fn main() -> ExitCode {
                 if libc::WIFSIGNALED(status) {
                     let sig = libc::WTERMSIG(status);
                     println!("skifflet-init reaped signal={sig}");
-                    if forwarded && sig == SIGTERM {
+                    if forwarded && sig == forward {
                         return ExitCode::SUCCESS;
                     }
                     return ExitCode::from((128 + sig) as u8);
@@ -109,9 +116,9 @@ fn main() -> ExitCode {
             } else if libc::sigwait(&mask, &mut sig) != 0 {
                 return ExitCode::FAILURE;
             }
-            if sig == SIGTERM && !forwarded && libc::kill(pid, SIGTERM) == 0 {
+            if sig == SIGTERM && !forwarded && libc::kill(pid, forward) == 0 {
                 forwarded = true;
-                println!("skifflet-init forwarded signal=15");
+                println!("skifflet-init forwarded signal={forward}");
             }
         }
     }
