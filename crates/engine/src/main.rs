@@ -9,6 +9,7 @@ mod host;
 mod launcher;
 mod profile;
 mod store;
+mod volume;
 
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
@@ -25,9 +26,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v020d4/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v020d4";
-const CONTROLLER: &str = "/system.slice/skifflet-v020d4.service";
+const BIN: &str = "/opt/skifflet-v030/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v030";
+const CONTROLLER: &str = "/system.slice/skifflet-v030.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 fn token(s: &str) -> bool {
@@ -77,6 +78,10 @@ fn session() -> Result<api::Session> {
         capabilities: [
             "info",
             "images",
+            "volumes",
+            "volumecreate",
+            "volumeinspect",
+            "volumeremove",
             "imageinspect",
             "history",
             "rmi",
@@ -108,6 +113,10 @@ fn dispatch(
         Info {} => {
             return Ok(json!({"outcome":"ok","session":hello,"build":env!("CARGO_PKG_VERSION")}))
         }
+        Volumes {} => return volume::list(e),
+        VolumeCreate { name } => return volume::create(e, &name),
+        VolumeInspect { name } => return volume::inspect(e, &name),
+        VolumeRemove { name, id } => return volume::remove(e, &name, &id),
         Images {} => return profile::inventory(),
         ImageInspect { image } => return store::inspect(&image, e),
         History { before, limit } => return e.history(before.as_deref(), limit),
@@ -214,6 +223,7 @@ fn serve() -> Result<()> {
     let mut pulls = store::Pulls::new()?;
     let session = session()?;
     let engine = engine::Engine::open()?;
+    volume::init(&engine)?;
     if Path::new(api::SOCKET).try_exists()? {
         fs::remove_file(api::SOCKET)?;
     }

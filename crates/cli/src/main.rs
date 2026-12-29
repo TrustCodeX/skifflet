@@ -10,6 +10,7 @@ const HELP: &str = "skifflet info | images | ps [-a [--before INVOCATION]]
 skifflet compose [-p PROJECT] -f FILE config [--format json | --volumes]
 skifflet compose [-p PROJECT] -f FILE plan [--local]
 skifflet compose [-p PROJECT] -f FILE impact TARGET [--from CONSUMER]
+skifflet volume ls | volume (create|inspect) NAME | volume rm NAME --id ID
 skifflet image inspect IMAGE
 skifflet pull IMAGE | rmi IMAGE
 skifflet run IMAGE --request KEY
@@ -77,6 +78,17 @@ fn main() -> Result<()> {
         },
         ["image", "inspect", image] => ImageInspect {
             image: image.to_string(),
+        },
+        ["volume", "ls"] => Volumes {},
+        ["volume", "create", name] => VolumeCreate {
+            name: name.to_string(),
+        },
+        ["volume", "inspect", name] => VolumeInspect {
+            name: name.to_string(),
+        },
+        ["volume", "rm", name, "--id", id] => VolumeRemove {
+            name: name.to_string(),
+            id: id.to_string(),
         },
         ["images"] => Images {},
         ["rmi", image] => Rmi {
@@ -160,7 +172,9 @@ fn main() -> Result<()> {
             }
             return Ok(());
         }
-        let keys = if matches!(op, Images {}) {
+        let keys = if matches!(op, Volumes {}) {
+            ["name", "id", "driver"]
+        } else if matches!(op, Images {}) {
             ["image", "tag", "digest"]
         } else {
             ["workload", "invocation", "phase"]
