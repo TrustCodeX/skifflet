@@ -5,8 +5,8 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 pub use storage::{attachment, Attachment};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v080/skifflet-init";
-const NET: &str = "/opt/skifflet-v080/skifflet-net";
+const INIT: &str = "/opt/skifflet-v090/skifflet-init";
+const NET: &str = "/opt/skifflet-v090/skifflet-net";
 fn extension(mode: &str) -> bool {
     mode == "alpine-sleep" || network::enabled(mode)
 }
@@ -72,6 +72,10 @@ pub fn pin(name: &str, field: &str) -> Result<String> {
         .to_owned())
 }
 pub fn revision(name: &str) -> Result<String> {
+    // A collected invocation keeps its immutable revision after image retirement.
+    if let Some(hash) = name.strip_prefix("oci@sha256:").filter(|s| oci::hex(s)) {
+        return Ok(format!("sha256:{hash}"));
+    }
     Ok(format!("sha256:{}", pin(image(name)?, "manifest")?))
 }
 pub const TRIAL_FAULTS: bool = false;
@@ -377,6 +381,16 @@ impl Tree {
         Ok(())
     }
 }
+pub fn check_new_tree(src: &Path, expected: &str) -> Result<()> {
+    let mut tree = Tree::default();
+    tree.walk(src, Path::new(""), None)?;
+    tree.entries.sort();
+    ensure!(
+        digest(tree.entries.concat()) == expected,
+        "new image root mismatch"
+    );
+    Ok(())
+}
 pub fn verify(src: &Path, name: &str) -> Result<String> {
     verify_tree(src, name, None, None)
 }
@@ -407,7 +421,11 @@ fn verify_tree(
 
 pub fn inventory() -> Result<Value> {
     let mut items = vec![];
-    for name in NAMES.into_iter().chain(oci::names()) {
+    for name in NAMES
+        .into_iter()
+        .filter(|_| hub::policy().is_none())
+        .chain(oci::names())
+    {
         let Some(tree) = store::cached(name)? else {
             continue;
         };
@@ -600,7 +618,11 @@ mod tests {
 
     #[test]
     fn commands_are_fixed_and_offline() {
-        for name in NAMES.into_iter().chain(oci::names()) {
+        for name in NAMES
+            .into_iter()
+            .filter(|_| hub::policy().is_none())
+            .chain(oci::names())
+        {
             let spec: Value = serde_json::from_str(&config("abc", name, None, None, None)).unwrap();
             assert_eq!(spec["process"]["user"]["uid"], 65532);
             assert_eq!(spec["root"]["readonly"], true);

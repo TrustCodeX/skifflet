@@ -5,10 +5,13 @@ use std::os::unix::fs::{lchown, PermissionsExt};
 use std::process::{Child, Command, Stdio};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v080/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v080/blobs";
+const WORKER: &str = "/opt/skifflet-v090/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v090/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
+    if let Some(e) = hub::by_key(name) {
+        return Ok(e.source.clone());
+    }
     if let Some(a) = oci::find(name) {
         return Ok(a.hub.as_ref().context("digest only")?.reference());
     }
@@ -23,6 +26,11 @@ pub fn is_tag(name: &str, reference: &str) -> bool {
 }
 
 pub fn resolve(reference: &str) -> Option<&'static str> {
+    if hub::policy().is_some() {
+        // Public names (including the repository "oci") take precedence
+        // over the historical local digest spelling.
+        return oci::tagged(reference).or_else(|| oci::reference(reference));
+    }
     if let Some(name) = oci::reference(reference).or_else(|| oci::tagged(reference)) {
         return Some(name);
     }
@@ -86,6 +94,16 @@ fn check_index(index: &Value, name: &str) -> Result<()> {
 }
 
 fn has_index(path: &Path, name: &str) -> Result<bool> {
+    if let Some(e) = hub::by_key(name) {
+        let here = hub::read(path)?;
+        ensure!(
+            here.key == e.key
+                && here.source == e.source
+                && here.admission.tree == e.admission.tree
+                && here.admission.size == e.admission.size
+        );
+        return Ok(true);
+    }
     let file = path.join("index.json");
     let m = match file.symlink_metadata() {
         Ok(m) => m,
@@ -113,7 +131,10 @@ fn verified_manifest(path: &Path, name: &str) -> Result<Value> {
         Some(a) => a.size,
         None => pins[name]["size"].as_u64().context("size")?,
     };
-    let manifest: Value = serde_json::from_slice(&blob(path, &pin, size)?)?;
+    content(path, &pin, size, has_index(path, name)?)
+}
+fn content(path: &Path, pin: &str, size: u64, index: bool) -> Result<Value> {
+    let manifest: Value = serde_json::from_slice(&blob(path, pin, size)?)?;
     // The exact pinned manifest authenticates the complete descriptor chain. The unprivileged
     // worker checks the diff ID. The controller independently checks the final tree.
     let layers = manifest["layers"].as_array().context("layers")?;
@@ -125,7 +146,7 @@ fn verified_manifest(path: &Path, name: &str) -> Result<Value> {
             .context("descriptor")?;
         blob(path, key, desc["size"].as_u64().context("size")?)?;
     }
-    ensure!(fs::read_dir(path)?.count() == 3 + layers.len() + usize::from(has_index(path, name)?));
+    ensure!(fs::read_dir(path)?.count() == 3 + layers.len() + usize::from(index));
     Ok(manifest)
 }
 
@@ -242,8 +263,11 @@ fn seal(path: &Path, depth: usize, budget: &mut usize) -> Result<()> {
 
 fn commit(job: &Job, name: &str) -> Result<()> {
     let stage = &job.stage;
-    let dest = location(name)?;
     seal(stage, 0, &mut 1040)?;
+    if hub::policy().is_some() {
+        return publish_public(stage, name, job.refresh);
+    }
+    let dest = location(name)?;
     ensure!(has_index(stage, name)? == job.tagged);
     if job.refresh {
         // A warm tag pull updates its binding only after rechecking local content.
@@ -255,6 +279,32 @@ fn commit(job: &Job, name: &str) -> Result<()> {
     }
     validate(stage, name)?;
     ensure!(!dest.try_exists()?);
+    fs::rename(stage, dest)?;
+    fs::File::open(store())?.sync_all()?;
+    Ok(())
+}
+
+fn publish_public(stage: &Path, source: &str, refresh: bool) -> Result<()> {
+    private(stage)?;
+    let entry = hub::read(stage)?;
+    ensure!(entry.source == source);
+    let a = &entry.admission;
+    let manifest = content(stage, &a.manifest, a.size, true)?;
+    let cfg = metadata(stage, &manifest)?;
+    ensure!(cfg["os"] == "linux" && cfg["architecture"] == "amd64" && cfg["config"].is_object());
+    profile::check_new_tree(&stage.join("rootfs"), &a.tree)?;
+    let dest = store().join(format!("oci-{}", a.manifest));
+    if refresh {
+        let existing = hub::by_source(source).context("missing local binding")?;
+        ensure!(
+            existing.key == entry.key && cached(&existing.key)?.as_ref() == Some(&a.tree),
+            "tag drift"
+        );
+        fs::remove_dir_all(stage)?;
+        return Ok(());
+    }
+    ensure!(!dest.try_exists()?);
+    hub::register(entry)?;
     fs::rename(stage, dest)?;
     fs::File::open(store())?.sync_all()?;
     Ok(())
@@ -298,7 +348,10 @@ impl Pulls {
                 }
             };
             job.child = None;
-            job.failed = !status.success() || commit(job, name).is_err();
+            job.failed = !status.success()
+                || commit(job, name)
+                    .inspect_err(|err| eprintln!("image publication failed: {err:#}"))
+                    .is_err();
             if job.failed {
                 eprintln!("image preparation failed for {name}");
                 let _ = fs::remove_dir_all(&job.stage);
@@ -311,7 +364,11 @@ impl Pulls {
             return Ok(json!({"outcome":"rejected","reason":"unreviewed reference"}));
         };
         let digest = profile::revision(name)?;
-        if self.jobs.get(name).is_some_and(|job| job.child.is_some())
+        let job_key = hub::by_key(name).map_or(name, |e| e.source.as_str());
+        if self
+            .jobs
+            .get(job_key)
+            .is_some_and(|job| job.child.is_some())
             || engine.image_in_use(&digest)?
         {
             return Ok(
@@ -325,7 +382,7 @@ impl Pulls {
         let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?;
         let retired = store().join(format!(".retired-{}", id.trim()));
         fs::rename(location(name)?, &retired)?;
-        self.jobs.remove(name);
+        self.jobs.remove(job_key);
         fs::File::open(store())?.sync_all()?;
         fs::remove_dir_all(retired)?;
         fs::File::open(store())?.sync_all()?;
@@ -333,6 +390,14 @@ impl Pulls {
     }
 
     pub fn request(&mut self, reference: &str, poll: Option<&str>) -> Result<Value> {
+        if let Some(policy) = hub::policy() {
+            let Ok(source) = policy.canonical(reference) else {
+                return Ok(
+                    json!({"outcome":"rejected","reason":"invalid or denied public reference"}),
+                );
+            };
+            return self.public(&source, poll);
+        }
         let Some(name) = resolve(reference) else {
             return Ok(json!({"outcome":"rejected","reason":"unreviewed reference"}));
         };
@@ -378,6 +443,48 @@ impl Pulls {
         if poll.is_some() {
             return Ok(json!({"outcome":"unknown","reason":"pull interrupted"}));
         }
+        self.spawn(name, present, tagged, Some(digest))
+    }
+    fn public(&mut self, source: &str, poll: Option<&str>) -> Result<Value> {
+        if let Some(id) = poll {
+            let Some(job) = self.jobs.get(source).filter(|j| j.id == id) else {
+                return Ok(json!({"outcome":"unknown","reason":"pull session lost"}));
+            };
+            if job.child.is_some() {
+                return Ok(json!({"outcome":"pending","pull":id}));
+            }
+            if job.failed {
+                return Ok(
+                    json!({"outcome":"unavailable","reason":"registry, descriptor or publication failure"}),
+                );
+            }
+            let e = hub::by_source(source).context("missing publication")?;
+            ensure!(cached(&e.key)?.is_some());
+            return Ok(
+                json!({"outcome":"ok","image":e.key,"digest":profile::revision(&e.key)?,"tag":source,"cached":job.refresh}),
+            );
+        }
+        if env::var_os("SKIFFLET_OFFLINE").is_some() {
+            return Ok(json!({"outcome":"unavailable","reason":"offline controller"}));
+        }
+        if self.jobs.values().any(|j| j.child.is_some()) {
+            return Ok(json!({"outcome":"conflict","reason":"image worker busy"}));
+        }
+        let present = match hub::by_source(source) {
+            Some(e) => cached(&e.key)?.is_some(),
+            None => false,
+        };
+        // Keep the previous poll result only until the next public pull.
+        self.jobs.clear();
+        self.spawn(source, present, true, None)
+    }
+    fn spawn(
+        &mut self,
+        name: &str,
+        present: bool,
+        tagged: bool,
+        digest: Option<String>,
+    ) -> Result<Value> {
         // Keep worker memory inside the fixed controller budget.
         if self.jobs.values().any(|job| job.child.is_some()) {
             return Ok(json!({"outcome":"conflict","reason":"image worker busy"}));
@@ -414,7 +521,9 @@ impl Pulls {
                 "--worker",
                 name,
                 "--mode",
-                if present {
+                if hub::policy().is_some() {
+                    "public"
+                } else if present {
                     "refresh"
                 } else if tagged {
                     "tag"

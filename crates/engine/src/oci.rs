@@ -3,7 +3,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::OnceLock};
 
-const POLICY: &str = "/opt/skifflet-v080/oci.json";
+const POLICY: &str = "/opt/skifflet-v090/oci.json";
 type Admissions = BTreeMap<String, Admission>;
 static IMAGES: OnceLock<Admissions> = OnceLock::new();
 
@@ -54,7 +54,7 @@ impl Hub {
     }
 }
 
-fn hex(s: &str) -> bool {
+pub fn hex(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
@@ -107,22 +107,34 @@ pub fn load() -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Admissions::new(),
         Err(e) => return Err(e.into()),
     };
+    ensure!(
+        hub::policy().is_none() || entries.is_empty(),
+        "mixed image policies"
+    );
     ensure!(IMAGES.set(entries).is_ok());
+    hub::restore()?;
     Ok(())
 }
 pub fn identity() -> Result<String> {
-    Ok(digest(serde_json::to_vec(&IMAGES.get())?))
+    Ok(digest(serde_json::to_vec(&(IMAGES.get(), hub::policy()))?))
 }
 pub fn names() -> impl Iterator<Item = &'static str> {
     IMAGES
         .get()
         .into_iter()
         .flat_map(|p| p.keys().map(String::as_str))
+        .chain(hub::entries().map(|e| e.key.as_str()))
 }
 pub fn find(name: &str) -> Option<&'static Admission> {
-    IMAGES.get()?.get(name)
+    IMAGES
+        .get()?
+        .get(name)
+        .or_else(|| hub::by_key(name).map(|e| &e.admission))
 }
 pub fn tagged(value: &str) -> Option<&'static str> {
+    if hub::policy().is_some() {
+        return hub::by_source(value).map(|e| e.key.as_str());
+    }
     let value = value.strip_prefix("docker.io/library/").unwrap_or(value);
     IMAGES
         .get()?
@@ -130,6 +142,9 @@ pub fn tagged(value: &str) -> Option<&'static str> {
         .find_map(|(k, a)| (a.hub.as_ref()?.reference() == value).then_some(k.as_str()))
 }
 pub fn reference(value: &str) -> Option<&'static str> {
+    if let Some(e) = hub::by_key(value) {
+        return Some(&e.key);
+    }
     IMAGES
         .get()?
         .get_key_value(value)
@@ -194,6 +209,16 @@ pub struct Process {
 }
 
 impl Admission {
+    pub fn public(manifest: String, size: u64, tree: String) -> Self {
+        Self {
+            manifest,
+            size,
+            tree,
+            hub: None,
+            commands: vec![],
+            shell: false,
+        }
+    }
     pub fn shell(&self) -> bool {
         self.shell
     }
