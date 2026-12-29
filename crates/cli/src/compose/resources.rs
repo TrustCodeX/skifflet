@@ -189,9 +189,10 @@ pub(super) fn service_fields(v: &Value) -> Result<Map<String, Value>> {
         out.insert("pull_policy".into(), policy.clone());
     }
     if let Some(readonly) = v.get("read_only") {
-        if readonly.as_bool().context("read_only requires a boolean")? {
-            out.insert("read_only".into(), json!(true));
-        }
+        out.insert(
+            "read_only".into(),
+            json!(readonly.as_bool().context("read_only requires a boolean")?),
+        );
     }
     for key in ["ports", "volumes"] {
         if let Some(specs) = v.get(key) {

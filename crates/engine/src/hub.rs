@@ -4,7 +4,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-const FILE: &str = "/opt/skifflet-v0120/hub.json";
+const FILE: &str = "/opt/skifflet-v0130/hub.json";
 static POLICY: OnceLock<Policy> = OnceLock::new();
 
 #[derive(Serialize, Deserialize)]
@@ -18,6 +18,8 @@ pub struct Policy {
     pub allow_private_network: bool,
     #[serde(default)]
     pub allow_oci_compose: bool,
+    #[serde(default)]
+    pub allow_stateful_compose: bool,
     #[serde(default)]
     pub allow_loopback_publish: bool,
     pub allow_defaults: bool,
@@ -74,6 +76,10 @@ impl Policy {
                 .all(|key| self.environment.iter().any(|allowed| allowed == key))
     }
     fn checked(self) -> Result<Self> {
+        ensure!(
+            !self.allow_stateful_compose || self.allow_oci_compose,
+            "stateful Compose requires OCI Compose"
+        );
         ensure!(
             !self.allow_oci_compose || self.allow_private_network,
             "Compose requires private networking"
@@ -324,6 +330,7 @@ mod tests {
             require_digest: false,
             allow_private_network: false,
             allow_oci_compose: false,
+            allow_stateful_compose: false,
             allow_loopback_publish: false,
             allow_defaults: false,
             allow_commands: false,

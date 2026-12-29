@@ -12,9 +12,9 @@ mod compose;
 pub use compose::OciProject;
 mod launch;
 pub use launch::{cpu, valid_name, Launch};
-pub const SOCKET: &str = "/run/skifflet-v0120/api.sock";
+pub const SOCKET: &str = "/run/skifflet-v0130/api.sock";
 pub const VERSION: [u16; 2] = [0, 2];
-pub const MAX_REQUEST: usize = 2048;
+pub const MAX_REQUEST: usize = 4096;
 pub const MAX_REPLY: usize = 65536;
 
 #[derive(Serialize, Deserialize, Debug)]
