@@ -408,7 +408,31 @@ impl Engine {
         anyhow::bail!("SQLITE_FULL")
     }
 
+    // The preview embeds this controller. The historical binaries have no rmi.
+    #[allow(dead_code)]
+    pub fn image_in_use(&self, revision: &str) -> Result<bool> {
+        let mut q = self.db.prepare("SELECT id,resolved FROM attempts")?;
+        for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))? {
+            let (id, resolved) = row?;
+            let (i, p) = self
+                .load(&id)?
+                .ok_or_else(|| anyhow::anyhow!("missing attempt"))?;
+            if i.revision == revision && (!resolved || !p.clean) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn handle(&self, a: &[String]) -> Result<Value> {
+        self.handle_checked(a, || Ok(true))
+    }
+
+    pub fn handle_checked(
+        &self,
+        a: &[String],
+        admitted: impl FnOnce() -> Result<bool>,
+    ) -> Result<Value> {
         let rejected = || json!({"outcome":"rejected","reason":"unsupported command or target"});
         let args: Vec<_> = a.iter().map(String::as_str).collect();
         let (name, mode, key, prev) = match args.as_slice() {
@@ -494,7 +518,7 @@ impl Engine {
             }
             (i, p, false)
         } else {
-            if a[3] != profile::revision(mode)? {
+            if a[3] != profile::revision(mode)? || !admitted()? {
                 return Ok(rejected());
             }
             if self.db.query_row(

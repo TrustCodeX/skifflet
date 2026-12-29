@@ -1,10 +1,10 @@
-//! Single-layer Linux/amd64 admission. No request can supply paths, argv or OCI JSON.
+//! Reviewed Linux/amd64 admission. No request can supply paths, argv or OCI JSON.
 use super::*;
 use engine::Intent;
 use std::os::unix::fs::{symlink, PermissionsExt};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v020d2/skifflet-init";
+const INIT: &str = "/opt/skifflet-v020d3/skifflet-init";
 fn init_digest(path: &Path) -> Result<String> {
     let m = immutable(path)?;
     ensure!(
@@ -19,11 +19,12 @@ fn binding(name: &str, tree: String, path: &Path) -> Result<String> {
     }
     Ok(digest(format!("{tree}:{}", init_digest(path)?)))
 }
-pub const NAMES: [&str; 2] = ["hello-world", "alpine"];
+pub const NAMES: [&str; 3] = ["hello-world", "alpine", "bash"];
 
 pub fn resolve(name: &str, command: &[&str]) -> Option<&'static str> {
     match (name, command) {
         ("hello-world", []) => Some("hello-world"),
+        ("bash", []) => Some("bash"),
         ("alpine", []) => Some("alpine"),
         ("alpine", ["id", "-u"]) => Some("alpine-id"),
         ("alpine", ["sleep", "8"]) => Some("alpine-sleep"),
@@ -32,6 +33,7 @@ pub fn resolve(name: &str, command: &[&str]) -> Option<&'static str> {
 }
 pub fn image(mode: &str) -> Result<&'static str> {
     match mode {
+        "bash" => Ok("bash"),
         "hello-world" => Ok("hello-world"),
         "alpine" | "alpine-id" | "alpine-sleep" => Ok("alpine"),
         _ => anyhow::bail!("unreviewed profile"),
@@ -67,7 +69,7 @@ pub fn deployment() -> Result<String> {
 fn program(name: &str) -> &'static str {
     if name == "alpine-sleep" {
         "skifflet-init"
-    } else if name.starts_with("alpine") {
+    } else if name.starts_with("alpine") || name == "bash" {
         "bin/busybox"
     } else {
         "hello"
@@ -77,7 +79,7 @@ fn program(name: &str) -> &'static str {
 fn config(id: &str, name: &str) -> String {
     let mut spec: Value =
         serde_json::from_str(&TEMPLATE.replace("@ID@", id)).expect("static OCI policy");
-    spec["process"]["args"] = if name.starts_with("alpine") {
+    spec["process"]["args"] = if name.starts_with("alpine") || name == "bash" {
         // The fixed musl loader and cat need file reads. Keep the offline namespace,
         // read-only root, empty capabilities, seccomp allowlist and fixture limits.
         let calls = spec["linux"]["seccomp"]["syscalls"][0]["names"]
@@ -85,6 +87,13 @@ fn config(id: &str, name: &str) -> String {
             .unwrap();
         calls.extend(["open", "openat", "lseek", "readv"].map(|call| json!(call)));
         match name {
+            "bash" => json!([
+                "/bin/busybox",
+                "sha256sum",
+                "/etc/alpine-release",
+                "/usr/local/bin/bash",
+                "/usr/local/bin/docker-entrypoint.sh"
+            ]),
             "alpine-id" => json!(["/bin/busybox", "id", "-u"]),
             "alpine-sleep" => {
                 calls.extend(
@@ -210,7 +219,7 @@ pub fn inventory() -> Result<Value> {
             continue;
         };
         items.push(
-            json!({"image":name,"digest":revision(name)?,"tree":tree,"platform":"linux/amd64",
+            json!({"image":name,"digest":revision(name)?,"tree":tree,"tag":store::bound_tag(name)?,"platform":"linux/amd64",
             "args":serde_json::from_str::<Value>(&config("preview",name))?["process"]["args"]}),
         );
     }

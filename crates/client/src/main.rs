@@ -6,8 +6,8 @@ use std::{
 };
 
 const HELP: &str = "skifflet info | images | ps
-skifflet pull IMAGE
-skifflet run (hello-world|alpine) --request KEY
+skifflet pull IMAGE | rmi IMAGE
+skifflet run IMAGE --request KEY
 skifflet run alpine --request KEY -- (id -u | sleep 8)
 skifflet (inspect|logs|wait) INVOCATION
 skifflet (stop|rm) INVOCATION --request KEY
@@ -32,6 +32,9 @@ fn main() -> Result<()> {
         ["info"] => Info {},
         ["ps"] => Ps {},
         ["images"] => Images {},
+        ["rmi", image] => Rmi {
+            image: image.to_string(),
+        },
         ["pull", image] => Pull {
             image: image.to_string(),
         },
@@ -90,7 +93,7 @@ fn main() -> Result<()> {
         println!("{reply}");
     } else if let Some(rows) = reply["items"].as_array() {
         let keys = if matches!(op, Images {}) {
-            ["image", "platform", "digest"]
+            ["image", "tag", "digest"]
         } else {
             ["workload", "invocation", "phase"]
         };

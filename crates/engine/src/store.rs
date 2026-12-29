@@ -5,12 +5,17 @@ use std::os::unix::fs::{lchown, PermissionsExt};
 use std::process::{Child, Command, Stdio};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v020d2/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v020d2/blobs";
+const WORKER: &str = "/opt/skifflet-v020d3/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v020d3/blobs";
+
+pub fn tag(name: &str) -> Result<String> {
+    Ok(format!("{name}:{}", profile::pin(name, "tag")?))
+}
 
 pub fn resolve(reference: &str) -> Option<&'static str> {
     profile::NAMES.into_iter().find(|name| {
         reference == *name
+            || tag(name).is_ok_and(|t| t == reference)
             || profile::revision(name).is_ok_and(|pin| reference == format!("{name}@{pin}"))
     })
 }
@@ -36,6 +41,49 @@ fn blob(path: &Path, key: &str, size: u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+fn check_index(index: &Value, name: &str) -> Result<()> {
+    ensure!(
+        index["schemaVersion"] == 2
+            && index["mediaType"] == "application/vnd.oci.image.index.v1+json"
+    );
+    let platform = json!({"os":"linux","architecture":"amd64"});
+    let mut matches = index["manifests"]
+        .as_array()
+        .context("index")?
+        .iter()
+        .filter(|v| v["platform"] == platform);
+    let desc = matches.next().context("missing platform")?;
+    let pins: Value = serde_json::from_str(include_str!("../images.json"))?;
+    ensure!(
+        matches.next().is_none()
+            && desc["mediaType"] == "application/vnd.oci.image.manifest.v1+json"
+            && desc["size"] == pins[name]["size"]
+            && desc["digest"] == profile::revision(name)?,
+        "unreviewed platform manifest"
+    );
+    Ok(())
+}
+
+fn has_index(path: &Path, name: &str) -> Result<bool> {
+    let file = path.join("index.json");
+    let m = match file.symlink_metadata() {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    ensure!(m.is_file() && m.uid() == 0 && m.mode() & 0o777 == 0o400 && m.len() <= 262144);
+    check_index(&serde_json::from_slice(&fs::read(file)?)?, name)?;
+    Ok(true)
+}
+
+pub fn bound_tag(name: &str) -> Result<Option<String>> {
+    Ok(if has_index(&location(name)?, name)? {
+        Some(tag(name)?)
+    } else {
+        None
+    })
+}
+
 fn validate(path: &Path, name: &str) -> Result<String> {
     private(path)?;
     let pin = profile::pin(name, "manifest")?;
@@ -45,16 +93,18 @@ fn validate(path: &Path, name: &str) -> Result<String> {
         &pin,
         pins[name]["size"].as_u64().context("size")?,
     )?)?;
-    // The exact pinned manifest authenticates both descriptors. The unprivileged
+    // The exact pinned manifest authenticates the complete descriptor chain. The unprivileged
     // worker checks the diff ID. The controller independently checks the final tree.
-    for desc in [&manifest["config"], &manifest["layers"][0]] {
+    let layers = manifest["layers"].as_array().context("layers")?;
+    ensure!((1..=4).contains(&layers.len()));
+    for desc in std::iter::once(&manifest["config"]).chain(layers) {
         let key = desc["digest"]
             .as_str()
             .and_then(|x| x.strip_prefix("sha256:"))
             .context("descriptor")?;
         blob(path, key, desc["size"].as_u64().context("size")?)?;
     }
-    ensure!(fs::read_dir(path)?.count() == 4);
+    ensure!(fs::read_dir(path)?.count() == 3 + layers.len() + usize::from(has_index(path, name)?));
     profile::verify(&path.join("rootfs"), name, None, false)
 }
 
@@ -90,9 +140,19 @@ fn seal(path: &Path, depth: usize, budget: &mut usize) -> Result<()> {
     Ok(())
 }
 
-fn commit(stage: &Path, name: &str) -> Result<()> {
+fn commit(job: &Job, name: &str) -> Result<()> {
+    let stage = &job.stage;
     let dest = location(name)?;
     seal(stage, 0, &mut 1040)?;
+    ensure!(has_index(stage, name)? == job.tagged);
+    if job.refresh {
+        // A warm tag pull updates its binding only after rechecking local content.
+        ensure!(job.tagged && cached(name)?.is_some() && fs::read_dir(stage)?.count() == 1);
+        fs::rename(stage.join("index.json"), dest.join("index.json"))?;
+        fs::File::open(dest)?.sync_all()?;
+        fs::remove_dir(stage)?;
+        return Ok(());
+    }
     validate(stage, name)?;
     ensure!(!dest.try_exists()?);
     fs::rename(stage, dest)?;
@@ -105,6 +165,8 @@ struct Job {
     child: Option<Child>,
     stage: PathBuf,
     failed: bool,
+    tagged: bool,
+    refresh: bool,
 }
 
 #[derive(Default)]
@@ -136,7 +198,7 @@ impl Pulls {
                 }
             };
             job.child = None;
-            job.failed = !status.success() || commit(&job.stage, name).is_err();
+            job.failed = !status.success() || commit(job, name).is_err();
             if job.failed {
                 eprintln!("image preparation failed for {name}");
                 let _ = fs::remove_dir_all(&job.stage);
@@ -144,17 +206,49 @@ impl Pulls {
         }
     }
 
+    pub fn remove(&mut self, reference: &str, engine: &engine::Engine) -> Result<Value> {
+        let Some(name) = resolve(reference) else {
+            return Ok(json!({"outcome":"rejected","reason":"unreviewed reference"}));
+        };
+        let digest = profile::revision(name)?;
+        if self.jobs.get(name).is_some_and(|job| job.child.is_some())
+            || engine.image_in_use(&digest)?
+        {
+            return Ok(
+                json!({"outcome":"conflict","reason":"pull or container still references this image"}),
+            );
+        }
+        if cached(name)?.is_none() || (tag(name)? == reference && bound_tag(name)?.is_none()) {
+            return Ok(json!({"outcome":"rejected","reason":"image not found"}));
+        }
+        // Only this single controller publishes, admits and retires roots.
+        let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?;
+        let retired = store().join(format!(".retired-{}", id.trim()));
+        fs::rename(location(name)?, &retired)?;
+        self.jobs.remove(name);
+        fs::File::open(store())?.sync_all()?;
+        fs::remove_dir_all(retired)?;
+        fs::File::open(store())?.sync_all()?;
+        Ok(json!({"outcome":"ok","image":name,"digest":digest,"removed":true}))
+    }
+
     pub fn request(&mut self, reference: &str, poll: Option<&str>) -> Result<Value> {
         let Some(name) = resolve(reference) else {
             return Ok(json!({"outcome":"rejected","reason":"unreviewed reference"}));
         };
         let digest = profile::revision(name)?;
+        let tagged = tag(name)? == reference;
         if poll.is_some() && !self.jobs.contains_key(name) {
             return Ok(json!({"outcome":"unknown","reason":"pull session lost, inspect images"}));
         }
         if let Some(job) = self.jobs.get(name) {
-            if poll.is_some_and(|id| id != job.id) {
+            if poll.is_some_and(|id| id != job.id || tagged != job.tagged) {
                 return Ok(json!({"outcome":"unknown","reason":"pull replaced"}));
+            }
+            if job.child.is_some() && tagged != job.tagged {
+                return Ok(
+                    json!({"outcome":"conflict","reason":"different pull policy in progress"}),
+                );
             }
             if job.child.is_some() {
                 return Ok(json!({"outcome":"pending","pull":job.id,"image":name,"digest":digest}));
@@ -163,15 +257,23 @@ impl Pulls {
                 return Ok(json!({"outcome":"unavailable","reason":"image preparation failed"}));
             }
         }
-        if cached(name)?.is_some() {
+        let present = cached(name)?.is_some();
+        if present && (!tagged || poll.is_some()) {
+            let hit = poll.is_none() || self.jobs.get(name).is_some_and(|j| j.refresh);
+            let binding = bound_tag(name)?;
+            ensure!(!tagged || binding.is_some());
             return Ok(
-                json!({"outcome":"ok","image":name,"digest":digest,"cached":poll.is_none()}),
+                json!({"outcome":"ok","image":name,"digest":digest,"tag":binding,"cached":hit}),
             );
         }
         if poll.is_some() {
             return Ok(json!({"outcome":"unknown","reason":"pull interrupted"}));
         }
-        // No tag, URL, environment, credential or filesystem path comes from a client.
+        // Keep worker memory inside the fixed controller budget.
+        if self.jobs.values().any(|job| job.child.is_some()) {
+            return Ok(json!({"outcome":"conflict","reason":"image worker busy"}));
+        }
+        // Only the reviewed alias and a fixed mode reach the worker.
         ensure!(
             engine::fs2_available()? > (1 << 30) + (64 << 20),
             "low disk space"
@@ -202,6 +304,14 @@ impl Pulls {
                 WORKER,
                 "--worker",
                 name,
+                "--mode",
+                if present {
+                    "refresh"
+                } else if tagged {
+                    "tag"
+                } else {
+                    "pin"
+                },
             ]);
         if env::var_os("SKIFFLET_OFFLINE").as_deref() == Some(std::ffi::OsStr::new("1")) {
             cmd.args(["--offline", OFFLINE]);
@@ -216,6 +326,8 @@ impl Pulls {
                 child: Some(child),
                 stage,
                 failed: false,
+                tagged,
+                refresh: present,
             },
         );
         Ok(json!({"outcome":"pending","pull":id,"image":name,"digest":digest}))
@@ -226,7 +338,24 @@ impl Pulls {
 mod tests {
     use super::*;
     #[test]
+    fn select_one_reviewed_platform() {
+        let desc = json!({"platform":{"os":"linux","architecture":"amd64"},"size":1022,
+            "mediaType":"application/vnd.oci.image.manifest.v1+json","digest":profile::revision("alpine").unwrap()});
+        let mut index = json!({"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[desc]});
+        assert!(check_index(&index, "alpine").is_ok());
+        for field in ["digest", "size", "mediaType", "platform"] {
+            let mut bad = index.clone();
+            bad["manifests"][0][field] = Value::Null;
+            assert!(check_index(&bad, "alpine").is_err());
+        }
+        index["manifests"] = json!([desc, desc]);
+        assert!(check_index(&index, "alpine").is_err());
+    }
+
+    #[test]
     fn reviewed_references_only() {
+        assert_eq!(resolve("alpine:3.23"), Some("alpine"));
+        assert_eq!(resolve("bash:5.3"), Some("bash"));
         assert_eq!(resolve("alpine"), Some("alpine"));
         let pin = profile::revision("alpine").unwrap();
         assert_eq!(resolve(&format!("alpine@{pin}")), Some("alpine"));

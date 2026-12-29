@@ -25,9 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v020d2/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v020d2";
-const CONTROLLER: &str = "/system.slice/skifflet-v020d2.service";
+const BIN: &str = "/opt/skifflet-v020d3/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v020d3";
+const CONTROLLER: &str = "/system.slice/skifflet-v020d3.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 fn token(s: &str) -> bool {
@@ -77,6 +77,7 @@ fn session() -> Result<api::Session> {
         capabilities: [
             "info",
             "images",
+            "rmi",
             "pull",
             "pullstatus",
             "ps",
@@ -106,6 +107,7 @@ fn dispatch(
             return Ok(json!({"outcome":"ok","session":hello,"build":env!("CARGO_PKG_VERSION")}))
         }
         Images {} => return profile::inventory(),
+        Rmi { image } => return pulls.remove(&image, e),
         Pull { image } => return pulls.request(&image, None),
         Pullstatus { image, pull } => return pulls.request(&image, Some(&pull)),
         Ps {} => vec!["ps".into()],
@@ -117,6 +119,7 @@ fn dispatch(
             let Some(name) = store::resolve(&image) else {
                 return Ok(json!({"outcome":"rejected","reason":"unreviewed image"}));
             };
+            let tagged = store::tag(name)? == image;
             let image = name.to_owned();
             if profile::resolve(
                 &image,
@@ -136,7 +139,8 @@ fn dispatch(
                 request,
             ];
             args.extend(command);
-            args
+            // A committed receipt is replayable even after the image has been retired.
+            return e.handle_checked(&args, || Ok(!tagged || store::bound_tag(name)?.is_some()));
         }
         Inspect { invocation } => vec!["inspect".into(), invocation],
         Wait { invocation } => vec!["wait".into(), invocation],
