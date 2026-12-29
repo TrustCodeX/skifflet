@@ -44,6 +44,19 @@ fn repository(s: &str) -> bool {
 }
 
 impl Policy {
+    pub fn permits(&self, cmd: &[&str]) -> bool {
+        let Some(program) = cmd.first() else {
+            return self.allow_defaults;
+        };
+        // Control flags from the historical request API must never become
+        // storage or network attachments through a public image.
+        self.allow_commands
+            && !program.is_empty()
+            && !program.starts_with("--")
+            && cmd.len() <= 32
+            && cmd.iter().all(|s| oci::literal(s))
+            && serde_json::to_vec(cmd).is_ok_and(|v| v.len() <= 1024)
+    }
     fn checked(self) -> Result<Self> {
         ensure!(
             (1..=32).contains(&self.repositories.len())
@@ -250,6 +263,31 @@ mod tests {
         let desc = json!({"platform":{"os":"linux","architecture":"amd64"},"mediaType":MANIFEST,"digest":format!("sha256:{}","a".repeat(64)),"size":1022});
         let index = json!({"schemaVersion":2,"mediaType":INDEX,"manifests":[desc,desc]});
         assert!(select(&index.to_string(), "repo:latest").is_err());
+    }
+    #[test]
+    fn command_grants_are_independent() {
+        let mut p = sample();
+        assert!(!p.permits(&[]) && !p.permits(&["sh"]) && !p.allow_terminal);
+        p.allow_defaults = true;
+        assert!(p.permits(&[]) && !p.permits(&["echo"]));
+        p.allow_defaults = false;
+        p.allow_commands = true;
+        assert!(p.permits(&["echo", "one two", "--json", "$(id)"]));
+        assert!(p.permits(&["sh", "-c", "id -u"]));
+        assert!(!p.permits(&[]) && !p.allow_terminal);
+        for bad in [
+            "--volume",
+            "--network",
+            "--bind",
+            "--writable-root",
+            "",
+            "x\n",
+        ] {
+            assert!(!p.permits(&[bad]));
+        }
+        assert!(!p.permits(&["echo"; 33]));
+        assert!(!p.permits(&["echo", &"x".repeat(257)]));
+        assert!(!p.permits(&["x".repeat(255).as_str(); 5]));
     }
     fn sample() -> Policy {
         Policy {

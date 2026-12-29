@@ -43,6 +43,12 @@ pub fn configure(spec: &mut Value) {
         .as_array_mut()
         .unwrap()
         .retain(|p| p != "/dev");
+    command_syscalls(spec);
+}
+
+// A non-interactive shell may also need pipes and child processes.
+// Keep terminal setup and its device mount separate.
+pub fn command_syscalls(spec: &mut Value) {
     let rules = spec["linux"]["seccomp"]["syscalls"].as_array_mut().unwrap();
     rules.push(json!({"names":["setpgid","getpgrp","getpgid","getsid","getresuid","getresgid",
         "dup","dup2","dup3","chdir","fchdir","umask","pipe","pipe2","select","pselect6",
