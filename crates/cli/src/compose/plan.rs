@@ -100,6 +100,8 @@ impl Project {
             if let Ok(project) = skifflet_client::OciProject::parse(&model) {
                 let mut blocked = Vec::new();
                 let mut services = Vec::new();
+                let stateful = project.stateful();
+                let read_only = project.jobs.iter().all(|j| !j.writable);
                 for job in project.jobs {
                     let digest = job.image.split_once('@').unwrap().1;
                     let mut blockers = vec![];
@@ -120,13 +122,13 @@ impl Project {
                     };
                     services.push(json!({"service":job.name,"image":job.image,"expected_digest":digest,"local":local,
                         "depends_on":self.services[&job.name].depends_on,"blockers":blockers,
-                        "publish":job.options.publish,"memory_mib":job.options.memory_mib,"tasks":job.options.pids,"cpu_millis":job.options.cpu_millis}));
+                        "volume":job.volume,"read_only":!job.writable,"health_port":job.probe,"max_restarts":job.retries,"publish":job.options.publish,"memory_mib":job.options.memory_mib,"tasks":job.options.pids,"cpu_millis":job.options.cpu_millis}));
                 }
                 return Ok(
                     json!({"project":self.name,"mode":"review","execution_supported":blocked.is_empty(),
                     "inventory_checked":inventory.is_some(),"admission":"requires controller policy and port reservation",
                     "start_order":order,"shutdown_order":order.iter().rev().collect::<Vec<_>>(),"services":services,
-                    "blocked_services":blocked,"volumes":[],"runtime_policy":{"uid":65532,"read_only":true,"network":project.network,"max_active":2}}),
+                    "blocked_services":blocked,"volumes":self.volume_plan()?,"runtime_policy":{"uid":65532,"read_only":read_only,"requires_stateful_grant":stateful,"network":project.network,"max_active":2}}),
                 );
             }
         }
@@ -188,7 +190,7 @@ impl Project {
             if !supported && !res.contains_key("network_mode") {
                 problem("networks", "project networking is unavailable");
             }
-            if !res.contains_key("read_only") {
+            if res.get("read_only") != Some(&json!(true)) {
                 problem("read_only", "a writable root is unavailable");
             }
             if !res.contains_key("pull_policy") {

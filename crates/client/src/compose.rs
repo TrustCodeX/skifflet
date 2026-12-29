@@ -11,6 +11,8 @@ struct Model {
     name: String,
     services: BTreeMap<String, Service>,
     networks: BTreeMap<String, Value>,
+    #[serde(default)]
+    volumes: BTreeMap<String, Value>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,12 +33,20 @@ struct Service {
     pids_limit: Option<u16>,
     cpus: Option<String>,
     restart: Option<String>,
+    #[serde(default)]
+    volumes: Vec<Value>,
+    healthcheck: Option<Value>,
 }
 pub struct Job {
     pub name: String,
     pub image: String,
     pub command: Vec<String>,
     pub options: Launch,
+    pub volume: Option<String>,
+    pub writable: bool,
+    pub probe: Option<u16>,
+    pub wait_healthy: bool,
+    pub retries: u8,
 }
 pub struct OciProject {
     pub name: String,
@@ -52,11 +62,17 @@ fn key(s: &str) -> bool {
 }
 
 impl OciProject {
+    pub fn stateful(&self) -> bool {
+        self.jobs
+            .iter()
+            .any(|j| j.volume.is_some() || j.writable || j.probe.is_some() || j.retries > 0)
+    }
     pub fn parse(value: &Value) -> Result<Self> {
         let Model {
             name,
             mut services,
             networks,
+            mut volumes,
         } = serde_json::from_value(value.clone()).context("invalid OCI Compose fields")?;
         ensure!(
             key(&name) && (1..=2).contains(&services.len()),
@@ -85,23 +101,73 @@ impl OciProject {
                 .map(|(id, _)| id.clone())
                 .context("missing or cyclic service dependency")?;
             let s = services.remove(&id).unwrap();
-            ensure!(
-                s.depends_on
-                    .values()
-                    .all(|v| *v == json!({"condition":"service_started","required":true})),
-                "expected required service_started dependency"
-            );
+            let mut wait_healthy = false;
+            for (provider, edge) in s.depends_on {
+                if edge == json!({"condition":"service_healthy","required":true}) {
+                    ensure!(
+                        jobs.iter().any(|j| j.name == provider && j.probe.is_some()),
+                        "service_healthy requires a monitored provider"
+                    );
+                    wait_healthy = true;
+                } else {
+                    ensure!(
+                        edge == json!({"condition":"service_started","required":true}),
+                        "unsupported dependency"
+                    );
+                }
+            }
             ensure!(
                 s.networks == json!({(net.clone()):null}),
                 "service must join the project network"
             );
             ensure!(
-                s.pull_policy == "never"
-                    && s.read_only
-                    && s.entrypoint.is_none()
-                    && s.restart.as_deref().is_none_or(|r| r == "no"),
-                "require pull_policy never, read_only true, image entrypoint and no restarts"
+                s.pull_policy == "never" && s.entrypoint.is_none(),
+                "require pull_policy never and image entrypoint"
             );
+            let retries = match s.restart.as_deref() {
+                None | Some("no") => 0,
+                Some("on-failure:1") => 1,
+                Some("on-failure:2") => 2,
+                _ => anyhow::bail!("unsupported restart budget"),
+            };
+            let probe = if let Some(h) = s.healthcheck {
+                let port = h["test"][3]
+                    .as_str()
+                    .context("missing HTTP port")?
+                    .parse::<u16>()?;
+                ensure!(
+                    port >= 1024
+                        && h == json!({"test":["CMD","/skifflet-init","probe-http",port.to_string()],"interval":"1s","timeout":"1s","retries":2}),
+                    "unsupported healthcheck"
+                );
+                Some(port)
+            } else {
+                None
+            };
+            let volume = if let Some(m) = s.volumes.first() {
+                let source = m["source"].as_str().context("missing volume")?;
+                let label = format!("{name}_{source}");
+                ensure!(
+                    s.volumes.len() == 1
+                        && s.read_only
+                        && key(source)
+                        && key(&label)
+                        && (*m == json!({"type":"volume","source":source,"target":"/data"})
+                            || *m
+                                == json!({"type":"volume","source":source,"target":"/data","volume":{}})),
+                    "expected one volume at /data on a read-only root"
+                );
+                let decl = volumes
+                    .remove(source)
+                    .context("undeclared or shared volume")?;
+                ensure!(
+                    decl == json!({"name":label}) || decl == json!({"name":label,"driver":"local"}),
+                    "expected project-local volume"
+                );
+                Some(label)
+            } else {
+                None
+            };
             let (repo, hash) = s
                 .image
                 .split_once("@sha256:")
@@ -169,8 +235,17 @@ impl OciProject {
                 image: s.image,
                 command: s.command.unwrap_or_default(),
                 options,
+                volume,
+                writable: !s.read_only,
+                probe,
+                wait_healthy,
+                retries,
             });
         }
+        ensure!(
+            volumes.is_empty() && jobs.iter().filter(|j| j.volume.is_some()).count() <= 1,
+            "expected at most one exclusive volume"
+        );
         Ok(Self {
             name,
             network,
@@ -186,6 +261,35 @@ mod tests {
         json!({"image":format!("demo@sha256:{}",c.to_string().repeat(64)),"pull_policy":"never","read_only":true,"networks":{"default":null}})
     }
     #[test]
+    fn stateful_contract_is_exclusive_and_ordered() {
+        let mut model = json!({"name":"demo","networks":{"default":{"name":"demo_default","ipam":{}}},"volumes":{"db":{"name":"demo_db"}},"services":{"api":service('a'),"store":service('b')}});
+        let mount = json!([{"type":"volume","source":"db","target":"/data","volume":{}}]);
+        let store = &mut model["services"]["store"];
+        store["volumes"] = mount.clone();
+        store["healthcheck"] = json!({"test":["CMD","/skifflet-init","probe-http","7070"],"interval":"1s","timeout":"1s","retries":2});
+        let api = &mut model["services"]["api"];
+        api["depends_on"] = json!({"store":{"condition":"service_healthy","required":true}});
+        api["restart"] = json!("on-failure:2");
+        api["read_only"] = json!(false);
+        let m = OciProject::parse(&model).unwrap();
+        assert!(m.stateful() && m.jobs[1].writable && m.jobs[1].wait_healthy);
+        assert_eq!(m.jobs[0].volume.as_deref(), Some("demo_db"));
+        assert_eq!(m.jobs[1].retries, 2);
+        for (path, bad) in [
+            ("/volumes/db/name", json!("other_db")),
+            ("/services/store/healthcheck", Value::Null),
+            ("/services/store/healthcheck/test/3", json!("80")),
+            ("/services/store/volumes/0/target", json!("/etc")),
+        ] {
+            let mut v = model.clone();
+            *v.pointer_mut(path).unwrap() = bad;
+            assert!(OciProject::parse(&v).is_err());
+        }
+        model["services"]["api"]["read_only"] = json!(true);
+        model["services"]["api"]["volumes"] = mount;
+        assert!(OciProject::parse(&model).is_err());
+    }
+    #[test]
     fn validate_graph_and_reject_unmodeled_api_fields() {
         let mut model = json!({"name":"demo","networks":{"default":{"name":"demo_default","ipam":{}}},"services":{"api":service('a'),"store":service('b')}});
         let edge = json!({"condition":"service_started","required":true});
@@ -193,10 +297,11 @@ mod tests {
         assert_eq!(OciProject::parse(&model).unwrap().jobs[0].name, "store");
         for (k, v) in [
             ("privileged", json!(true)),
-            ("volumes", json!([])),
+            ("volumes", json!([{}])),
             ("entrypoint", json!(["sh"])),
             ("command", json!([])),
-            ("read_only", json!(false)),
+            ("restart", json!("on-failure:3")),
+            ("healthcheck", json!({"test":["CMD","sh"]})),
             ("image", service('a')["image"].clone()),
             ("depends_on", json!({"api":edge})),
             ("depends_on", json!({"unknown":edge})),

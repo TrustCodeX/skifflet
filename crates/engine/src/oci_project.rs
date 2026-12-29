@@ -156,6 +156,9 @@ impl Engine {
             Ok(m) => m,
             Err(e) => return Ok(reject(&e.to_string())),
         };
+        if model.stateful() {
+            return Ok(reject("stateful execution unavailable"));
+        }
         let revision = digest(serde_json::to_vec(&project)?);
         let name = &model.name;
         let group = self.group(Some(name))?;
