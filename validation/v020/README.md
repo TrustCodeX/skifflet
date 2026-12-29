@@ -1,6 +1,6 @@
-# Linux 0.2.0-dev.3 · Reviewed tags, layers and local image removal
+# Linux 0.2.0-dev.4 · Reviewed tags, layers and local image removal
 
-See the [Linux trial](RESULTS-dev3.md), [previous stop and cache results](RESULTS-dev2.md)
+See the [inventory checks](RESULTS-dev4.md), [layered image trial](RESULTS-dev3.md), [previous stop and cache results](RESULTS-dev2.md)
 and [ADR 0040](https://github.com/TrustCodeX/skifflet/pull/40).
 The [published alpha](../../packaging/deb/NOTES.md) and disposable
 Mac CLI remain separate.
@@ -30,7 +30,7 @@ Mac CLI remain separate.
   device nodes, path traversal and unsupported metadata.
 - After the worker exits, the controller takes ownership and rechecks the
   manifest, config, layers and tree. It publishes the directory with a
-  same-filesystem rename into `/var/lib/skifflet-v020d3/images/HEX`.
+  same-filesystem rename into `/var/lib/skifflet-v020d4/images/HEX`.
   Each entry holds content named by SHA-256, a read-only `rootfs` and an
   optional `index.json` for the bound tag. Only one worker runs at a time.
   Staging directories are invisible to inventory and run. Interrupted
@@ -84,28 +84,28 @@ directory on the guest with the same relative paths, run the following.
 
 ```sh
 set -eu
-dest=/opt/skifflet-v020d3
+dest=/opt/skifflet-v020d4
 sudo test ! -e "$dest"
-sudo test ! -e /var/lib/skifflet-v020d3
+sudo test ! -e /var/lib/skifflet-v020d4
 sudo install -d -m 0755 "$dest"
 sudo install -m 0555 target/release/skifflet target/release/skifflet-engine "$dest/"
 sudo install -m 0555 target/x86_64-unknown-linux-musl/release/skifflet-init "$dest/"
 sudo install -m 0444 crates/engine/prepare.py crates/engine/images.json "$dest/"
 start_preview() {
-  sudo systemd-run --quiet --collect --unit=skifflet-v020d3.service \
-    -p Type=exec -p RuntimeDirectory=skifflet-v020d3 -p RuntimeDirectoryMode=0700 \
-    -p StateDirectory=skifflet-v020d3 -p StateDirectoryMode=0700 -p UMask=0077 \
+  sudo systemd-run --quiet --collect --unit=skifflet-v020d4.service \
+    -p Type=exec -p RuntimeDirectory=skifflet-v020d4 -p RuntimeDirectoryMode=0700 \
+    -p StateDirectory=skifflet-v020d4 -p StateDirectoryMode=0700 -p UMask=0077 \
     -p LimitCORE=0 -p MemoryMax=192M -p TasksMax=48 -p Restart=no \
-    /opt/skifflet-v020d3/skifflet-engine controller
+    /opt/skifflet-v020d4/skifflet-engine controller
   for i in $(seq 1 50); do
-    if sudo test -S /run/skifflet-v020d3/api.sock; then break; fi
+    if sudo test -S /run/skifflet-v020d4/api.sock; then break; fi
     sleep 0.1
   done
   sudo "$dest/skifflet" info
 }
 start_preview
 sudo python3 -IB validation/v020/trial.py --pull
-sudo systemctl stop skifflet-v020d3
+sudo systemctl stop skifflet-v020d4
 ```
 
 Remove temporary registry access and verify egress is blocked before
@@ -126,7 +126,7 @@ The following pulls should hit the offline cache. Use new keys for new runs.
 
 ```sh
 start_preview
-s=/opt/skifflet-v020d3/skifflet
+s=/opt/skifflet-v020d4/skifflet
 sudo "$s" pull hello-world
 sudo "$s" pull alpine
 sudo "$s" images
@@ -139,16 +139,34 @@ sudo "$s" inspect "$id"
 ```
 
 Wait for `clean: true` in the JSON result and check `ps` before stopping
-the controller with `sudo systemctl stop skifflet-v020d3`. Cleanup is asynchronous.
+the controller with `sudo systemctl stop skifflet-v020d4`. Cleanup is asynchronous.
 The fixed `run bash:5.3 --request KEY` hashes three files with BusyBox.
 It never starts a shell or executes the image entrypoint. The other reviewed commands are `run hello-world --request KEY`, `run alpine --request KEY`
 (read the release file), and Alpine with either `-- id -u` or `-- sleep 8`
 after the key. The default Alpine shell is deliberately replaced.
 Use `stop INVOCATION --request KEY` to request termination.
 
+## Read-only inventory
+
+Use `skifflet image inspect alpine:3.23` to revalidate one local image and
+read the config digest, normalized tree hash, ordered layer digests,
+compressed byte counts and uncompressed diff IDs. The `referenced` field
+uses the same ledger predicate as removal. A pull in progress can also
+block removal. Inspection never refreshes the tag or contacts a registry.
+
+`skifflet ps` shows active or unresolved attempts. `skifflet ps -a` shows
+up to 32 recent invocations, including cleaned records. These are native
+attempts, not Docker container generations. Continue with
+`skifflet ps -a --before INVOCATION` using the last returned ID.
+The read-only `history` operation accepts `limit` from 1 to 32 and an
+optional exclusive `before` cursor in the same ledger. The response
+includes `next` when another page exists. Newer insertions leave that
+boundary stable. Individual results and cleanup state can still advance.
+The CLI negotiates `history` and `imageinspect` independently.
+
 ## Local protocol
 
-Only root peers on `/run/skifflet-v020d3/api.sock` can exchange frames.
+Only root peers on `/run/skifflet-v020d4/api.sock` can exchange frames.
 Each connection carries a discovery exchange and one typed operation.
 Prefix each UTF-8 JSON object with its length as a big-endian u32.
 Requests are capped at 2 KiB and replies at 64 KiB. The server allows

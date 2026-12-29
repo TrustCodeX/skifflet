@@ -408,6 +408,47 @@ impl Engine {
         anyhow::bail!("SQLITE_FULL")
     }
 
+    /// Native invocation history, including cleaned attempts. Never reuse a
+    /// page offset after a newer invocation arrives.
+    #[allow(dead_code)]
+    pub fn history(&self, before: Option<&str>, limit: u8) -> Result<Value> {
+        let rejected = || json!({"outcome":"rejected","reason":"invalid history cursor or limit"});
+        if !(1..=32).contains(&limit) {
+            return Ok(rejected());
+        }
+        let bound = match before {
+            None => i64::MAX,
+            Some(id) if token(id) => match self
+                .db
+                .query_row("SELECT rowid FROM attempts WHERE id=?", [id], |r| r.get(0))
+                .optional()?
+            {
+                Some(n) => n,
+                None => return Ok(rejected()),
+            },
+            _ => return Ok(rejected()),
+        };
+        let mut q = self
+            .db
+            .prepare("SELECT id FROM attempts WHERE rowid<? ORDER BY rowid DESC LIMIT ?")?;
+        let mut items: Vec<Value> = vec![];
+        let mut next = None;
+        for row in q.query_map(params![bound, u16::from(limit) + 1], |r| {
+            r.get::<_, String>(0)
+        })? {
+            let id = row?;
+            if items.len() == usize::from(limit) {
+                next = Some(items[items.len() - 1]["invocation"].clone());
+                break;
+            }
+            let (i, p) = self
+                .load(&id)?
+                .ok_or_else(|| anyhow::anyhow!("missing attempt"))?;
+            items.push(p.view(&i));
+        }
+        Ok(json!({"outcome":"ok","items":items,"next":next}))
+    }
+
     // The preview embeds this controller. The historical binaries have no rmi.
     #[allow(dead_code)]
     pub fn image_in_use(&self, revision: &str) -> Result<bool> {

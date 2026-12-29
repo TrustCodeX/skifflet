@@ -4,7 +4,7 @@ use engine::Intent;
 use std::os::unix::fs::{symlink, PermissionsExt};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v020d3/skifflet-init";
+const INIT: &str = "/opt/skifflet-v020d4/skifflet-init";
 fn init_digest(path: &Path) -> Result<String> {
     let m = immutable(path)?;
     ensure!(

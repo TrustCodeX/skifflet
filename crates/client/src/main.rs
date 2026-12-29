@@ -5,7 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const HELP: &str = "skifflet info | images | ps
+const HELP: &str = "skifflet info | images | ps [-a [--before INVOCATION]]
+skifflet image inspect IMAGE
 skifflet pull IMAGE | rmi IMAGE
 skifflet run IMAGE --request KEY
 skifflet run alpine --request KEY -- (id -u | sleep 8)
@@ -31,6 +32,17 @@ fn main() -> Result<()> {
         }
         ["info"] => Info {},
         ["ps"] => Ps {},
+        ["ps", "-a" | "--all"] => History {
+            before: None,
+            limit: 32,
+        },
+        ["ps", "-a" | "--all", "--before", id] => History {
+            before: Some(id.to_string()),
+            limit: 32,
+        },
+        ["image", "inspect", image] => ImageInspect {
+            image: image.to_string(),
+        },
         ["images"] => Images {},
         ["rmi", image] => Rmi {
             image: image.to_string(),
@@ -92,6 +104,27 @@ fn main() -> Result<()> {
     if json {
         println!("{reply}");
     } else if let Some(rows) = reply["items"].as_array() {
+        if matches!(op, History { .. }) {
+            println!("WORKLOAD\tINVOCATION\tPHASE\tEXIT\tCLEAN");
+            for row in rows {
+                let code = row["result"]["code"]
+                    .as_i64()
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "-".to_string());
+                println!(
+                    "{}\t{}\t{}\t{}\t{}",
+                    row["workload"].as_str().unwrap_or("-"),
+                    row["invocation"].as_str().unwrap_or("-"),
+                    row["phase"].as_str().unwrap_or("-"),
+                    code,
+                    row["clean"]
+                );
+            }
+            if let Some(id) = reply["next"].as_str() {
+                eprintln!("Next page: skifflet ps -a --before {id}");
+            }
+            return Ok(());
+        }
         let keys = if matches!(op, Images {}) {
             ["image", "tag", "digest"]
         } else {
