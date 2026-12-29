@@ -87,3 +87,7 @@ or collection of a referenced object.
 
 Open for review. No registry, snapshot backend, builder or new workload
 profile is selected for the [initial Linux engine](0020-integrated-rust-engine.md).
+
+The [generic execution trial](0045-generic-oci-execution.md) proposes
+loading a reviewed platform digest and deriving a process from its verified
+image config without changing the engine for each new image.
