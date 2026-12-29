@@ -1,6 +1,6 @@
 # Linux 0.2.0-dev.4 · Reviewed tags, layers and local image removal
 
-See the [inventory checks](RESULTS-dev4.md), [layered image trial](RESULTS-dev3.md), [previous stop and cache results](RESULTS-dev2.md)
+See the [combined build](../compose/RESULTS.md), [inventory checks](RESULTS-dev4.md), [layered image trial](RESULTS-dev3.md), [previous stop and cache results](RESULTS-dev2.md)
 and [ADR 0040](https://github.com/TrustCodeX/skifflet/pull/40).
 The [published alpha](../../packaging/deb/NOTES.md) and disposable
 Mac CLI remain separate.
