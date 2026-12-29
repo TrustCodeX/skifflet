@@ -38,33 +38,6 @@ impl Intent {
     pub fn unit(&self) -> String {
         format!("skifflet-{}.service", self.id)
     }
-    pub fn source(&self) -> PathBuf {
-        Path::new(BIN).with_file_name(if self.profile == "term" {
-            "counter"
-        } else if matches!(
-            self.profile.as_str(),
-            "memory" | "deny" | "pids" | "cpu" | "missing" | "controller"
-        ) {
-            "limits"
-        } else {
-            "job"
-        })
-    }
-    pub fn config(&self) -> String {
-        let template = if self.profile == "pids" {
-            TEMPLATE.replace(r#""pause","#, r#""fork", "pause","#)
-        } else {
-            TEMPLATE.into()
-        };
-        template.replace("@ID@", &self.id).replace(
-            "@MODE@",
-            if self.profile == "before" {
-                "term"
-            } else {
-                &self.profile
-            },
-        )
-    }
     pub fn env(&self) -> [(&str, &str); 3] {
         [
             ("STAGE1_ID", &self.id),
@@ -81,10 +54,10 @@ impl Intent {
             profile: mode.into(),
             fixture: String::new(),
             config_digest: String::new(),
-            revision: "v1".into(),
+            revision: profile::revision(mode)?,
             schema: 1,
         };
-        i.fixture = digest(fs::read(i.source())?);
+        i.fixture = i.verify_source()?;
         i.config_digest = digest(i.config());
         Ok(i)
     }
@@ -231,14 +204,10 @@ CREATE TABLE IF NOT EXISTS receipts(
  id TEXT NOT NULL REFERENCES attempts(id), PRIMARY KEY(uid,name,key)
 );";
 
-// Only the manager's controller environment can enable the additional fixed
-// stage 9 fault cases on a disposable guest. CLI arguments cannot opt in.
-fn qualification() -> bool {
-    cfg!(feature = "alpha")
-        && env::var_os("SKIFFLET_QUALIFICATION").as_deref() == Some(std::ffi::OsStr::new("1"))
-}
-
 fn checkpoint(name: &str) -> Result<()> {
+    if !profile::TRIAL_FAULTS {
+        return Ok(());
+    }
     // A root-only one-shot test barrier. No request argument can enable it.
     let p = Path::new(BASE).join(format!("pause-{name}"));
     if p.try_exists()? {
@@ -270,9 +239,7 @@ impl Engine {
             ensure!(got == v);
         }
         db.execute_batch(SQL)?;
-        let profile = serde_json::to_string(
-            &json!({"schema":1,"policy":digest(TEMPLATE),"lock":digest(include_str!("../Cargo.lock")),"binary":digest(fs::read("/proc/self/exe")?),"counter":digest(fs::read(Path::new(BIN).with_file_name("counter"))?),"limits":digest(fs::read(Path::new(BIN).with_file_name("limits"))?),"job":digest(fs::read(Path::new(BIN).with_file_name("job"))?)}),
-        )?;
+        let profile = profile::deployment()?;
         db.execute(
             "INSERT INTO meta SELECT ?1 WHERE NOT EXISTS(SELECT 1 FROM meta)",
             [&profile],
@@ -296,7 +263,12 @@ impl Engine {
             return Ok(None);
         };
         let i: Intent = serde_json::from_str(&spec)?;
-        ensure!(i.id == id && token(id) && i.config_digest == digest(i.config()));
+        ensure!(
+            i.id == id
+                && token(id)
+                && i.revision == profile::revision(&i.profile)?
+                && i.config_digest == digest(i.config())
+        );
         Ok(Some((i, serde_json::from_str(&data)?)))
     }
     fn save(&self, i: &Intent, p: &Progress) -> Result<()> {
@@ -378,7 +350,7 @@ impl Engine {
                 let waiting = !p.events.contains_key("start");
                 let current = host::live(&i, &f, waiting).is_ok();
                 if current && waiting && !d.join("observed").try_exists()? {
-                    if d.join("hold").try_exists()? && !p.stop {
+                    if profile::TRIAL_FAULTS && d.join("hold").try_exists()? && !p.stop {
                         return Ok(());
                     }
                     if p.stop && !p.events.contains_key("decision") {
@@ -467,28 +439,9 @@ impl Engine {
                 });
                 return Ok(view);
             }
-            ["run", name, "--revision", _, "--request", key] => {
-                #[cfg(feature = "catalog")]
-                if !qualification()
-                    && !matches!(
-                        *name,
-                        "checkout-a" | "checkout-b" | "job-error" | "setup-failure"
-                    )
-                {
+            ["run", name, "--revision", _, "--request", key, command @ ..] => {
+                let Some(mode) = profile::resolve(name, command) else {
                     return Ok(rejected());
-                }
-                let mode = match *name {
-                    "checkout-a" | "checkout-b" | "checkout-c" => "term",
-                    "job-zero" => "exit0",
-                    "job-error" => "exit42",
-                    "setup-failure" => "before",
-                    "limit-pids" => "pids",
-                    "limit-cpu" => "cpu",
-                    "limit-memory" => "memory",
-                    "denied" => "deny",
-                    "missing-leaf" => "missing",
-                    "missing-controller" => "controller",
-                    _ => return Ok(rejected()),
                 };
                 (name.to_string(), mode, *key, None)
             }
@@ -539,7 +492,7 @@ impl Engine {
             }
             (i, p, false)
         } else {
-            if a[3] != "v1" {
+            if a[3] != profile::revision(mode)? {
                 return Ok(rejected());
             }
             if self.db.query_row(
@@ -547,18 +500,13 @@ impl Engine {
                 [&name],
                 |r| r.get::<_, u64>(0),
             )? > 0
-                || self.active()?.len()
-                    >= if cfg!(feature = "catalog") && !qualification() {
-                        2
-                    } else {
-                        8
-                    }
+                || self.active()?.len() >= profile::capacity()
             {
                 return Ok(conflict());
             }
             // Reserve guest headroom for evidence and independent termination.
             ensure!(fs2_available()? > 1 << 30, "low disk space");
-            if Path::new(BASE).join("quota").try_exists()? {
+            if profile::TRIAL_FAULTS && Path::new(BASE).join("quota").try_exists()? {
                 self.exercise_quota()?;
                 anyhow::bail!("quota test did not exhaust storage")
             }

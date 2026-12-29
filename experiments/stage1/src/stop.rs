@@ -12,7 +12,7 @@ fn field<'a>(s: &'a str, key: &str) -> Result<&'a str> {
         .ok_or("missing identity field".into())
 }
 
-pub fn observe(id: &str, manager: &str, cg: &str) -> Result<()> {
+pub fn observe(id: &str, manager: &str, cg: &str, executable: &str) -> Result<()> {
     // systemd also runs ExecStop after natural exits. There is no target then.
     if value("MAINPID").is_empty() || !Path::new("handoff").exists() {
         return Ok(());
@@ -28,7 +28,7 @@ pub fn observe(id: &str, manager: &str, cg: &str) -> Result<()> {
         Err(err) => return Err(err.into()),
     };
     let proc = Path::new("/proc").join(pid.to_string());
-    let expected = fs::metadata("bundle/rootfs/fixture")?;
+    let expected = fs::metadata(Path::new("bundle/rootfs").join(executable))?;
     let deadline = Instant::now() + Duration::from_secs(1);
     let mut samples = 0;
     let outcome = loop {

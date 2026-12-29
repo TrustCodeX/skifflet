@@ -1,0 +1,12 @@
+{
+  "hello-world": {
+    "manifest": "d1a8d0a4eeb63aff09f5f34d4d80505e0ba81905f36158cc3970d8e07179e59e",
+    "size": 1023,
+    "tree": "0933f4ac4d513aa397275146375506808abb1ccc7a4299d8bdbbff0634bbb49d"
+  },
+  "alpine": {
+    "manifest": "644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332",
+    "size": 1022,
+    "tree": "36e163f74854d6d5de106c9f730cc6e41ad39f0991d2681dda4afbfc829027ca"
+  }
+}

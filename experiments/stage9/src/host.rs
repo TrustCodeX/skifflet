@@ -46,19 +46,12 @@ pub fn launch(i: &Intent) -> Result<()> {
     fs::File::open(BASE)?.sync_all()?;
     publish(&d, "intent", &serde_json::to_string(i)?)?;
     publish(&d, "traced", "integrated")?;
-    if Path::new(BASE).join("hold-next").try_exists()? {
+    if profile::TRIAL_FAULTS && Path::new(BASE).join("hold-next").try_exists()? {
         fs::rename(Path::new(BASE).join("hold-next"), d.join("hold"))?;
     }
     let bundle = d.join("bundle");
     let root = bundle.join("rootfs");
-    fs::create_dir_all(&root)?;
-    for name in ["proc", "dev", "tmp"] {
-        let p = root.join(name);
-        fs::create_dir(&p)?;
-        fs::set_permissions(p, fs::Permissions::from_mode(0o555))?;
-    }
-    fs::hard_link(i.source(), root.join("fixture"))?;
-    ensure!(digest(fs::read(root.join("fixture"))?) == i.fixture);
+    i.prepare_root(&root)?;
     publish(&bundle, "config.json", &i.config())?;
     fs::set_permissions(
         bundle.join("config.json"),
@@ -263,7 +256,11 @@ pub fn live(i: &Intent, child: &Fields, waiting: bool) -> Result<()> {
     }
     if !waiting {
         let a = proc.join("exe").metadata()?;
-        let b = i.dir().join("bundle/rootfs/fixture").metadata()?;
+        let b = i
+            .dir()
+            .join("bundle/rootfs")
+            .join(i.executable())
+            .metadata()?;
         ensure!((a.dev(), a.ino()) == (b.dev(), b.ino()));
     }
     Ok(())
@@ -283,9 +280,7 @@ pub fn logs(i: &Intent, manager: &str) -> Result<Value> {
     ]))?;
     let lines: Vec<_> = out
         .lines()
-        .filter(|s| {
-            s.starts_with("stage1 ") || s.starts_with("stage2 ") || s.starts_with("stage4 ")
-        })
+        .filter(|s| profile::log_line(s))
         .take(64)
         .collect();
     let coverage = if lines.is_empty() {

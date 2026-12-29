@@ -1,0 +1,104 @@
+use anyhow::{bail, Result};
+use skifflet_client::{Client, Operation::*};
+use std::{
+    env, thread,
+    time::{Duration, Instant},
+};
+
+const HELP: &str = "skifflet info | images | ps
+skifflet run (hello-world|alpine) --request KEY
+skifflet run alpine --request KEY -- (id -u | sleep 8)
+skifflet (inspect|logs|wait) INVOCATION
+skifflet (stop|rm) INVOCATION --request KEY
+Append --json for machine output. Linux amd64 lab only.";
+
+fn main() -> Result<()> {
+    let mut args = env::args().skip(1).collect::<Vec<_>>();
+    let json = args.last().is_some_and(|a| a == "--json");
+    if json {
+        args.pop();
+    }
+    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    let op = match args.as_slice() {
+        [] | ["--help"] | ["help"] => {
+            println!("{HELP}");
+            return Ok(());
+        }
+        ["--version"] | ["version"] => {
+            println!("skifflet {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        ["info"] => Info {},
+        ["ps"] => Ps {},
+        ["images"] => Images {},
+        ["run", image, "--request", key] => Run {
+            image: image.to_string(),
+            command: vec![],
+            request: key.to_string(),
+        },
+        ["run", image, "--request", key, "--", rest @ ..] if !rest.is_empty() => Run {
+            image: image.to_string(),
+            request: key.to_string(),
+            command: rest.iter().map(|s| s.to_string()).collect(),
+        },
+        ["inspect", id] => Inspect {
+            invocation: id.to_string(),
+        },
+        ["logs", id] => Logs {
+            invocation: id.to_string(),
+        },
+        ["wait", id] => Wait {
+            invocation: id.to_string(),
+        },
+        ["stop", id, "--request", key] => Stop {
+            invocation: id.to_string(),
+            request: key.to_string(),
+        },
+        ["rm", id, "--request", key] => Rm {
+            invocation: id.to_string(),
+            request: key.to_string(),
+        },
+        _ => bail!("{HELP}"),
+    };
+    let mut client = Client::local();
+    let end = Instant::now() + Duration::from_secs(12);
+    let mut reply = client.call(&op)?;
+    while matches!(op, Wait { .. }) && reply["outcome"] == "pending" {
+        if Instant::now() >= end {
+            reply["outcome"] = "deadline".into();
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+        reply = client.call(&op)?;
+    }
+    if json {
+        println!("{reply}");
+    } else if let Some(rows) = reply["items"].as_array() {
+        let keys = if matches!(op, Images {}) {
+            ["image", "platform", "digest"]
+        } else {
+            ["workload", "invocation", "phase"]
+        };
+        println!("{}", keys.join("\t").to_uppercase());
+        for row in rows {
+            println!(
+                "{}",
+                keys.map(|k| row[k].as_str().unwrap_or("-")).join("\t")
+            );
+        }
+    } else if let Some(lines) = reply["lines"].as_array() {
+        for line in lines {
+            println!("{}", line.as_str().unwrap_or_default())
+        }
+        eprintln!("Coverage: {}", reply["coverage"]);
+    } else {
+        println!("{}", serde_json::to_string_pretty(&reply)?);
+    }
+    if !matches!(
+        reply["outcome"].as_str(),
+        Some("ok" | "accepted" | "complete")
+    ) {
+        std::process::exit(1)
+    }
+    Ok(())
+}
