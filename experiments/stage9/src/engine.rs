@@ -642,7 +642,7 @@ impl Engine {
         let canonical = serde_json::to_string(a)?;
         #[cfg(feature = "network")]
         let canonical = {
-            if options.network.is_some() {
+            if options.network.is_some() && (a[0] != "run" || !lan::offline()) {
                 return Ok(rejected());
             }
             if options != api::Launch::default()

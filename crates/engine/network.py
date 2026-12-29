@@ -142,6 +142,16 @@ def relay(listener, role):
                 data += chunk
 
 
+def drop_privileges():
+    resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
+    os.setgroups([])
+    os.setgid(65530)
+    os.setuid(65530)
+    if ctypes.CDLL(None).prctl(38, 1, 0, 0, 0) != 0:
+        raise RuntimeError("no_new_privs")
+    signal.alarm(0)
+
+
 def serve(parent, workload, role, inode):
     publish = role in ("published", "counter-web", "nginx")
     udp = None
@@ -156,13 +166,7 @@ def serve(parent, workload, role, inode):
         ):
             raise RuntimeError("invalid reservation")
         listener.setblocking(False)
-    resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
-    os.setgroups([])
-    os.setgid(65530)
-    os.setuid(65530)
-    if ctypes.CDLL(None).prctl(38, 1, 0, 0, 0) != 0:
-        raise RuntimeError("no_new_privs")
-    signal.alarm(0)
+    drop_privileges()
     sockets = [parent, workload]
     if udp:
         sockets.append(udp)
@@ -182,10 +186,7 @@ def serve(parent, workload, role, inode):
             continue
 
 
-def main():
-    signal.alarm(2)
-    role, invocation, pid, start, owner, expected = sys.argv[1:]
-    parent = os.pidfd_open(os.getppid())
+def pinned(invocation, pid, start):
     workload = os.pidfd_open(int(pid))
     target = netfd(pid)
     with open(f"/proc/{pid}/stat", encoding="ascii") as f:
@@ -200,6 +201,14 @@ def main():
     host = os.stat("/proc/self/ns/net").st_ino
     if os.fstat(target).st_ino == host or os.getppid() == 1:
         raise RuntimeError("invalid namespace or parent")
+    return workload, target, host
+
+
+def main():
+    signal.alarm(2)
+    role, invocation, pid, start, owner, expected = sys.argv[1:]
+    parent = os.pidfd_open(os.getppid())
+    workload, target, host = pinned(invocation, pid, start)
     if role in ("client", "counter-web", "nginx"):
         bridge = netfd(owner)
         if os.fstat(bridge).st_ino != int(expected) or int(expected) == host:
@@ -228,5 +237,145 @@ def main():
     serve(parent, workload, role, inode)
 
 
+# The private application network has a single resolver and two independent
+# endpoint lifetimes. Only the controller has the write end of the control pipe.
+def answer(packet, source, records):
+    if source not in records.values() or not 17 <= len(packet) <= 512:
+        return None
+    if packet[2:12] != bytes.fromhex("01000001000000000000"):
+        return None
+    q = packet[12:]
+    if not 1 <= q[0] <= 63 or len(q) != q[0] + 6 or q[-5] or q[-2:] != b"\0\1":
+        return None
+    address = records.get(q[1:-5].lower())
+    result = b""
+    if address and q[-4:-2] == b"\0\1":
+        result = bytes.fromhex("c00c00010001000000000004") + socket.inet_aton(address)
+    # Authoritative, zero TTL. A known label without an AAAA record is NODATA.
+    flags = b"\x85\x00" if address else b"\x85\x03"
+    return (
+        packet[:2] + flags + b"\0\1\0" + bytes([bool(result)]) + bytes(4) + q + result
+    )
+
+
+def resolver(parent):
+    os.unshare(NS)
+    inode = os.stat("/proc/self/ns/net").st_ino
+    ip("link", "add", "br0", "type", "bridge", "forward_delay", "0")
+    ip("addr", "add", BRIDGE + "/24", "dev", "br0")
+    ip("link", "set", "br0", "up")
+    isolated({"lo", "br0"})
+    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp.bind((BRIDGE, 53))
+    udp.setblocking(False)
+    drop_privileges()
+    print(inode, flush=True)
+    members = {}
+    while True:
+        watches = [fd for _, fds in members.values() for fd in fds]
+        ready = select.select([parent, 0, udp, *watches], [], [])[0]
+        if parent in ready:
+            return
+        for label, (_, fds) in list(members.items()):
+            if select.select(fds, [], [], 0)[0]:
+                for fd in fds:
+                    os.close(fd)
+                del members[label]
+        if 0 in ready:
+            line = sys.stdin.buffer.readline(128)
+            if not line:
+                return
+            label, addr, helper, main_pid = line.split()
+            address = addr.decode("ascii")
+            if (
+                label in members
+                or address not in (WEB, CLIENT)
+                or any(a == address for a, _ in members.values())
+            ):
+                raise RuntimeError("duplicate endpoint")
+            fds = [os.pidfd_open(int(pid)) for pid in (helper, main_pid)]
+            members[label] = (address, fds)
+            print(inode, flush=True)
+        if udp in ready:
+            try:
+                packet, peer = udp.recvfrom(513)
+                records = {label: a for label, (a, _) in members.items()}
+                response = answer(packet, peer[0], records)
+                if response:
+                    udp.sendto(response, peer)
+            except OSError:
+                continue
+
+
+def forward(listener, destination, watches):
+    conn, peer = listener.accept()
+    with conn:
+        if peer[0] != LOCAL[0]:
+            return
+        with socket.create_connection(destination, timeout=0.3) as upstream:
+            deadline = time.monotonic() + 3
+            remaining = 65536
+            streams = {conn: upstream, upstream: conn}
+            while streams and remaining:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    return
+                ready = select.select([*streams, *watches], [], [], timeout)[0]
+                if not ready or any(fd in ready for fd in watches):
+                    return
+                for src in ready:
+                    data = src.recv(min(remaining, 8192))
+                    if not data:
+                        streams.pop(src).shutdown(socket.SHUT_WR)
+                        continue
+                    remaining -= len(data)
+                    streams[src].settimeout(0.2)
+                    streams[src].sendall(data)
+                    if not remaining:
+                        return
+
+
+def application():
+    signal.alarm(2)
+    parent = os.pidfd_open(os.getppid())
+    if os.getppid() == 1:
+        raise RuntimeError("controller gone")
+    if sys.argv[2:] == ["resolver"]:
+        return resolver(parent)
+    invocation, pid, start, owner, inode, address, port = sys.argv[2:]
+    workload, target, host = pinned(invocation, pid, start)
+    bridge = netfd(owner)
+    if os.fstat(bridge).st_ino != int(inode) or int(inode) == host:
+        raise RuntimeError("stale bridge")
+    watches = [parent, workload, os.pidfd_open(int(owner))]
+    os.setns(bridge, NS)
+    attach(target, bridge, {WEB: "web", CLIENT: "client"}[address])
+    os.close(target)
+    os.close(bridge)
+    listener = None
+    if port != "0":
+        listener = socket.socket(fileno=0)
+        if (
+            listener.getsockname() != LOCAL
+            or not listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
+            or not 1024 <= int(port) <= 65535
+        ):
+            raise RuntimeError("unexpected publication")
+        listener.setblocking(False)
+    drop_privileges()
+    print(inode, flush=True)
+    while True:
+        ready = select.select([*watches, *([listener] if listener else [])], [], [])[0]
+        if any(fd in ready for fd in watches):
+            return
+        try:
+            forward(listener, (address, int(port)), watches)
+        except OSError:
+            continue
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["application"]:
+        application()
+    else:
+        main()

@@ -6,6 +6,7 @@ mod engine;
 #[path = "../../../experiments/stage9/src/host.rs"]
 mod host;
 mod hub;
+mod lan;
 #[path = "../../../experiments/stage1/src/main.rs"]
 mod launcher;
 mod network;
@@ -122,6 +123,12 @@ fn session() -> Result<api::Session> {
         });
         session.capabilities.push("public-hub".into());
         session.capabilities.push("launch-options".into());
+        if p.allow_private_network && lan::offline() {
+            session.capabilities.push("private-network".into());
+            if p.allow_loopback_publish {
+                session.capabilities.push("loopback-tcp".into());
+            }
+        }
     }
     Ok(session)
 }

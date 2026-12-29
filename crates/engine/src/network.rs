@@ -17,8 +17,8 @@ pub const DB: &str = "alpine-counter-db";
 pub const FRONT: &str = "alpine-counter-web";
 pub const REDIS: &str = "redis";
 pub const NGINX: &str = "nginx";
-const LOCAL: &str = "127.0.0.1:18080";
-const HELPER: &str = include_str!("../network.py");
+pub(super) const LOCAL: &str = "127.0.0.1:18080";
+pub(super) const HELPER: &str = include_str!("../network.py");
 pub fn mode(args: &[&str]) -> Option<&'static str> {
     match args {
         ["--network", "lab", "--", "web"] => Some(WEB),
@@ -39,7 +39,11 @@ pub fn workload<'a>(name: &'a str, mode: &str) -> &'a str {
 }
 
 #[derive(Default)]
-pub struct Network(RefCell<Option<Lease>>);
+pub struct Network(RefCell<Option<Lease>>, RefCell<lan::Lan>);
+pub enum Pending {
+    Fixed(Lease),
+    Application(lan::Endpoint),
+}
 pub struct Lease {
     owner: String,
     reservation: Option<TcpListener>,
@@ -137,28 +141,34 @@ impl Lease {
             }
             ensure!(self.active());
         }
-        // The workload is still gated. Capture namespace identity before
-        // a short-lived client can exit and its PID can be reused.
-        let namespace = |pid: &str, kind: &str| -> Result<u64> {
-            Ok(fs::metadata(format!("/proc/{pid}/ns/{kind}"))?.ino())
-        };
-        let pid = &fields["pid"];
-        let mut proof = json!({"bridge":self.inode,"generation":self.owner});
-        for kind in ["net", "mnt", "pid"] {
-            let actual = namespace(pid, kind)?;
-            ensure!(actual != namespace("self", kind)?);
-            proof[kind] = json!(actual);
-        }
-        ensure!(proof["net"] != self.inode);
-        host::live(i, fields, true)?;
-        host::publish(&i.dir(), "verified-network", &proof.to_string())?;
-        Ok(())
+        record(i, fields, self.inode)
     }
+}
+pub(super) fn record(i: &Intent, fields: &host::Fields, inode: u64) -> Result<()> {
+    // The workload is still gated. Capture namespace identity before
+    // a short-lived client can exit and its PID can be reused.
+    let namespace = |pid: &str, kind: &str| -> Result<u64> {
+        Ok(fs::metadata(format!("/proc/{pid}/ns/{kind}"))?.ino())
+    };
+    let pid = &fields["pid"];
+    let mut proof = json!({"bridge":inode,"generation":i.network});
+    for kind in ["net", "mnt", "pid"] {
+        let actual = namespace(pid, kind)?;
+        ensure!(actual != namespace("self", kind)?);
+        proof[kind] = json!(actual);
+    }
+    ensure!(proof["net"] != inode);
+    host::live(i, fields, true)?;
+    host::publish(&i.dir(), "verified-network", &proof.to_string())?;
+    Ok(())
 }
 impl Network {
     // Called after exact receipt replay, before the transaction. On rollback
     // the reservation drops without a helper ever seeing the descriptor.
-    pub fn reserve(&self, i: &mut Intent) -> Result<Option<Lease>> {
+    pub fn reserve(&self, i: &mut Intent) -> Result<Option<Pending>> {
+        if i.options.network.is_some() {
+            return Ok(Some(Pending::Application(self.1.borrow().reserve(i)?)));
+        }
         match i.profile.as_str() {
             WEB | PUBLISHED | DB | REDIS => {
                 ensure!(self.0.borrow().is_none(), "network already owned");
@@ -168,14 +178,14 @@ impl Network {
                     None
                 };
                 i.network = Some(i.id.clone());
-                Ok(Some(Lease {
+                Ok(Some(Pending::Fixed(Lease {
                     owner: i.id.clone(),
                     reservation,
                     helper: None,
                     inode: 0,
                     counter: matches!(i.profile.as_str(), DB | REDIS),
                     proxy: None,
-                }))
+                })))
             }
             CLIENT | FRONT | NGINX => {
                 let mut state = self.0.borrow_mut();
@@ -194,12 +204,15 @@ impl Network {
             _ => Ok(None),
         }
     }
-    pub fn commit(&self, lease: Option<Lease>) {
-        if lease.is_some() {
-            *self.0.borrow_mut() = lease;
+    pub fn commit(&self, lease: Option<Pending>) {
+        match lease {
+            Some(Pending::Fixed(l)) => *self.0.borrow_mut() = Some(l),
+            Some(Pending::Application(m)) => self.1.borrow_mut().commit(m),
+            None => (),
         }
     }
     pub fn withdraw(&self, id: &str) {
+        self.1.borrow_mut().withdraw(id);
         let mut state = self.0.borrow_mut();
         if state.as_ref().is_some_and(|lease| lease.owner == id) {
             state.take();
@@ -210,6 +223,9 @@ impl Network {
         }
     }
     pub fn attach(&self, i: &Intent, fields: &host::Fields) -> Result<()> {
+        if i.options.network.is_some() {
+            return self.1.borrow_mut().attach(i, fields);
+        }
         if enabled(&i.profile) {
             self.0
                 .borrow_mut()
@@ -220,6 +236,9 @@ impl Network {
         Ok(())
     }
     pub fn lost(&self, i: &Intent) -> bool {
+        if i.options.network.is_some() {
+            return self.1.borrow_mut().active(i).is_none();
+        }
         enabled(&i.profile)
             && !self.0.borrow_mut().as_mut().is_some_and(|lease| {
                 Some(&lease.owner) == i.network.as_ref()
@@ -231,6 +250,17 @@ impl Network {
             })
     }
     pub fn inspect(&self, i: &Intent, view: &mut Value) {
+        if let Some(name) = &i.options.network {
+            let address = if view["phase"] == "running" {
+                self.1.borrow_mut().active(i)
+            } else {
+                None
+            };
+            view["network"] = json!({"name":name,"alias":i.options.name,"generation":i.network,
+                "address":address,"attached":address.is_some(),"requested":i.options.publish,
+                "published":address.and(i.options.publish.as_ref()).map(|_|LOCAL)});
+            return;
+        }
         if let Some(owner) = &i.network {
             let web = i.id == *owner;
             let counter = matches!(i.profile.as_str(), DB | FRONT);

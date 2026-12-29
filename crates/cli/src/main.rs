@@ -20,6 +20,7 @@ skifflet image inspect IMAGE
 skifflet pull IMAGE | rmi IMAGE
 skifflet run -it IMAGE sh (Ctrl-] aborts)
 skifflet run [-e KEY=VALUE] [--memory 128m] [--cpus 0.5] [--pids-limit 32] IMAGE [COMMAND [ARG ...]]
+skifflet run --network private --name LABEL [-p 127.0.0.1:18080:PORT] IMAGE [COMMAND [ARG ...]]
 skifflet run IMAGE --request KEY
 skifflet run oci@sha256:DIGEST --request KEY [-- ARG ...]
 skifflet run alpine --request KEY -- (id -u | sleep 8)
