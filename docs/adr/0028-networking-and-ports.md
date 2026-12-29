@@ -89,5 +89,7 @@ a false reachability claim or a dependency on a running catalog.
 ## Outcome
 
 Open for review. [Restricted Mac egress](0019-macos-alpine-egress.md)
-provides no evidence for inbound ports. The current Linux profile remains
-offline. No network backend or privileged host change is authorized.
+provides no evidence for inbound ports. The [isolated Linux preview](0042-isolated-network-preview.md) proposes
+a separate experiment with fixed endpoints and guest loopback publication.
+Ordinary runs remain offline. This proposal alone grants no permission
+to change a host.
