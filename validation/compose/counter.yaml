@@ -1,0 +1,17 @@
+name: counter
+services:
+  web:
+    image: example.invalid/web:1
+    ports:
+      - "127.0.0.1:18080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: example.invalid/db:1
+    volumes:
+      - data:/var/lib/counter
+    healthcheck:
+      test: ["CMD", "/ready"]
+volumes:
+  data: {}

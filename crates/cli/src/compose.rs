@@ -1,4 +1,5 @@
 //! Bounded, file-only Compose normalization. No controller or registry calls.
+mod resources;
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -15,15 +16,16 @@ const MAX_BYTES: u64 = 65536;
 pub struct Project {
     pub name: String,
     pub services: BTreeMap<String, Service>,
+    #[serde(flatten)]
+    pub resources: Map<String, Value>,
 }
 #[derive(Serialize)]
 pub struct Service {
     pub image: String,
     pub command: Option<Vec<String>>,
     pub entrypoint: Option<Vec<String>>,
-    pub network_mode: String,
-    pub read_only: bool,
-    pub pull_policy: String,
+    #[serde(flatten)]
+    pub resources: Map<String, Value>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub depends_on: BTreeMap<String, Dependency>,
 }
@@ -64,7 +66,7 @@ fn dependencies(value: Option<&Value>, path: &str) -> Result<BTreeMap<String, De
         ensure!(
             matches!(
                 condition,
-                "service_started" | "service_completed_successfully"
+                "service_started" | "service_healthy" | "service_completed_successfully"
             ),
             "{path}.{name}.condition is unsupported"
         );
@@ -120,6 +122,9 @@ fn service(name: &str, v: &Value) -> Result<Service> {
             "entrypoint",
             "command",
             "depends_on",
+            "ports",
+            "volumes",
+            "healthcheck",
         ],
         &path,
     )?;
@@ -133,15 +138,6 @@ fn service(name: &str, v: &Value) -> Result<Service> {
                 .all(|b| b.is_ascii_alphanumeric() || b"./:_-@".contains(&b)),
         "{path}.image requires a literal reference"
     );
-    ensure!(
-        v["network_mode"] == "none",
-        "{path}.network_mode must be none"
-    );
-    ensure!(
-        v["pull_policy"] == "never",
-        "{path}.pull_policy must be never"
-    );
-    ensure!(v["read_only"] == true, "{path}.read_only must be true");
     let list = |key: &str| -> Result<Option<Vec<String>>> {
         if v[key].is_null() {
             return Ok(None);
@@ -167,9 +163,8 @@ fn service(name: &str, v: &Value) -> Result<Service> {
         image: image.to_owned(),
         command: list("command")?,
         entrypoint: list("entrypoint")?,
-        network_mode: "none".into(),
-        read_only: true,
-        pull_policy: "never".into(),
+        resources: resources::service_fields(v)
+            .with_context(|| format!("{path} resource configuration"))?,
         depends_on: dependencies(map.get("depends_on"), &format!("{path}.depends_on"))?,
     })
 }
@@ -201,7 +196,7 @@ impl Project {
     }
 }
 
-fn parse(text: &str) -> Result<Project> {
+fn parse_named(text: &str, project_name: Option<&str>) -> Result<Project> {
     ensure!(
         text.len() <= MAX_BYTES as usize,
         "Compose input exceeds 64 KiB"
@@ -220,9 +215,9 @@ fn parse(text: &str) -> Result<Project> {
     options.with_snippet = false;
     let doc: Value = serde_saphyr::from_str_with_options(text, options)
         .map_err(|_| anyhow::anyhow!("invalid or unsupported Compose YAML"))?;
-    fields(&doc, &["name", "services"], "project")?;
-    let name = doc["name"]
-        .as_str()
+    fields(&doc, &["name", "services", "volumes"], "project")?;
+    let name = project_name
+        .or_else(|| doc["name"].as_str())
         .filter(|s| name_ok(s))
         .context("explicit lowercase project name required")?;
     let source = doc["services"]
@@ -239,13 +234,14 @@ fn parse(text: &str) -> Result<Project> {
     }
     let project = Project {
         name: name.to_owned(),
+        resources: resources::project_fields(name, &services, &doc)?,
         services,
     };
     project.order()?;
     Ok(project)
 }
 
-pub fn load(path: &str) -> Result<Project> {
+pub fn load(path: &str, project_name: Option<&str>) -> Result<Project> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -256,12 +252,57 @@ pub fn load(path: &str) -> Result<Project> {
     );
     let mut text = String::new();
     file.take(MAX_BYTES + 1).read_to_string(&mut text)?;
-    parse(&text).with_context(|| format!("Compose file {path:?}"))
+    parse_named(&text, project_name).with_context(|| format!("Compose file {path:?}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn parse(input: &str) -> Result<Project> {
+        parse_named(input, None)
+    }
+    const COUNTER: &str = include_str!("../../../validation/compose/counter.yaml");
+    #[test]
+    fn matches_long_and_short_resource_forms() {
+        let actual = parse(include_str!(
+            "../../../validation/compose/declarations.yaml"
+        ))
+        .unwrap();
+        let expected: Value = serde_json::from_str(include_str!(
+            "../../../validation/compose/declarations.json"
+        ))
+        .unwrap();
+        assert_eq!(serde_json::to_value(actual).unwrap(), expected);
+    }
+    #[test]
+    fn matches_acceptance_project_and_override() {
+        for (name, reference) in [
+            (
+                None,
+                include_str!("../../../validation/compose/counter.json"),
+            ),
+            (
+                Some("counter2"),
+                include_str!("../../../validation/compose/counter2.json"),
+            ),
+        ] {
+            let actual = serde_json::to_value(parse_named(COUNTER, name).unwrap()).unwrap();
+            assert_eq!(actual, serde_json::from_str::<Value>(reference).unwrap());
+        }
+    }
+    #[test]
+    fn reject_unsafe_or_unsupported_declarations() {
+        for bad in [
+            COUNTER.replace("data:/", "missing:/"),
+            COUNTER.replace("data:/", "./local:/"),
+            COUNTER.replace("18080", "65536"),
+            COUNTER.replace("8080\"", "8080/sctp\""),
+            COUNTER.replace("CMD", "CMD-SHELL"),
+            COUNTER.replace("data: {}", "data: {external: true}"),
+        ] {
+            assert!(parse(&bad).is_err());
+        }
+    }
     const SAMPLE: &str = include_str!("../../../validation/compose/compose.yaml");
     #[test]
     fn matches_compose_reference() {
@@ -284,9 +325,9 @@ mod tests {
                 "greeting:\n    image",
                 "greeting:\n    depends_on: [release]\n    image",
             ),
-            SAMPLE.replace("service_completed_successfully", "service_healthy"),
+            SAMPLE.replace("service_completed_successfully", "unknown"),
             SAMPLE.replace("alpine:3.23", "${IMAGE}"),
-            SAMPLE.replace("read_only: true", "read_only: false"),
+            SAMPLE.replace("read_only: true", "read_only: invalid"),
             SAMPLE.replace("read_only: true", "read_only: true\n    read_only: true"),
             SAMPLE.replace("image: alpine:3.23", "image: !include test.yaml"),
             SAMPLE.replace("    network_mode: none", "    network_mode: host"),

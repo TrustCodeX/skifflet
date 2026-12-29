@@ -13,7 +13,7 @@ The [Linux trial](validation/v020/RESULTS-dev3.md) checks that
 `skifflet rmi` protects images through container cleanup.
 The [published alpha](packaging/deb/NOTES.md) retains its fixed workload profile.
 
-**Compose preview** · [Compare a three-service configuration](validation/compose/README.md)
+**Compose preview** · [Compare four configurations](validation/compose/README.md)
 with Docker Compose v5.7.0 using the standalone Linux CLI.
 
 **Stage 11** · [Live caller impact](experiments/stage11/results/README.md) · [Integrated service catalog](experiments/stage10/results/README.md) · [Local Rust engine and CLI](experiments/stage9/results/README.md) · [Startup cancellation and deadlines](experiments/stage8/results/README.md) · [Impact by caller](experiments/stage7/results/README.md) · [Local catalog](experiments/stage6/results/README.md) · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)

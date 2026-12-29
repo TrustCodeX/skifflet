@@ -1,0 +1,61 @@
+{
+  "name": "declarations",
+  "networks": {
+    "default": {
+      "name": "declarations_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "example": {
+      "command": null,
+      "entrypoint": null,
+      "image": "alpine:3.23",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "cache",
+          "target": "/path",
+          "read_only": true,
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "data",
+          "target": "/path/to"
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 81,
+          "published": "8080",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "host_ip": "127.0.0.1",
+          "target": 8020,
+          "published": "8082",
+          "protocol": "udp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "cache": {
+      "name": "declarations_cache"
+    },
+    "data": {
+      "name": "declarations_data"
+    }
+  }
+}
