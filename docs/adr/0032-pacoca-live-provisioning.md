@@ -37,13 +37,31 @@ ticket and profile receipt remain transient. Service activation remains
 manual. A result saved by the engine may survive even when journal output
 does not. No running process is expected to survive a reboot.
 
+### Respect the hard-link requirement in alpha 1
+
+The [bundle builder](../../experiments/stage9/src/host.rs) creates a
+hard link from a fixed input into each OCI bundle. Mounting only the
+state directory on ext4 caused a cross-device link failure. The existing
+doctor command passed, but the attempt had an unknown result before
+OCI creation. Preserve that evidence. Require a real hard-link probe
+before reporting successful provisioning.
+
+For this release, stage only verified copies of the three fixed inputs
+on the selected volume. In a private controller mount namespace, use
+a read-only OverlayFS view of the library directory to direct fixture
+lookup to these copies. Keep the executable, operator CLI and isolated
+reader on the original Live package. Check the volume and fixture
+digests on controller startup. Reject a missing mount even after a
+successful installation. Revisit this adapter if a future engine can
+safely assemble bundles across filesystems.
+
 ## Alternatives and consequences
 
 Persisting the entire overlay also persists unrelated files and changes
 the trust boundary of the Live system. A remote disk selector could
 target storage the local operator never chose. A dedicated volume adds a
-preparation step and must stay paired with one trusted VM. Its UUID is
-an identifier, not authentication. Protect the volume like the host.
+preparation step and must stay paired with one trusted VM. Its UUID identifies the volume. It cannot
+authenticate the contents. Protect the volume like the host.
 Keep the original package and volume together for recovery. Withdraw the
 profile and shut down cleanly before detaching the disk. An offline Live
 boot cannot reinstall the package.
@@ -61,4 +79,11 @@ automatic scheduling, physical hosts or ARM64.
 
 ## Outcome
 
-Open for review.
+Open for review. A three-boot test on an isolated 4 vCPU, 8 GiB Live VM
+used one 4 GiB ext4 volume, a simulated plan and the published beta.
+The first boot recorded a new job and exit 42. Without the disk, the
+agent refused installation and created no replacement ledger. With the
+original volume, the next boot recovered the same ledger digest,
+invocation and clean exit 42. The attempt count did not increase.
+Manual service startup after unmount failed on both successful boots.
+This exercise used a local decision fixture and did not enroll a host.
