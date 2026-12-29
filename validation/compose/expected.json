@@ -1,0 +1,49 @@
+{
+  "name": "reviewed-jobs",
+  "services": {
+    "greeting": {
+      "command": null,
+      "entrypoint": null,
+      "image": "hello-world:latest",
+      "network_mode": "none",
+      "pull_policy": "never",
+      "read_only": true
+    },
+    "identity": {
+      "command": [
+        "/bin/busybox",
+        "id",
+        "-u"
+      ],
+      "entrypoint": null,
+      "image": "alpine:3.23",
+      "network_mode": "none",
+      "pull_policy": "never",
+      "read_only": true,
+      "depends_on": {
+        "greeting": {
+          "condition": "service_completed_successfully",
+          "required": true
+        }
+      }
+    },
+    "release": {
+      "command": [
+        "/bin/busybox",
+        "cat",
+        "/etc/alpine-release"
+      ],
+      "entrypoint": null,
+      "image": "alpine:3.23",
+      "network_mode": "none",
+      "pull_policy": "never",
+      "read_only": true,
+      "depends_on": {
+        "identity": {
+          "condition": "service_started",
+          "required": true
+        }
+      }
+    }
+  }
+}
