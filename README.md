@@ -1,5 +1,10 @@
 # Skifflet
 
+**Linux 0.11.0-dev.1** · [Connect application containers over private DNS](validation/v0110/README.md).
+The [guest trial](validation/v0110/RESULTS.md) exercises a Node.js API backed by
+Python and SQLite, loopback TCP publication, service replacement and controller
+recovery. Ordinary runs stay offline. The published alpha package is unchanged.
+
 **Linux 0.10.0-dev.1** · [Run application images with per-container settings](validation/v0100/README.md).
 The [guest trial](validation/v0100/RESULTS.md) runs Node.js and Python with SQLite
 concurrently, checks the original Node.js entrypoint and verifies CPU, memory
