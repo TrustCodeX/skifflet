@@ -350,6 +350,12 @@ fn main() -> Result<()> {
     };
     ensure!(cg.trim() == format!("0::{expected}"));
     let socket = spec.terminal.as_deref().map(api::console_path);
-    launcher::run_profile_console(BASE, profile::check_bundle, spec.executable(), socket)
-        .map_err(|e| anyhow::anyhow!("{e}"))
+    launcher::run_profile_console(
+        BASE,
+        profile::check_bundle,
+        spec.executable(),
+        socket,
+        spec.handoff(),
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))
 }

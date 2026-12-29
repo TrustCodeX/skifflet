@@ -56,6 +56,30 @@ pub fn command_syscalls(spec: &mut Value) {
         "times","getrusage","sched_getaffinity","restart_syscall","fork","vfork","sendfile","sysinfo",
         "mkdir","mkdirat","unlink","unlinkat","ftruncate","rename","renameat","statfs","fstatfs"],
         "action":"SCMP_ACT_ALLOW"}));
+    if hub::policy().is_some() {
+        // Event loops and thread creation for application runtimes.
+        // Do not allow socket creation or namespace flags.
+        rules.push(
+            json!({"names":["epoll_create","epoll_create1","epoll_ctl","epoll_wait",
+            "epoll_pwait","epoll_pwait2","eventfd2","getrlimit","gettimeofday","getcpu",
+            "sched_getparam","sched_getscheduler","membarrier","rseq","sigaltstack","flock",
+            "fsync","fdatasync","pwrite64","getitimer","setitimer","restart_syscall",
+            "getpriority","sched_yield","times","clock_getres","fchmod","umask","getdents"],
+            "action":"SCMP_ACT_ALLOW"}),
+        );
+        let thread = libc::CLONE_VM
+            | libc::CLONE_FS
+            | libc::CLONE_FILES
+            | libc::CLONE_SIGHAND
+            | libc::CLONE_THREAD
+            | libc::CLONE_SYSVSEM
+            | libc::CLONE_SETTLS
+            | libc::CLONE_PARENT_SETTID
+            | libc::CLONE_CHILD_CLEARTID;
+        for flags in [thread, thread | libc::CLONE_DETACHED] {
+            rules.push(json!({"names":["clone"],"action":"SCMP_ACT_ALLOW","args":[{"index":0,"op":"SCMP_CMP_EQ","value":flags}]}));
+        }
+    }
     for flags in [17, 16657, 18874385] {
         rules.push(json!({"names":["clone"],"action":"SCMP_ACT_ALLOW","args":[{"index":0,"op":"SCMP_CMP_EQ","value":flags}]}));
     }

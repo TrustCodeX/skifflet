@@ -272,7 +272,17 @@ pub fn live(i: &Intent, child: &Fields, waiting: bool) -> Result<()> {
             .join("bundle/rootfs")
             .join(i.executable())
             .metadata()?;
-        ensure!((a.dev(), a.ino()) == (b.dev(), b.ino()));
+        let matches = (a.dev(), a.ino()) == (b.dev(), b.ino());
+        #[cfg(feature = "network")]
+        let matches = matches
+            || i.handoff().is_some_and(|next| {
+                i.dir()
+                    .join("bundle/rootfs")
+                    .join(next)
+                    .metadata()
+                    .is_ok_and(|m| (a.dev(), a.ino()) == (m.dev(), m.ino()))
+            });
+        ensure!(matches, "unexpected application inode");
     }
     Ok(())
 }
