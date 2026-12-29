@@ -108,3 +108,252 @@ mod tests {
         }
     }
 }
+
+/// Exact, durable input to the workload. The host observes the resolved
+/// inode, while argv[0] retains the applet name chosen by the image.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Process {
+    pub args: Vec<String>,
+    pub env: Vec<String>,
+    pub cwd: String,
+    pub executable: String,
+    pub replacement: Vec<String>,
+}
+
+impl Admission {
+    pub fn permits(&self, args: &[&str]) -> bool {
+        self.commands.iter().any(|cmd| cmd == args)
+    }
+    pub fn validate(&self, root: &Path, metadata: &Value) -> Result<()> {
+        for cmd in &self.commands {
+            process(root, metadata, cmd)?;
+        }
+        Ok(())
+    }
+}
+
+fn absolute(s: &str) -> bool {
+    s == "/"
+        || (literal(s)
+            && s.starts_with('/')
+            && s[1..]
+                .split('/')
+                .all(|part| !matches!(part, "" | "." | "..")))
+}
+
+fn image_path(parts: &[String]) -> bool {
+    !matches!(
+        parts.first().map(String::as_str),
+        Some("dev" | "proc" | "tmp" | "sys")
+    )
+}
+
+// Resolve a component at a time from a verified, immutable tree. Never
+// pass a link target to host path resolution or traverse a mounted path.
+fn lookup(root: &Path, path: &str, dir: bool) -> Result<Option<String>> {
+    ensure!(absolute(path), "absolute image path required");
+    let mut todo = path
+        .split('/')
+        .filter(|x| !x.is_empty())
+        .map(String::from)
+        .rev()
+        .collect::<Vec<_>>();
+    let mut parts: Vec<String> = vec![];
+    let mut links = 0;
+    while let Some(part) = todo.pop() {
+        match part.as_str() {
+            "." => continue,
+            ".." => {
+                ensure!(parts.pop().is_some(), "escaping link");
+                continue;
+            }
+            _ => parts.push(part),
+        }
+        ensure!(
+            image_path(&parts) && parts.len() <= 32,
+            "hidden or deep path"
+        );
+        let current = root.join(parts.join("/"));
+        let m = match current.symlink_metadata() {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        if m.is_symlink() {
+            links += 1;
+            let target = fs::read_link(&current)?;
+            let target = target.to_str().context("non-UTF8 link")?;
+            ensure!(
+                links <= 24 && !target.starts_with('/') && literal(target),
+                "invalid link chain"
+            );
+            parts.pop();
+            todo.extend(
+                target
+                    .split('/')
+                    .filter(|x| !x.is_empty())
+                    .rev()
+                    .map(String::from),
+            );
+        } else if !todo.is_empty() || dir {
+            ensure!(m.is_dir() && m.mode() & 1 != 0, "inaccessible directory");
+        } else {
+            ensure!(m.is_file() && m.mode() & 1 != 0, "non-executable program");
+            // Interpreter scripts have a different observable executable.
+            let mut header = [0u8; 20];
+            use std::io::Read;
+            fs::File::open(&current)?.read_exact(&mut header)?;
+            ensure!(
+                &header[..6] == b"\x7fELF\x02\x01" && header[18..] == [62, 0],
+                "expected amd64 ELF"
+            );
+            return Ok(Some(parts.join("/")));
+        }
+    }
+    ensure!(dir, "expected program");
+    Ok(Some(parts.join("/")))
+}
+
+fn strings(v: &Value) -> Result<Vec<String>> {
+    if v.is_null() {
+        return Ok(vec![]);
+    }
+    let items = v.as_array().context("expected literal list")?;
+    ensure!(items.len() <= 32);
+    items
+        .iter()
+        .map(|v| {
+            let s = v.as_str().context("expected string")?;
+            ensure!(literal(s));
+            Ok(s.to_owned())
+        })
+        .collect()
+}
+
+pub fn process(root: &Path, metadata: &Value, cmd: &[String]) -> Result<Process> {
+    ensure!(metadata["os"] == "linux" && metadata["architecture"] == "amd64");
+    let config = &metadata["config"];
+    ensure!(config.is_object());
+    for field in ["Volumes", "Healthcheck", "OnBuild", "Shell"] {
+        ensure!(config[field].is_null(), "unsupported image behavior");
+    }
+    ensure!(config["StopSignal"].is_null() || config["StopSignal"] == "SIGTERM");
+    ensure!(
+        config["User"].is_null()
+            || matches!(config["User"].as_str(), Some("" | "65532" | "65532:65532")),
+        "unsupported image user"
+    );
+    let cwd = match &config["WorkingDir"] {
+        Value::Null => "/",
+        Value::String(s) if s.is_empty() => "/",
+        v => v.as_str().context("invalid working directory")?,
+    };
+    ensure!(
+        lookup(root, cwd, true)?.is_some(),
+        "missing working directory"
+    );
+    let env = strings(&config["Env"])?;
+    let mut entries = BTreeMap::new();
+    for pair in &env {
+        let (k, v) = pair.split_once('=').context("invalid environment")?;
+        ensure!(
+            !k.is_empty()
+                && k.bytes().enumerate().all(|(i, b)| b == b'_'
+                    || b.is_ascii_alphabetic()
+                    || (i > 0 && b.is_ascii_digit()))
+                && entries.insert(k, v).is_none(),
+            "ambiguous environment"
+        );
+    }
+    let mut args = strings(&config["Entrypoint"])?;
+    let defaults = strings(&config["Cmd"])?;
+    args.extend(if cmd.is_empty() {
+        defaults
+    } else {
+        cmd.to_vec()
+    });
+    ensure!(
+        !args.is_empty() && args.len() <= 32 && !args[0].is_empty(),
+        "missing process"
+    );
+    let candidates = if args[0].contains('/') {
+        vec![args[0].clone()]
+    } else {
+        entries
+            .get("PATH")
+            .context("missing image PATH")?
+            .split(':')
+            .map(|dir| {
+                ensure!(absolute(dir), "unsafe PATH");
+                Ok(format!("{}/{}", dir.trim_end_matches('/'), args[0]))
+            })
+            .collect::<Result<Vec<_>>>()?
+    };
+    for path in candidates {
+        if let Some(executable) = lookup(root, &path, false)? {
+            args[0] = path;
+            return Ok(Process {
+                args,
+                env,
+                cwd: cwd.into(),
+                executable,
+                replacement: cmd.to_vec(),
+            });
+        }
+    }
+    anyhow::bail!("no executable in image")
+}
+
+#[cfg(test)]
+mod process_tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[test]
+    fn process_is_derived_from_image_only() -> Result<()> {
+        let root = env::temp_dir().join(format!("skifflet-oci-test-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let bin = root.join("bin");
+        fs::create_dir(&bin)?;
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755))?;
+        let mut header = [0u8; 20];
+        header[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        header[18] = 62;
+        fs::write(bin.join("program"), header)?;
+        fs::set_permissions(bin.join("program"), fs::Permissions::from_mode(0o555))?;
+        symlink("program", bin.join("alias"))?;
+        symlink("../../outside", bin.join("escape"))?;
+        symlink("loop", bin.join("loop"))?;
+        let m = json!({"os":"linux","architecture":"amd64","config":{"Entrypoint":["alias","first"],"Cmd":["second"],"WorkingDir":"/bin","Env":["PATH=/bin","TASK=a=b"]}});
+        let p = process(&root, &m, &[])?;
+        assert_eq!(p.executable, "bin/program");
+        assert_eq!(p.args, ["/bin/alias", "first", "second"]);
+        assert_eq!(p.cwd, "/bin");
+        assert_eq!(p.env, ["PATH=/bin", "TASK=a=b"]);
+        assert_eq!(
+            process(&root, &m, &["two words".into()])?.args,
+            ["/bin/alias", "first", "two words"]
+        );
+        for (field, value) in [
+            ("User", json!("0")),
+            ("WorkingDir", json!("/tmp")),
+            ("WorkingDir", json!("/bin/..")),
+            ("Env", json!(["PATH=/bin", "PATH=/sbin"])),
+            ("Env", json!([])),
+            ("Env", json!(["PATH=.:/bin"])),
+            ("Entrypoint", json!(["escape"])),
+            ("Entrypoint", json!(["loop"])),
+            ("Entrypoint", json!(["./program"])),
+            ("Cmd", json!("shell form")),
+            ("Cmd", json!(["\u{0}"])),
+            ("Healthcheck", json!({"Test":["CMD","false"]})),
+        ] {
+            let mut bad = m.clone();
+            bad["config"][field] = value;
+            assert!(process(&root, &bad, &[]).is_err(), "{field}");
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}

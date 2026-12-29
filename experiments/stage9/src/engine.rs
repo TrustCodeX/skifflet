@@ -35,6 +35,9 @@ pub struct Intent {
     #[cfg(feature = "network")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setting: Option<String>,
+    #[cfg(feature = "network")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<oci::Process>,
     config_digest: String,
     revision: String,
     schema: u8,
@@ -66,6 +69,8 @@ impl Intent {
             network: None,
             #[cfg(feature = "network")]
             setting: None,
+            #[cfg(feature = "network")]
+            process: None,
             config_digest: String::new(),
             revision: profile::revision(mode)?,
             schema: 1,
@@ -657,6 +662,10 @@ impl Engine {
             #[cfg(feature = "network")]
             let i = {
                 let mut i = i;
+                if oci::find(mode).is_some() {
+                    ensure!(i.storage.is_none());
+                    i.process = Some(store::process(mode, &a[6..])?);
+                }
                 lease = match self.network.reserve(&mut i) {
                     Ok(lease) => lease,
                     Err(e) => {

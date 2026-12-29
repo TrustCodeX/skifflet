@@ -120,9 +120,35 @@ fn verified_manifest(path: &Path, name: &str) -> Result<Value> {
     Ok(manifest)
 }
 
+fn metadata(path: &Path, manifest: &Value) -> Result<Value> {
+    let desc = &manifest["config"];
+    let key = desc["digest"]
+        .as_str()
+        .and_then(|s| s.strip_prefix("sha256:"))
+        .context("config digest")?;
+    let size = desc["size"].as_u64().context("config size")?;
+    ensure!(size <= 65536);
+    Ok(serde_json::from_slice(&blob(path, key, size)?)?)
+}
+
 fn validate(path: &Path, name: &str) -> Result<String> {
-    verified_manifest(path, name)?;
-    profile::verify(&path.join("rootfs"), name)
+    let manifest = verified_manifest(path, name)?;
+    let root = path.join("rootfs");
+    let tree = profile::verify(&root, name)?;
+    if let Some(policy) = oci::find(name) {
+        policy.validate(&root, &metadata(path, &manifest)?)?;
+    }
+    Ok(tree)
+}
+
+pub fn process(name: &str, cmd: &[String]) -> Result<oci::Process> {
+    let policy = oci::find(name).context("missing admission")?;
+    ensure!(policy.permits(&cmd.iter().map(String::as_str).collect::<Vec<_>>()));
+    let path = location(name)?;
+    let manifest = verified_manifest(&path, name)?;
+    let root = path.join("rootfs");
+    profile::verify(&root, name)?;
+    oci::process(&root, &metadata(&path, &manifest)?, cmd)
 }
 
 pub fn inspect(reference: &str, engine: &engine::Engine) -> Result<Value> {

@@ -16,6 +16,7 @@ skifflet volume ls | volume (create|inspect) NAME | volume rm NAME --id ID
 skifflet image inspect IMAGE
 skifflet pull IMAGE | rmi IMAGE
 skifflet run IMAGE --request KEY
+skifflet run oci@sha256:DIGEST --request KEY [-- ARG ...]
 skifflet run alpine --request KEY -- (id -u | sleep 8)
 skifflet run alpine --request KEY --network lab [--publish 127.0.0.1:18080:8080] -- web
 skifflet run alpine --request KEY --network lab -- client

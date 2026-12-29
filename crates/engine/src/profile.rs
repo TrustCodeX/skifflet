@@ -30,6 +30,9 @@ fn binding(name: &str, tree: String, path: &Path) -> Result<String> {
 pub const NAMES: [&str; 5] = ["hello-world", "alpine", "bash", "nginx", "redis"];
 
 pub fn resolve(name: &str, command: &[&str]) -> Option<&'static str> {
+    if let Some(key) = oci::reference(name) {
+        return oci::find(key)?.permits(command).then_some(key);
+    }
     match (name, command) {
         ("hello-world", []) => Some("hello-world"),
         ("bash", []) => Some("bash"),
@@ -427,6 +430,10 @@ pub fn refusal(mode: &str) -> Result<Option<Value>> {
 
 impl Intent {
     pub fn describe_main(&self, view: &mut Value) {
+        if let Some(process) = &self.process {
+            view["oci"] =
+                json!({"args":process.args,"cwd":process.cwd,"executable":process.executable});
+        }
         if let Some(storage) = &self.storage {
             view["storage"] = storage.view();
         }
@@ -465,10 +472,40 @@ impl Intent {
         ensure!(self.fixture == binding(&self.profile, tree, extra_path(&self.profile))?);
         Ok(())
     }
-    pub fn executable(&self) -> &'static str {
-        program(&self.profile)
+    pub fn executable(&self) -> &str {
+        self.process
+            .as_ref()
+            .map_or_else(|| program(&self.profile), |p| &p.executable)
     }
     pub fn config(&self) -> String {
+        if let Some(p) = &self.process {
+            let mut spec: Value =
+                serde_json::from_str(&TEMPLATE.replace("@ID@", &self.id)).expect("static policy");
+            spec["process"]["args"] = json!(p.args);
+            spec["process"]["env"] = json!(p.env);
+            spec["process"]["cwd"] = json!(p.cwd);
+            let calls = spec["linux"]["seccomp"]["syscalls"][0]["names"]
+                .as_array_mut()
+                .unwrap();
+            calls.extend(
+                [
+                    "open",
+                    "openat",
+                    "lseek",
+                    "readv",
+                    "pread64",
+                    "readlink",
+                    "readlinkat",
+                    "getcwd",
+                    "nanosleep",
+                    "clock_nanosleep",
+                    "uname",
+                    "getdents64",
+                ]
+                .map(|s| json!(s)),
+            );
+            return spec.to_string();
+        }
         config(
             &self.id,
             &self.profile,
@@ -494,6 +531,16 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
             && intent.profile == name
             && fs::read_to_string(bundle.join("config.json"))? == intent.config()
     );
+    if oci::find(name).is_some() {
+        let p = intent.process.as_ref().context("missing OCI process")?;
+        ensure!(intent.storage.is_none() && intent.network.is_none() && intent.setting.is_none());
+        ensure!(
+            *p == store::process(name, &p.replacement)?,
+            "image process changed"
+        );
+    } else {
+        ensure!(intent.process.is_none());
+    }
     let root = bundle.join("rootfs");
     let tree = verify_tree(&root, name, None, Some(&intent))?;
     if let Some(a) = intent.storage.as_ref() {
