@@ -38,6 +38,58 @@ fn command_supported(repo: &str, svc: &Service) -> bool {
 }
 
 impl Project {
+    // This is a declaration graph. Never infer ownership or the existence of
+    // a host object from a Compose name, even if two keys resolve to it.
+    fn volume_plan(&self) -> Result<Vec<Value>> {
+        let mut grouped = BTreeMap::<&str, Vec<&str>>::new();
+        for key in self.volume_keys() {
+            let name = self.resources["volumes"][key]["name"]
+                .as_str()
+                .context("missing normalized name")?;
+            grouped.entry(name).or_default().push(key);
+        }
+        let mut rows = vec![];
+        for (name, keys) in grouped {
+            let mut consumers = vec![];
+            let mut writers = BTreeSet::new();
+            let external = keys
+                .iter()
+                .filter(|&&key| self.resources["volumes"][key]["external"] == true)
+                .count();
+            for (service, spec) in &self.services {
+                if let Some(Value::Array(mounts)) = spec.resources.get("volumes") {
+                    for m in mounts {
+                        let key = m["source"].as_str().context("missing source")?;
+                        if !keys.contains(&key) {
+                            continue;
+                        }
+                        let ro = m["read_only"] == true;
+                        if !ro {
+                            writers.insert(service);
+                        }
+                        consumers.push(json!({"service":service,"key":key,"target":m["target"],
+                           "read_only":ro,"nocopy":m["volume"]["nocopy"]==true}));
+                    }
+                }
+            }
+            let mut warnings = vec![];
+            if keys.len() > 1 {
+                warnings.push("shared_effective_name");
+            }
+            if external > 0 && external < keys.len() {
+                warnings.push("conflicting_external_declarations");
+            }
+            if writers.len() > 1 {
+                warnings.push("multiple_declared_writers");
+            }
+            rows.push(
+                json!({"name":name,"keys":keys,"external":external>0,"consumers":consumers,
+                "writers":writers,"warnings":warnings,"ownership":"unverified"}),
+            );
+        }
+        Ok(rows)
+    }
+
     fn plan(&self, inventory: Option<&[Value]>) -> Result<Value> {
         let pins: Value = serde_json::from_str(include_str!("../../../engine/images.json"))?;
         let order = self.order()?;
@@ -133,7 +185,7 @@ impl Project {
         }
         Ok(
             json!({"project":self.name,"mode":"review","execution_supported":false,
-          "inventory_checked":inventory.is_some(),"blocked_services":blocked,"start_order":order,
+          "volumes":self.volume_plan()?,"inventory_checked":inventory.is_some(),"blocked_services":blocked,"start_order":order,
           "shutdown_order":order.iter().rev().collect::<Vec<_>>(),"services":rows,
           "runtime_policy":{"uid":65532,"network":"none","read_only":true,"memory_mib":64,"tasks":32,"max_active":2}}),
         )
@@ -143,6 +195,35 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn review_volume_consumers_and_conflicting_names() {
+        let input = include_str!("../../../../validation/compose/storage.yaml");
+        let p = parse_named(input, Some("lab")).unwrap();
+        let plan = p.plan(None).unwrap();
+        let volumes = plan["volumes"].as_array().unwrap();
+        let data = volumes.iter().find(|v| v["name"] == "lab_data").unwrap();
+        assert_eq!(data["writers"], json!(["writer"]));
+        assert_eq!(data["consumers"][0]["service"], "reader");
+        assert_eq!(data["consumers"][0]["read_only"], true);
+        assert_eq!(data["consumers"][1]["nocopy"], true);
+        let alias = input
+            .replace("shared-backup", "operator-reports")
+            .replace("reports:/reports:ro", "reports:/reports");
+        let rows = parse_named(&alias, None).unwrap().volume_plan().unwrap();
+        let shared = rows
+            .iter()
+            .find(|v| v["name"] == "operator-reports")
+            .unwrap();
+        assert_eq!(shared["ownership"], "unverified");
+        assert_eq!(
+            shared["warnings"],
+            json!([
+                "shared_effective_name",
+                "conflicting_external_declarations",
+                "multiple_declared_writers"
+            ])
+        );
+    }
     #[test]
     fn static_plan_keeps_unverified_state_explicit() {
         let p = parse_named(

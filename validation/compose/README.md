@@ -20,11 +20,11 @@ existing services with started, healthy or successfully completed conditions.
 Dependencies must exist and the graph must be acyclic.
 
 The reader normalizes the implicit project network or `network_mode: none`,
-named local volumes with default options, short and long mount syntax,
+named volumes, short and long volume syntax,
 and single TCP or UDP port declarations with optional IPv4 host addresses.
 Healthchecks accept a literal `CMD` array. None of those declarations
 authorizes creation of a resource or execution of a probe. Bind mounts,
-external volumes, explicit network definitions, port ranges, shell probes
+custom volume drivers, explicit network definitions, port ranges, shell probes
 and custom healthcheck timers remain unsupported.
 
 There is no implicit file search, interpolation, include, YAML merge,
@@ -44,7 +44,7 @@ docker compose --env-file /dev/null -f validation/compose/compose.yaml config --
 ```
 
 On Debian 13 amd64 the CLI produced structurally equal JSON with the engine
-stopped for these four Docker Compose v5.7.0 comparisons.
+stopped for these Docker Compose v5.7.0 comparisons.
 
 | Input | Checks |
 | --- | --- |
@@ -52,8 +52,10 @@ stopped for these four Docker Compose v5.7.0 comparisons.
 | [ADR 0025 counter](counter.yaml) | Loopback port, default network, volume, healthcheck and healthy dependency |
 | Same counter with `-p counter2` | Project, volume and network names follow the override |
 | [Resource forms](declarations.yaml) | Short and long syntax, TCP, UDP, read-only mount and unused volume omission |
+| [Storage references](storage.yaml) | Local driver, external names, read-only readers and copy suppression |
+| Same storage project with `-p lab` | Only the default scoped name changes |
 
-The six guest tests include invalid keys, cycles, undefined volumes,
+The guest tests include invalid keys, cycles, undefined volumes,
 unsupported ports and bind paths. The YAML dependency belongs to the
 CLI only. The engine remains offline and does not implement the declared
 resource behavior. See the [conformance criteria](../../docs/adr/0038-docker-conformance.md).
@@ -121,3 +123,32 @@ query had no declared path. Tests covered multiple paths, optional edges,
 unknown targets and a 32-service graph with 1,073,741,824 distinct
 required paths between the selected endpoints. The last case returned
 one direct witness without enumerating those paths.
+
+## Review storage without accessing host data
+
+```sh
+skifflet compose -p lab -f validation/compose/storage.yaml config --volumes
+skifflet compose -p lab -f validation/compose/storage.yaml plan
+```
+
+The first command prints the referenced Compose keys in alphabetical order.
+Unused declarations are omitted. The optional `--json` flag returns an
+array. The plan groups consumers by the effective name after applying the
+project override. Here `data` becomes `lab_data`, while `operator-reports`,
+`archive` and `shared-backup` retain their names. The plan shows which
+services request writes, the target within each service, read-only flags
+and whether initial population is suppressed with `nocopy`.
+
+Multiple keys for the same name, a mix of external and project declarations,
+and multiple potential writers are separate warnings. Writers are counted
+by service. The graph comes entirely from the declaration. The CLI cannot
+establish object ownership, existence, permissions or the contents of a
+volume. Even `plan --local` only queries the image inventory. Mounts remain
+blocked in the execution review.
+
+The Linux CLI passed 15 tests with the controller stopped. The build host
+compared all six fixture/override combinations with Docker Compose v5.7.0.
+The Debian guest matched each reference JSON object and the set of volume
+keys for each input. Docker's line order is excluded from the key comparison.
+No named volume, mount, container or host directory was created by the
+Compose operations.
