@@ -93,6 +93,8 @@ or publication in a second model to rule out fixed application roles.
 Reject partial admission, stale bindings, cross-project operations,
 orphaned helpers, leaked workloads or any guest network drift.
 
+[ADR 0051](0051-stateful-compose.md) proposes persistent data, disposable writes, health checks and bounded retries.
+
 ## Outcome
 
 Open for review. The proposed experiment includes no guest reboot, package

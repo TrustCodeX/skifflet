@@ -56,6 +56,7 @@ would change the decision. The first record establishes the process.
 | [0048](0048-application-profiles.md) | Can larger application images use verified scripts, explicit environment values and individual resource limits? | Proposed |
 | [0049](0049-application-network.md) | How can OCI applications discover peers and publish a loopback TCP port without host forwarding? | Proposed |
 | [0050](0050-oci-compose.md) | Can Compose run verified OCI applications with project DNS and explicit loopback publication? | Proposed |
+| [0051](0051-stateful-compose.md) | How can OCI Compose preserve data, gate startup on health and bound replacements? | Proposed |
 
 ## Product architecture after the limited alpha
 
