@@ -1,9 +1,8 @@
-# Linux 0.2.0-dev.2 · Reviewed pulls and graceful stop
+# Linux 0.2.0-dev.3 · Reviewed tags, layers and local image removal
 
-The [Linux trial](RESULTS-dev2.md) exercises local image storage and a
-namespace init for one fixed command. See the [previous results](RESULTS.md)
-for the original forced stops and [ADR 0039](../../docs/adr/0039-reviewed-pulls-and-namespace-init.md)
-for scope. The [published alpha](../../packaging/deb/NOTES.md) and disposable
+See the [Linux trial](RESULTS-dev3.md), [previous stop and cache results](RESULTS-dev2.md)
+and [ADR 0040](https://github.com/TrustCodeX/skifflet/pull/40).
+The [published alpha](../../packaging/deb/NOTES.md) and disposable
 Mac CLI remain separate.
 
 ## What runs where
@@ -11,24 +10,35 @@ Mac CLI remain separate.
 - The [Rust CLI](../../crates/client/src/main.rs) uses the
   [local client](../../crates/client/src/lib.rs). The
   [controller](../../crates/engine/src/main.rs) owns the image store and
-  [lifecycle ledger](../../experiments/stage9/src/engine.rs). Only the two
+  [lifecycle ledger](../../experiments/stage9/src/engine.rs). Only the three
   [reviewed Linux amd64 manifests](../../crates/engine/images.json) resolve.
-  Both `pull` and `run` accept a local name or `NAME@sha256:HEX` matching
-  that name's pin. No mutable tags, arbitrary URLs or implicit pulls.
+  Use a local name, matching `NAME@sha256:HEX` or one of `hello-world:latest`,
+  `alpine:3.23` and `bash:5.3`. Explicit tag pulls always consult Docker Hub,
+  including on a cache hit. Require one matching platform in the OCI index
+  and a reviewed child digest and size. A changed target fails the refresh.
+  A local run uses the last verified binding and never pulls implicitly.
 - The [store](../../crates/engine/src/store.rs) starts a bounded
   [Python worker](../../crates/engine/prepare.py) with UID/GID 65531,
   cleared groups and environment, and no new privileges. It uses anonymous
   HTTPS access to the official Docker Hub library. Only a blob redirect to
   the designated CDN is followed and the token stays with the registry.
   It verifies descriptor lengths and hashes, image defaults, platform,
-  diff ID and normalized tree. One gzip layer per image, at most 5 MiB
-  compressed and 16 MiB expanded. No general layer merging or whiteouts.
+  ordered diff IDs and normalized tree. Up to four gzip layers, at most
+  5 MiB each, 10 MiB total compressed, 16 MiB expanded and 1,024 entries.
+  Merge a virtual tree in order, applying ordinary and opaque whiteouts
+  only to inherited entries. Materialize links last. Reject hard links,
+  device nodes, path traversal and unsupported metadata.
 - After the worker exits, the controller takes ownership and rechecks the
-  manifest, config, layer and tree. It publishes the directory with a
-  same-filesystem rename into `/var/lib/skifflet-v020d2/images/HEX`.
-  Each entry holds three blobs named by SHA-256 and a read-only `rootfs`.
+  manifest, config, layers and tree. It publishes the directory with a
+  same-filesystem rename into `/var/lib/skifflet-v020d3/images/HEX`.
+  Each entry holds content named by SHA-256, a read-only `rootfs` and an
+  optional `index.json` for the bound tag. Only one worker runs at a time.
   Staging directories are invisible to inventory and run. Interrupted
-  staging data can remain on disk. There is no eviction or garbage collection.
+  staging or retired data can remain on disk. There is no automatic collection.
+  `skifflet rmi IMAGE` removes the whole local entry, including its one tag,
+  by alias, matching digest or bound tag. It refuses an active pull or a
+  referenced image until `rm` finishes cleanup. There is no force option.
+  A lost removal reply requires inspecting inventory before further action.
   Cache hits are revalidated. Investigate corruption before further use.
 - The [runtime profile](../../crates/engine/src/profile.rs) creates private
   bundles with hard links to immutable files, then verifies them before OCI
@@ -74,34 +84,35 @@ directory on the guest with the same relative paths, run the following.
 
 ```sh
 set -eu
-dest=/opt/skifflet-v020d2
+dest=/opt/skifflet-v020d3
 sudo test ! -e "$dest"
-sudo test ! -e /var/lib/skifflet-v020d2
+sudo test ! -e /var/lib/skifflet-v020d3
 sudo install -d -m 0755 "$dest"
 sudo install -m 0555 target/release/skifflet target/release/skifflet-engine "$dest/"
 sudo install -m 0555 target/x86_64-unknown-linux-musl/release/skifflet-init "$dest/"
 sudo install -m 0444 crates/engine/prepare.py crates/engine/images.json "$dest/"
 start_preview() {
-  sudo systemd-run --quiet --collect --unit=skifflet-v020d2.service \
-    -p Type=exec -p RuntimeDirectory=skifflet-v020d2 -p RuntimeDirectoryMode=0700 \
-    -p StateDirectory=skifflet-v020d2 -p StateDirectoryMode=0700 -p UMask=0077 \
+  sudo systemd-run --quiet --collect --unit=skifflet-v020d3.service \
+    -p Type=exec -p RuntimeDirectory=skifflet-v020d3 -p RuntimeDirectoryMode=0700 \
+    -p StateDirectory=skifflet-v020d3 -p StateDirectoryMode=0700 -p UMask=0077 \
     -p LimitCORE=0 -p MemoryMax=192M -p TasksMax=48 -p Restart=no \
-    /opt/skifflet-v020d2/skifflet-engine controller
+    /opt/skifflet-v020d3/skifflet-engine controller
   for i in $(seq 1 50); do
-    if sudo test -S /run/skifflet-v020d2/api.sock; then break; fi
+    if sudo test -S /run/skifflet-v020d3/api.sock; then break; fi
     sleep 0.1
   done
   sudo "$dest/skifflet" info
 }
 start_preview
 sudo python3 -IB validation/v020/trial.py --pull
-sudo systemctl stop skifflet-v020d2
+sudo systemctl stop skifflet-v020d3
 ```
 
 Remove temporary registry access and verify egress is blocked before
 the second phase. The [driver](trial.py) requires an empty attempt ledger
-and the two local images. It temporarily replaces a manifest in this
-disposable cache, restores it, runs the jobs and stops the controller.
+and the three local images. It checks a failed tag refresh, temporarily
+substitutes corrupt content in the disposable cache and restores it.
+It removes the layered image after verifying its files and stops the controller.
 Preserve incomplete trials privately and inspect unresolved attempts.
 
 ```sh
@@ -115,7 +126,7 @@ The following pulls should hit the offline cache. Use new keys for new runs.
 
 ```sh
 start_preview
-s=/opt/skifflet-v020d2/skifflet
+s=/opt/skifflet-v020d3/skifflet
 sudo "$s" pull hello-world
 sudo "$s" pull alpine
 sudo "$s" images
@@ -128,15 +139,16 @@ sudo "$s" inspect "$id"
 ```
 
 Wait for `clean: true` in the JSON result and check `ps` before stopping
-the controller with `sudo systemctl stop skifflet-v020d2`. Cleanup is asynchronous.
-The reviewed commands are `run hello-world --request KEY`, `run alpine --request KEY`
+the controller with `sudo systemctl stop skifflet-v020d3`. Cleanup is asynchronous.
+The fixed `run bash:5.3 --request KEY` hashes three files with BusyBox.
+It never starts a shell or executes the image entrypoint. The other reviewed commands are `run hello-world --request KEY`, `run alpine --request KEY`
 (read the release file), and Alpine with either `-- id -u` or `-- sleep 8`
 after the key. The default Alpine shell is deliberately replaced.
 Use `stop INVOCATION --request KEY` to request termination.
 
 ## Local protocol
 
-Only root peers on `/run/skifflet-v020d2/api.sock` can exchange frames.
+Only root peers on `/run/skifflet-v020d3/api.sock` can exchange frames.
 Each connection carries a discovery exchange and one typed operation.
 Prefix each UTF-8 JSON object with its length as a big-endian u32.
 Requests are capped at 2 KiB and replies at 64 KiB. The server allows

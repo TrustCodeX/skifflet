@@ -9,10 +9,10 @@ import sys
 import time
 from pathlib import Path
 
-BIN = Path("/opt/skifflet-v020d2")
-STATE = Path("/var/lib/skifflet-v020d2")
-UNIT = "skifflet-v020d2.service"
-SOCK = Path("/run/skifflet-v020d2/api.sock")
+BIN = Path("/opt/skifflet-v020d3")
+STATE = Path("/var/lib/skifflet-v020d3")
+UNIT = "skifflet-v020d3.service"
+SOCK = Path("/run/skifflet-v020d3/api.sock")
 VERSION = [0, 2]
 
 
@@ -47,9 +47,9 @@ def until(check, timeout=5):
 def start():
     settings = [
         "Type=exec",
-        "RuntimeDirectory=skifflet-v020d2",
+        "RuntimeDirectory=skifflet-v020d3",
         "RuntimeDirectoryMode=0700",
-        "StateDirectory=skifflet-v020d2",
+        "StateDirectory=skifflet-v020d3",
         "StateDirectoryMode=0700",
         "UMask=0077",
         "LimitCORE=0",
@@ -103,6 +103,8 @@ def pulls():
     first = operation(op="pull", image="alpine")
     assert first["outcome"] == "pending"
     assert operation(op="pull", image="alpine") == first
+    cli("rmi", "alpine", outcome="conflict")
+    cli("pull", "alpine:3.23", outcome="conflict")
     assert not cli("ps")["items"]
     assert (
         operation(op="pullstatus", image="alpine", pull="wrong")["outcome"] == "unknown"
@@ -112,13 +114,24 @@ def pulls():
         operation(op="pullstatus", image="alpine", pull=first["pull"])["cached"]
         is False
     )
+    run("alpine:3.23", "unbound", outcome="rejected")
+    cli("rmi", "alpine:3.23", outcome="rejected")
+    assert cli("pull", "alpine:3.23")["cached"] is True
+    assert cli("pull", "hello-world:latest")["cached"] is True
+    layered = cli("pull", "bash:5.3")
+    assert layered["tag"] == "bash:5.3" and layered["cached"] is False
+    assert cli("rmi", "bash@" + layered["digest"])["removed"]
+    assert cli("pull", "bash:5.3") == layered
     pins = json.loads((BIN / "images.json").read_text())
+    assert {i["tag"] for i in cli("images")["items"]} == {
+        k + ":" + v["tag"] for k, v in pins.items()
+    }
     assert {i["image"]: i["digest"] for i in cli("images")["items"]} == {
         k: "sha256:" + v["manifest"] for k, v in pins.items()
     }
     assert not list((STATE / "images").glob(".pull-*"))
     print(
-        "Empty store, refusal, two cold pulls, duplicate coalescing and inventory passed",
+        "Empty store, refusal, three tag bindings, duplicate coalescing, removal and re-pull passed",
         flush=True,
     )
 
@@ -130,7 +143,7 @@ def cache_checks(pins):
     partial = images / ".pull-incomplete"
     partial.mkdir()
     try:
-        assert len(cli("images")["items"]) == 2
+        assert len(cli("images")["items"]) == 3
     finally:
         partial.rmdir()
     key = pins["alpine"].removeprefix("sha256:")
@@ -147,6 +160,22 @@ def cache_checks(pins):
     finally:
         saved.replace(manifest)
     assert cli("pull", "alpine")["cached"] is True
+    # Deny a refresh offline, while retaining the explicitly cached resolution.
+    cli("pull", "bash:5.3", outcome="unavailable")
+    assert cli("pull", "bash")["tag"] == "bash:5.3"
+    key = pins["bash"].removeprefix("sha256:")
+    manifest = json.loads((images / key / key).read_bytes())
+    assert len(manifest["layers"]) == 3
+    last = images / key / manifest["layers"][-1]["digest"][7:]
+    last.rename(saved)
+    try:
+        last.write_bytes(b"x" * saved.stat().st_size)
+        last.chmod(0o400)
+        cli("images", outcome="unavailable")
+        cli("rmi", "bash", outcome="unavailable")
+        run("bash:5.3", "drift-layer", outcome="unavailable")
+    finally:
+        saved.replace(last)
     print(
         "Offline reuse, incomplete staging and manifest drift checks passed", flush=True
     )
@@ -332,6 +361,31 @@ def preflight():
     db.close()
 
 
+def layered_image(pins):
+    receipt = run("bash:5.3", "layers")
+    token = receipt["invocation"]
+    result = cli("wait", token, outcome="complete")
+    assert result["result"]["code"] == 0, result
+    cli("rmi", "bash:5.3", outcome="conflict")
+    expected = [
+        "969db38cec39234976bc9534050e775072dbbea72485690a61eca63fe4983d39  /etc/alpine-release",
+        "00630b24cd2d1a3f07fe473aff182b42a3796f01c7c95e91f52e33efe5ec003f  /usr/local/bin/bash",
+        "482c875ee19347694b2745ea9cfdf4cc8e8e331e2c0f2593199aebcc5b3501bd  /usr/local/bin/docker-entrypoint.sh",
+    ]
+    until(lambda: cli("logs", token)["lines"] == expected)
+    finish(receipt, pins["bash"], expected[0])
+    assert cli("rmi", "bash:5.3")["removed"]
+    cli("rmi", "bash", outcome="rejected")
+    run("bash:5.3", "absent", outcome="rejected")
+    assert run("bash:5.3", "layers") == receipt
+    assert {i["image"] for i in cli("images")["items"]} == {"alpine", "hello-world"}
+    assert not list((STATE / "images").glob(".retired-*"))
+    print(
+        "Verified all three layer files, stopped lease, cleanup, retirement and replay",
+        flush=True,
+    )
+
+
 def main():
     assert not SOCK.exists()
     assert not command(
@@ -340,14 +394,16 @@ def main():
     session = start()
     try:
         pins = {i["image"]: i["digest"] for i in cli("images")["items"]}
-        assert set(pins) == {"hello-world", "alpine"}
+        assert set(pins) == {"hello-world", "alpine", "bash"}
         assert (SOCK.parent.stat().st_mode & 0o777) == 0o700
         assert SOCK.stat().st_mode & 0o077 == 0
         cache_checks(pins)
         negative_cases()
+        layered_image(pins)
         print("Negotiation and seven rejection cases passed", flush=True)
         sleeping = run("alpine", "sleep", "--", "sleep", "8")
         before = live(sleeping)
+        cli("rmi", "alpine:3.23", outcome="conflict")
         run("alpine", "sleep", "--", "id", "-u", outcome="conflict")
         run("alpine", "other", outcome="conflict")
         hello = run("hello-world", "hello")
@@ -355,6 +411,8 @@ def main():
         stop()
         assert start() == session
         assert live(sleeping) == before
+        cli("rmi", "alpine", outcome="conflict")
+        assert {i["image"] for i in cli("images")["items"]} == {"alpine", "hello-world"}
         assert run("alpine", "sleep", "--", "sleep", "8") == sleeping
         print("Same live PID and Instance after controller restart", flush=True)
         finish(
@@ -376,14 +434,14 @@ def main():
     db = sqlite3.connect(f"file:{STATE}/ledger.db?mode=ro", uri=True)
     assert db.execute("pragma integrity_check").fetchone() == ("ok",)
     assert db.execute("select count(*),sum(resolved) from attempts").fetchone() == (
-        7,
-        7,
+        8,
+        8,
     )
     assert all(
         json.loads(row[0])["clean"]
         for row in db.execute("select progress from attempts")
     )
-    assert db.execute("select count(*) from receipts").fetchone() == (17,)
+    assert db.execute("select count(*) from receipts").fetchone() == (19,)
     until(
         lambda: (
             not command(
@@ -396,7 +454,7 @@ def main():
             )
         )
     )
-    print("Seven attempts, seventeen receipts, no remaining units")
+    print("Eight attempts, nineteen receipts, no remaining units")
 
 
 if __name__ == "__main__":

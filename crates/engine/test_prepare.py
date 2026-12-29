@@ -1,5 +1,6 @@
-"""Offline tests for the two-image preparation policy."""
+"""Offline tests for the preparation policy."""
 
+import gzip
 import io
 import json
 import tarfile
@@ -82,7 +83,7 @@ class Preparation(unittest.TestCase):
             [("/absolute", tarfile.REGTYPE)],
             [("x", tarfile.LNKTYPE)],
             [("x", tarfile.CHRTYPE)],
-            [(".wh.deleted", tarfile.REGTYPE)],
+            [(".wh...", tarfile.REGTYPE)],
             [("x", tarfile.REGTYPE), ("x", tarfile.REGTYPE)],
             [("x", tarfile.SYMTYPE), ("x/child", tarfile.REGTYPE)],
         ):
@@ -94,8 +95,147 @@ class Preparation(unittest.TestCase):
                     archive.addfile(entry)
             with tempfile.TemporaryDirectory() as tmp, self.subTest(members=members):
                 with self.assertRaises(ValueError):
-                    p.unpack(buf.getvalue(), Path(tmp))
+                    p.unpack([buf.getvalue()], Path(tmp))
                 self.assertFalse(list(Path(tmp).iterdir()))
+
+
+def layer(*items):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for name, data in items:
+            entry = tarfile.TarInfo(name)
+            if data is None:
+                entry.type = tarfile.DIRTYPE
+                entry.mode = 0o755
+            elif isinstance(data, str):
+                entry.type = tarfile.SYMTYPE
+                entry.linkname = data
+            else:
+                entry.size = len(data)
+            tar.addfile(entry, io.BytesIO(data) if isinstance(data, bytes) else None)
+    return buf.getvalue()
+
+
+class Layers(unittest.TestCase):
+    def test_whiteouts_apply_only_to_lower_entries(self):
+        lower = layer(
+            ("d", None),
+            ("d/stale", b"old"),
+            ("gone", None),
+            ("gone/child", b"x"),
+            ("replaced", b"old"),
+        )
+        upper = layer(
+            ("d/new", b"new"),
+            ("d/.wh..wh..opq", b""),
+            (".wh.gone", b""),
+            ("replaced", b"fresh"),
+            (".wh.replaced", b""),
+        )
+        state = {}
+        p.apply_layer(state, lower, 32)
+        p.apply_layer(state, upper, 32)
+        self.assertEqual({str(k) for k in state}, {"d", "d/new", "replaced"})
+        self.assertEqual(state[PurePosixPath("replaced")][1], b"fresh")
+
+    def test_replace_directory_and_file(self):
+        state = {}
+        p.apply_layer(state, layer(("dir", None), ("dir/old", b"x"), ("file", b"x")), 8)
+        p.apply_layer(
+            state, layer(("dir", b"y"), ("file", None), ("file/new", b"z")), 8
+        )
+        self.assertEqual({str(k) for k in state}, {"dir", "file", "file/new"})
+
+    def test_refuse_writes_through_inherited_links_and_bad_masks(self):
+        state = {}
+        p.apply_layer(state, layer(("alias", "real")), 8)
+        for entry in [
+            ("alias/f", b"no"),
+            ("alias/.wh.f", b""),
+            (".wh.bad", b"x"),
+            (".wh..", b""),
+            (".wh...", b""),
+            (".wh.x", None),
+        ]:
+            with self.assertRaises(ValueError):
+                p.apply_layer(state.copy(), layer(entry), 8)
+        with self.assertRaises(ValueError):
+            p.apply_layer({}, layer(("a", b"1"), ("b", b"2")), 1)
+
+    def test_index_must_select_a_unique_reviewed_child(self):
+        pin = p.PINS["bash"]
+        target = {
+            "platform": {"os": "linux", "architecture": "amd64"},
+            "size": pin["size"],
+            "mediaType": p.OCI + "manifest.v1+json",
+            "digest": "sha256:" + pin["manifest"],
+        }
+        other = dict(target, platform={"os": "linux", "architecture": "arm64"})
+
+        def check(*descs):
+            p.check_index(
+                json.dumps(
+                    {
+                        "schemaVersion": 2,
+                        "mediaType": p.OCI + "index.v1+json",
+                        "manifests": descs,
+                    }
+                ),
+                pin,
+            )
+
+        check(other, target)
+        for invalid in [
+            [other],
+            [target, target],
+            [dict(target, digest="sha256:" + "0" * 64)],
+            [dict(target, size=1)],
+        ]:
+            with self.assertRaises(ValueError):
+                check(*invalid)
+
+    def test_ordered_diff_ids_and_total_limit(self):
+        archives = [layer(("a", b"a")), layer(("b", b"b"))]
+        config = {
+            "os": "linux",
+            "architecture": "amd64",
+            "config": {
+                "Cmd": ["/bin/sh"],
+                "WorkingDir": "/",
+                "Env": [
+                    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                ],
+            },
+            "rootfs": {
+                "type": "layers",
+                "diff_ids": ["sha256:" + p.digest(d) for d in archives],
+            },
+        }
+        manifest = {
+            "schemaVersion": 2,
+            "mediaType": p.OCI + "manifest.v1+json",
+            "config": {},
+            "layers": [{"size": 100}] * 2,
+        }
+
+        def read(layers):
+            replies = iter(
+                [
+                    json.dumps(manifest),
+                    json.dumps(config),
+                    *(gzip.compress(d) for d in layers),
+                ]
+            )
+            return p.image("alpine", p.PINS["alpine"], lambda *_: next(replies))
+
+        self.assertEqual(read(archives), archives)
+        with self.assertRaisesRegex(ValueError, "diff ID"):
+            read(reversed(archives))
+        with (
+            patch.object(p, "MAX_BYTES", len(archives[0]) + 1),
+            self.assertRaisesRegex(ValueError, "expanded budget"),
+        ):
+            read(archives)
 
 
 if __name__ == "__main__":

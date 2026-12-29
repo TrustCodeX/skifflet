@@ -1,4 +1,4 @@
-"""Prepare two pinned Linux/amd64 roots as an unprivileged operator."""
+"""Prepare reviewed Linux/amd64 roots as an unprivileged operator."""
 
 import argparse
 import gzip
@@ -57,12 +57,53 @@ def get(url, headers, limit, layer=False):
         raise
 
 
-def source(name, cache):
+def check_index(raw, pin):
+    index = json.loads(raw)
+    require(
+        index["schemaVersion"] == 2 and index["mediaType"] == OCI + "index.v1+json",
+        "index type",
+    )
+    candidates = [
+        d
+        for d in index["manifests"]
+        if d.get("platform") == {"os": "linux", "architecture": "amd64"}
+    ]
+    require(len(candidates) == 1, "ambiguous or missing platform")
+    desc = candidates[0]
+    require(
+        desc["digest"] == "sha256:" + pin["manifest"]
+        and desc["size"] == pin["size"]
+        and desc["mediaType"] == OCI + "manifest.v1+json",
+        "tag changed",
+    )
+
+
+def source(name, cache, resolve=False):
     repo = "library/" + name
     token = None
 
-    def read(desc, kind):
+    def auth():
         nonlocal token
+        if token is None:
+            url = "https://auth.docker.io/token?service=registry.docker.io&scope="
+            token = json.loads(get(url + "repository:" + repo + ":pull", {}, 16384))[
+                "token"
+            ]
+        return "Bearer " + token
+
+    if resolve:
+        require(cache is None, "tag refresh requires registry access")
+        pin = PINS[name]
+        raw = get(
+            "https://registry-1.docker.io/v2/" + repo + "/manifests/" + pin["tag"],
+            {"Authorization": auth(), "Accept": OCI + "index.v1+json"},
+            262144,
+        )
+        check_index(raw, pin)
+        with Path("index.json").open("xb") as out:
+            out.write(raw)
+
+    def read(desc, kind):
         key = desc["digest"].removeprefix("sha256:")
         require(
             desc["mediaType"] == OCI + kind
@@ -76,11 +117,6 @@ def source(name, cache):
             with (cache / key).open("rb") as f:
                 data = f.read(desc["size"] + 1)
         else:
-            if token is None:
-                auth = "https://auth.docker.io/token?service=registry.docker.io&scope="
-                token = json.loads(
-                    get(auth + "repository:" + repo + ":pull", {}, 16384)
-                )["token"]
             blob = kind != "manifest.v1+json"
             url = (
                 "https://registry-1.docker.io/v2/"
@@ -89,7 +125,7 @@ def source(name, cache):
             )
             data = get(
                 url + desc["digest"],
-                {"Authorization": "Bearer " + token, "Accept": OCI + kind},
+                {"Authorization": auth(), "Accept": OCI + kind},
                 desc["size"],
                 blob,
             )
@@ -119,28 +155,37 @@ def image(name, pin, read):
     )
     config = json.loads(read(manifest["config"], "config.v1+json"))
     require((config["os"], config["architecture"]) == ("linux", "amd64"), "platform")
+    defaults = {
+        "Cmd": ["/hello" if name == "hello-world" else "/bin/sh"],
+        "WorkingDir": "/",
+        "Env": ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"],
+    }
+    if name == "bash":
+        defaults.update(Entrypoint=["docker-entrypoint.sh"], Cmd=["bash"])
+        defaults["Env"].extend(
+            ["_BASH_VERSION=5.3.20", "_BASH_BASELINE=5.3", "_BASH_LATEST_PATCH=20"]
+        )
+    require(config["config"] == defaults, "image defaults")
+    layers = manifest["layers"]
     require(
-        config["config"]
-        == {
-            "Cmd": ["/hello" if name == "hello-world" else "/bin/sh"],
-            "WorkingDir": "/",
-            "Env": [
-                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-            ],
-        },
-        "image defaults",
+        1 <= len(layers) <= 4 and sum(d["size"] for d in layers) <= 10 << 20,
+        "layer budget",
     )
-    (layer,) = manifest["layers"]
-    packed = read(layer, "layer.v1.tar+gzip")
-    with gzip.GzipFile(fileobj=io.BytesIO(packed)) as stream:
-        archive = stream.read(MAX_BYTES + 1)
+    remaining = MAX_BYTES
+    archives = []
+    for layer in layers:
+        packed = read(layer, "layer.v1.tar+gzip")
+        with gzip.GzipFile(fileobj=io.BytesIO(packed)) as stream:
+            archive = stream.read(remaining + 1)
+        remaining -= len(archive)
+        require(remaining >= 0, "expanded budget")
+        archives.append(archive)
     require(
-        len(archive) <= MAX_BYTES
-        and config["rootfs"]
-        == {"type": "layers", "diff_ids": ["sha256:" + digest(archive)]},
+        config["rootfs"]
+        == {"type": "layers", "diff_ids": ["sha256:" + digest(a) for a in archives]},
         "diff ID",
     )
-    return archive
+    return archives
 
 
 def link_target(path, target):
@@ -156,51 +201,95 @@ def link_target(path, target):
     return os.path.relpath("/" + "/".join(parts), "/" + str(path.parent))
 
 
-def unpack(data, root):
-    entries = {}
+def apply_layer(entries, data, remaining):
+    # Work entirely in the virtual tree. No path from a tar is followed on disk.
+    updates = {}
+    seen = set()
+    masks = []
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
         for member in archive:
             path = PurePosixPath(member.name)
             require(
                 0 < len(path.parts) <= 32
                 and not path.is_absolute()
-                and all(p != ".." and not p.startswith(".wh.") for p in path.parts)
-                and path not in entries
-                and len(entries) < 1024,
+                and ".." not in path.parts
+                and path not in seen
+                and len(seen) < remaining
+                and "\n" not in member.name
+                and all(not part.startswith(".wh.") for part in path.parts[:-1]),
                 "unsupported path",
             )
+            seen.add(path)
             require(
                 member.type in (tarfile.REGTYPE, tarfile.DIRTYPE, tarfile.SYMTYPE)
                 and not member.mode & 0o6000
-                and not member.pax_headers,
+                and not member.pax_headers
+                and 0 <= member.size <= len(data),
                 "unsupported metadata",
             )
-            entries[path] = member
-        # Require explicit directories. Create links last and never write through one.
-        for path in entries:
-            for parent in list(path.parents)[:-1]:
-                require(parent in entries and entries[parent].isdir(), "unsafe parent")
-        for mount in ("dev", "proc", "tmp"):
-            key = PurePosixPath(mount)
-            require(key not in entries or entries[key].isdir(), "mountpoint")
-            (root / mount).mkdir()
-        for path, member in sorted(entries.items()):
-            dest = root / path
-            if member.isdir():
-                dest.mkdir(exist_ok=True)
-            elif member.isfile():
-                with dest.open("xb") as out:
-                    out.write(archive.extractfile(member).read())
-                dest.chmod(member.mode & 0o555)
-        for path, member in entries.items():
-            if member.issym():
-                (root / path).symlink_to(link_target(path, member.linkname))
-        for path, member in entries.items():
-            if member.isdir():
-                (root / path).chmod(member.mode & 0o555)
-        for mount in ("dev", "proc", "tmp"):
-            (root / mount).chmod(0o555)
-        root.chmod(0o555)
+            if path.name.startswith(".wh."):
+                target = path.name[4:]
+                require(
+                    member.isfile()
+                    and not member.size
+                    and target not in ("", ".", ".."),
+                    "invalid whiteout",
+                )
+                opaque = target == ".wh..opq"
+                require(opaque or not target.startswith(".wh."), "reserved whiteout")
+                masks.append((path.parent if opaque else path.parent / target, opaque))
+            else:
+                payload = None
+                if member.isfile():
+                    payload = archive.extractfile(member).read()
+                elif member.issym():
+                    payload = link_target(path, member.linkname)
+                updates[path] = (member, payload)
+
+    def prune(target, children_only):
+        for key in list(entries):
+            if (key == target and not children_only) or target in key.parents:
+                del entries[key]
+
+    # Whiteouts hide inherited entries only, regardless of their archive order.
+    for target, opaque in masks:
+        prune(target, opaque)
+    for path, item in sorted(updates.items()):
+        if path in entries and not item[0].isdir():
+            prune(path, True)
+        entries[path] = item
+    for path in seen:
+        for parent in list(path.parents)[:-1]:
+            require(parent in entries and entries[parent][0].isdir(), "unsafe parent")
+    return remaining - len(seen)
+
+
+def unpack(archives, root):
+    entries = {}
+    remaining = 1024
+    for data in archives:
+        remaining = apply_layer(entries, data, remaining)
+    for mount in ("dev", "proc", "tmp"):
+        key = PurePosixPath(mount)
+        require(key not in entries or entries[key][0].isdir(), "mountpoint")
+        (root / mount).mkdir()
+    for path, (member, payload) in sorted(entries.items()):
+        dest = root / path
+        if member.isdir():
+            dest.mkdir(exist_ok=True)
+        elif member.isfile():
+            with dest.open("xb") as out:
+                out.write(payload)
+            dest.chmod(member.mode & 0o555)
+    for path, (member, payload) in entries.items():
+        if member.issym():
+            (root / path).symlink_to(payload)
+    for path, (member, _) in sorted(entries.items(), reverse=True):
+        if member.isdir():
+            (root / path).chmod(member.mode & 0o555)
+    for mount in ("dev", "proc", "tmp"):
+        (root / mount).chmod(0o555)
+    root.chmod(0o555)
 
 
 def tree(root):
@@ -218,7 +307,7 @@ def tree(root):
     return digest("".join(sorted(records)).encode())
 
 
-def worker(name, offline):
+def worker(name, offline, mode):
     require(
         os.getuid() == os.geteuid() == 65531
         and os.getgid() == 65531
@@ -226,7 +315,9 @@ def worker(name, offline):
         "worker credentials",
     )
     pin = PINS[name]
-    read = source(name, offline)
+    read = source(name, offline, mode in ("tag", "refresh"))
+    if mode == "refresh":
+        return
 
     def save(desc, kind):
         data = read(desc, kind)
@@ -245,10 +336,11 @@ def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("output", nargs="?", type=Path)
     args.add_argument("--worker", choices=PINS)
+    args.add_argument("--mode", choices=("pin", "tag", "refresh"), default="pin")
     args.add_argument("--offline", type=Path, help="read blobs named by bare SHA-256")
     options = args.parse_args()
     if options.worker:
-        return worker(options.worker, options.offline)
+        return worker(options.worker, options.offline, options.mode)
     require(options.output is not None, "missing output")
     require(
         os.geteuid() != 0 and not options.output.exists(),
