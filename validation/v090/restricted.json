@@ -1,0 +1,7 @@
+{
+  "repositories": ["library/hello-world"],
+  "require_digest": true,
+  "allow_defaults": true,
+  "allow_commands": false,
+  "allow_terminal": false
+}

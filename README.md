@@ -1,5 +1,10 @@
 # Skifflet
 
+**Linux 0.9.0-dev.1** · [Choose a public Docker Hub policy](validation/v090/README.md).
+Pull previously unknown repositories and run custom commands. The
+[guest trial](validation/v090/RESULTS.md) compares public and digest-only
+policies with identical binaries. This is a Linux developer preview.
+
 **Linux 0.8.0-dev.1** · [Pull reviewed Hub tags and open an Alpine shell](validation/v080/README.md).
 Run `skifflet run -it alpine sh` offline after a verified pull. The
 [guest trial](validation/v080/RESULTS.md) covers foreground exit codes,
