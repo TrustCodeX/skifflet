@@ -166,6 +166,9 @@ impl Network {
     pub fn install_project(&self, leases: lan::Lan) {
         *self.1.borrow_mut() = leases;
     }
+    pub fn owns_project(&self, generation: &str) -> bool {
+        self.1.borrow().project.as_deref() == Some(generation)
+    }
     pub fn reserved(&self, i: &Intent) -> bool {
         self.1.borrow().owns(i)
     }

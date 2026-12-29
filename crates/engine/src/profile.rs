@@ -453,7 +453,11 @@ fn verify_tree(
     }
     let mut tree = Tree {
         resolver: networked && bundle,
-        extension: (bundle && extension(name)).then(|| program(name)),
+        extension: if bundle && intent.is_some_and(|i| i.probe.is_some()) {
+            Some("skifflet-init")
+        } else {
+            (bundle && extension(name)).then(|| program(name))
+        },
         extra: storage.filter(|_| bundle).map(Attachment::target),
         copy_files: storage.is_some_and(Attachment::scratch),
         ..Tree::default()
@@ -504,10 +508,9 @@ impl Intent {
         if let Some(storage) = &self.storage {
             view["storage"] = storage.view();
         }
-        view["main_process"] = json!(if matches!(
-            self.profile.as_str(),
-            "alpine-sleep" | "redis" | "nginx"
-        ) {
+        view["main_process"] = json!(if self.probe.is_some()
+            || matches!(self.profile.as_str(), "alpine-sleep" | "redis" | "nginx")
+        {
             "namespace-init"
         } else {
             "application"
@@ -534,9 +537,13 @@ impl Intent {
         if let Some(storage) = &self.storage {
             storage.prepare(root)?;
         }
-        if extension(&self.profile) {
+        if self.probe.is_some() || extension(&self.profile) {
             // systemd may give StateDirectory its own mount even on the same device.
-            let target = root.join(program(&self.profile));
+            let target = root.join(if self.probe.is_some() {
+                "skifflet-init"
+            } else {
+                program(&self.profile)
+            });
             let mut output = fs::File::create_new(&target)?;
             std::io::copy(&mut fs::File::open(extra_path(&self.profile))?, &mut output)?;
             output.set_permissions(fs::Permissions::from_mode(0o555))?;
@@ -548,9 +555,15 @@ impl Intent {
         Ok(())
     }
     pub fn handoff(&self) -> Option<&str> {
+        if self.probe.is_some() {
+            return None;
+        }
         self.process.as_ref()?.handoff.as_deref()
     }
     pub fn executable(&self) -> &str {
+        if self.probe.is_some() {
+            return "skifflet-init";
+        }
         self.process
             .as_ref()
             .map_or_else(|| program(&self.profile), |p| &p.executable)
@@ -559,7 +572,17 @@ impl Intent {
         if let Some(p) = &self.process {
             let mut spec: Value =
                 serde_json::from_str(&TEMPLATE.replace("@ID@", &self.id)).expect("static policy");
-            spec["process"]["args"] = json!(p.args);
+            spec["process"]["args"] = if let Some(port) = self.probe {
+                let mut args = vec![
+                    "/skifflet-init".to_string(),
+                    "supervise".into(),
+                    port.to_string(),
+                ];
+                args.extend(p.args.clone());
+                json!(args)
+            } else {
+                json!(p.args)
+            };
             spec["process"]["env"] = json!(p.env);
             spec["process"]["cwd"] = json!(p.cwd);
             spec["annotations"] = json!({"org.skifflet.limits":serde_json::to_string(&self.options.controls()).unwrap()});
@@ -624,6 +647,16 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
     if oci::find(name).is_some() {
         let p = intent.process.as_ref().context("missing OCI process")?;
         ensure!(intent.setting.is_none());
+        if let Some(port) = intent.probe {
+            ensure!(
+                port >= 1024
+                    && intent.network.is_some()
+                    && hub::policy().is_some_and(|p| p.allow_stateful_compose)
+            );
+            ensure!(
+                init_digest(&bundle.join("rootfs/skifflet-init"))? == init_digest(Path::new(INIT))?
+            );
+        }
         if let Some(a) = &intent.storage {
             ensure!(
                 a.is_application()

@@ -12,6 +12,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS single_active_project ON oci_projects((1)) WHE
 CREATE TABLE IF NOT EXISTS oci_members(
  generation TEXT NOT NULL REFERENCES oci_projects(generation),
  position INTEGER NOT NULL, service TEXT NOT NULL, image TEXT NOT NULL,
+ wait_healthy INTEGER NOT NULL,budget INTEGER NOT NULL,restarts INTEGER NOT NULL,
  invocation TEXT UNIQUE NOT NULL REFERENCES attempts(id),
  PRIMARY KEY(generation,position), UNIQUE(generation,service));";
 
@@ -27,8 +28,50 @@ struct Member {
     image: String,
     intent: Intent,
     progress: Progress,
+    wait_healthy: bool,
+    budget: u8,
+    restarts: u8,
+}
+fn observation_tag(tag: &str, now: i64) -> &'static str {
+    let Some((state, time)) = tag.trim_end().split_at_checked(3) else {
+        return "unknown";
+    };
+    let Ok(stamp) = i64::from_str_radix(time, 16) else {
+        return "unknown";
+    };
+    if stamp < 0 || stamp > now || now - stamp > 3500 {
+        return "unknown";
+    }
+    match state {
+        "sfH" => "healthy",
+        "sfD" => "degraded",
+        "sfU" => "unhealthy",
+        _ => "unknown",
+    }
 }
 impl Member {
+    fn health(&self, engine: &Engine) -> &'static str {
+        if self.intent.probe.is_none() {
+            return "none";
+        }
+        if !self.running(engine) {
+            return "unknown";
+        }
+        self.observed().unwrap_or("unknown")
+    }
+    fn observed(&self) -> Result<&'static str> {
+        let child = fields(
+            self.progress
+                .events
+                .get("created")
+                .context("missing process identity")?,
+        )?;
+        host::live(&self.intent, &child, false)?;
+        let tag = fs::read_to_string(format!("/proc/{}/comm", child["pid"]))?;
+        host::live(&self.intent, &child, false)?;
+        Ok(observation_tag(&tag, now_ms()?))
+    }
+
     fn running(&self, engine: &Engine) -> bool {
         self.progress.phase == "running"
             && !self.progress.stop
@@ -68,6 +111,17 @@ fn prepare(model: &OciProject) -> Result<Vec<Intent>> {
             );
         }
         let mut intent = Intent::new(key, key, None)?;
+        if job.probe.is_some() {
+            ensure!(
+                root.parent()
+                    .unwrap()
+                    .join("skifflet-init")
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+                "reserved health supervisor"
+            );
+        }
+        intent.probe = job.probe;
         intent.process = Some(process);
         intent.options = job.options.clone();
         jobs.push(intent);
@@ -86,7 +140,7 @@ impl Engine {
     }
     fn members(&self, g: &Group) -> Result<Vec<Member>> {
         let mut query = self.db.prepare(
-            "SELECT service,image,invocation FROM oci_members WHERE generation=? ORDER BY position",
+            "SELECT service,image,invocation,wait_healthy,budget,restarts FROM oci_members WHERE generation=? ORDER BY position",
         )?;
         let mut rows = query.query([&g.generation])?;
         let mut members = vec![];
@@ -107,9 +161,12 @@ impl Engine {
                 image,
                 intent,
                 progress,
+                wait_healthy: row.get(3)?,
+                budget: row.get(4)?,
+                restarts: row.get(5)?,
             });
         }
-        ensure!((1..=2).contains(&members.len()) && members[0].intent.id == g.generation);
+        ensure!((1..=2).contains(&members.len()));
         Ok(members)
     }
     fn oci_view(
@@ -122,14 +179,15 @@ impl Engine {
         let mut items = vec![];
         if let Some(g) = group.filter(|g| g.phase != "down") {
             for m in self.members(g)? {
-                if filter.is_some_and(|label| label != m.name) || m.progress.clean {
+                if filter.is_some_and(|label| label != m.name) || (m.progress.clean && logs) {
                     continue;
                 }
+                let health = m.health(self);
                 let p = m.progress;
                 let i = m.intent;
                 let mut view = p.view(&i);
                 self.network.inspect(&i, &mut view);
-                let mut row = json!({"service":m.name,"image":m.image,"phase":p.phase,"instance":view["instance"],
+                let mut row = json!({"service":m.name,"health":health,"restarts":m.restarts,"max_restarts":m.budget,"image":m.image,"phase":p.phase,"instance":view["instance"],
                     "storage":i.storage.as_ref().map(storage::Attachment::view),"invocation":i.id,"network":g.network,"address":view["network"]["address"],
                     "published":view["network"]["published"],"requested":i.options.publish,"exit":view["result"]["code"]});
                 if logs {
@@ -171,13 +229,6 @@ impl Engine {
         };
         if model.stateful() && !hub::policy().is_some_and(|p| p.allow_stateful_compose) {
             return Ok(reject("stateful Compose requires operator permission"));
-        }
-        if model
-            .jobs
-            .iter()
-            .any(|j| j.probe.is_some() || j.retries > 0)
-        {
-            return Ok(reject("stateful execution unavailable"));
         }
         let revision = digest(serde_json::to_vec(&project)?);
         let name = &model.name;
@@ -242,6 +293,7 @@ impl Engine {
                     i.config_digest = digest(i.config());
                 }
                 generation = Some(intents[0].id.clone());
+                leases.project = generation.clone();
                 plan = Some((leases, intents));
                 "pending"
             }
@@ -277,8 +329,16 @@ impl Engine {
                     ],
                 )?;
                 tx.execute(
-                    "INSERT INTO oci_members VALUES(?,?,?,?,?)",
-                    params![generation, position, job.name, job.image, i.id],
+                    "INSERT INTO oci_members VALUES(?,?,?,?,?,?,0,?)",
+                    params![
+                        generation,
+                        position,
+                        job.name,
+                        job.image,
+                        job.wait_healthy,
+                        job.retries,
+                        i.id
+                    ],
                 )?;
             }
         } else if op == "down" && active.is_some() {
@@ -322,6 +382,34 @@ impl Engine {
         Ok(())
     }
 
+    // The old invocation has been collected. Re-check image and command
+    // admission before reserving a new endpoint for the same generation.
+    fn replace_member(&self, g: &Group, m: &Member) -> Result<()> {
+        let old = &m.intent;
+        let mut next = Intent::new(&old.workload, &old.profile, old.storage.clone())?;
+        ensure!(next.revision == old.revision && next.fixture == old.fixture);
+        next.options = old.options.clone();
+        next.probe = old.probe;
+        let process = old.process.as_ref().context("missing process")?;
+        next.process = Some(store::process(
+            &old.profile,
+            &process.replacement,
+            false,
+            &old.options,
+        )?);
+        ensure!(next.process == old.process);
+        let lease = self.network.reserve(&mut next)?;
+        ensure!(next.network == old.network);
+        next.config_digest = digest(next.config());
+        let tx = self.db.unchecked_transaction()?;
+        queue(&tx, &next)?;
+        ensure!(tx.execute("UPDATE oci_members SET invocation=?,restarts=restarts+1 WHERE generation=? AND invocation=? AND restarts<budget",params![next.id,g.generation,old.id])?==1);
+        ensure!(tx.execute("UPDATE oci_projects SET phase='starting',deadline=? WHERE generation=? AND phase IN ('starting','running')",params![now_ms()?+15000,g.generation])?==1);
+        tx.commit()?;
+        self.network.commit(lease);
+        Ok(())
+    }
+
     pub(super) fn oci_tick(&self) -> Result<()> {
         let Some(g) = self
             .group(None)?
@@ -358,6 +446,7 @@ impl Engine {
                 }
                 return self.save(&i, &p);
             }
+            self.network.install_project(Default::default());
             return self.advance(
                 &g,
                 if g.phase == "stopping" {
@@ -368,14 +457,19 @@ impl Engine {
             );
         }
         ensure!(matches!(g.phase.as_str(), "starting" | "running"));
-        if (g.phase == "starting" && now_ms()? >= g.deadline)
+        let timed_out = g.phase == "starting" && now_ms()? >= g.deadline;
+        let owned = self.network.owns_project(&g.generation);
+        let retry = |m: &Member| m.restarts < m.budget && retryable(&m.progress, m.restarts);
+        if timed_out
+            || !owned
             || members.iter().any(|m| {
                 let p = &m.progress;
-                p.result.is_some()
-                    || p.stop
+                if p.result.is_some() {
+                    return !retry(m);
+                }
+                p.stop
                     || !self.network.reserved(&m.intent)
                     || matches!(p.phase.as_str(), "unknown" | "quarantine" | "interrupted")
-                    || (p.phase == "running" && !m.running(self))
             })
         {
             for m in &members {
@@ -383,19 +477,51 @@ impl Engine {
             }
             return self.advance(&g, "aborting");
         }
-        for m in members {
+        if let Some(m) = members.iter().find(|m| retry(m)) {
+            if m.progress.clean {
+                if let Err(error) = self.replace_member(&g, m) {
+                    eprintln!("replacement unavailable: {error:#}");
+                    return self.advance(&g, "aborting");
+                }
+            } else if !m.progress.remove {
+                let mut p = self.load(&m.intent.id)?.context("missing attempt")?.1;
+                p.remove = true;
+                self.save(&m.intent, &p)?;
+            }
+            return Ok(());
+        }
+        let mut previous: Option<&Member> = None;
+        for m in &members {
             if !m.running(self) {
                 if m.progress.phase == "held" {
-                    let mut p = m.progress;
+                    if m.wait_healthy && !previous.is_some_and(|p| p.health(self) == "healthy") {
+                        return Ok(());
+                    }
+                    let mut p = self.load(&m.intent.id)?.context("missing held attempt")?.1;
                     p.phase = "requested".into();
                     self.save(&m.intent, &p)?;
                 }
                 return Ok(());
             }
+            previous = Some(m);
         }
         if g.phase == "starting" {
             self.advance(&g, "running")?
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn require_fresh_monotonic_evidence() {
+        assert_eq!(observation_tag("sfHa\n", 11), "healthy");
+        assert_eq!(observation_tag("sfDa", 11), "degraded");
+        assert_eq!(observation_tag("sfUa", 11), "unhealthy");
+        for tag in ["sfHa", "sfHffff", "sfH-1", "healthy", "sfH"] {
+            assert_eq!(observation_tag(tag, 3511), "unknown");
+        }
     }
 }

@@ -66,6 +66,7 @@ pub struct Endpoint {
 }
 #[derive(Default)]
 pub struct Lan {
+    pub project: Option<String>,
     members: Vec<Endpoint>,
     resolver: Option<(Helper, u64)>,
 }
@@ -80,10 +81,10 @@ impl Lan {
             .into_iter()
             .find(|a| !self.members.iter().any(|m| m.address == *a))
             .context("private network full")?;
-        let generation = self
-            .members
-            .first()
-            .map_or_else(|| i.id.clone(), |m| m.generation.clone());
+        let generation = self.members.first().map_or_else(
+            || self.project.clone().unwrap_or_else(|| i.id.clone()),
+            |m| m.generation.clone(),
+        );
         let reservation = i
             .options
             .target()?

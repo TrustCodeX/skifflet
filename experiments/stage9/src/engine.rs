@@ -37,6 +37,9 @@ pub struct Intent {
     pub setting: Option<String>,
     #[cfg(feature = "network")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe: Option<u16>,
+    #[cfg(feature = "network")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<oci::Process>,
     #[cfg(feature = "network")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -75,6 +78,8 @@ impl Intent {
             network: None,
             #[cfg(feature = "network")]
             setting: None,
+            #[cfg(feature = "network")]
+            probe: None,
             #[cfg(feature = "network")]
             process: None,
             #[cfg(feature = "network")]
