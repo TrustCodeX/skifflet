@@ -348,7 +348,9 @@ impl Tree {
             }
             if let Some(d) = &out {
                 fs::set_permissions(d, fs::Permissions::from_mode(m.mode() & 0o777))?;
-                fs::File::open(d)?.sync_all()?;
+                if !self.copy_files {
+                    fs::File::open(d)?.sync_all()?;
+                }
             }
             "D".into()
         } else if m.is_file() {
@@ -375,8 +377,10 @@ impl Tree {
             let hash = format!("{:x}", hasher.finalize());
             if let Some(d) = out {
                 if self.copy_files {
+                    // The writable layer is never recovered or reused. Verify
+                    // every copied byte at admission, without blocking the
+                    // controller on a disk flush per disposable file.
                     ensure!(fs::copy(&path, &d)? == m.len());
-                    fs::File::open(&d)?.sync_all()?;
                 } else {
                     fs::hard_link(&path, d)?;
                 }
@@ -587,6 +591,9 @@ impl Intent {
             if self.options.network.is_some() {
                 lan::configure(&mut spec);
             }
+            if let Some(a) = &self.storage {
+                a.configure(&mut spec);
+            }
             return spec.to_string();
         }
         config(
@@ -616,7 +623,14 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
     );
     if oci::find(name).is_some() {
         let p = intent.process.as_ref().context("missing OCI process")?;
-        ensure!(intent.storage.is_none() && intent.setting.is_none());
+        ensure!(intent.setting.is_none());
+        if let Some(a) = &intent.storage {
+            ensure!(
+                a.is_application()
+                    && intent.network.is_some()
+                    && hub::policy().is_some_and(|p| p.allow_stateful_compose)
+            );
+        }
         ensure!(intent.network.is_some() == intent.options.network.is_some());
         if let Some(generation) = &intent.network {
             ensure!(token(generation) && intent.terminal.is_none());
