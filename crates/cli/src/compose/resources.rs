@@ -177,8 +177,35 @@ pub(super) fn service_fields(v: &Value) -> Result<Map<String, Value>> {
             out.insert(key.into(), Value::Array(entries));
         }
     }
+    if let Some(env) = v.get("environment") {
+        out.insert("environment".into(), env.clone());
+    }
+    if let Some(policy) = v.get("restart") {
+        ensure!(
+            matches!(
+                policy.as_str(),
+                Some("no" | "on-failure:1" | "on-failure:2")
+            ),
+            "unsupported restart policy"
+        );
+        out.insert("restart".into(), policy.clone());
+    }
     if let Some(health) = v.get("healthcheck") {
-        fields(health, &["test"], "healthcheck")?;
+        fields(
+            health,
+            &["test", "interval", "timeout", "retries"],
+            "healthcheck",
+        )?;
+        for key in ["interval", "timeout"] {
+            ensure!(
+                health.get(key).is_none_or(|v| v == "1s"),
+                "only one second health timings supported"
+            );
+        }
+        ensure!(
+            health.get("retries").is_none_or(|v| v == 2),
+            "expected two health retries"
+        );
         let test = health["test"]
             .as_array()
             .context("expected healthcheck.test array")?;

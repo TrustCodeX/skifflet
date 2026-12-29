@@ -32,6 +32,9 @@ pub struct Intent {
     #[cfg(feature = "network")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<String>,
+    #[cfg(feature = "network")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setting: Option<String>,
     config_digest: String,
     revision: String,
     schema: u8,
@@ -61,6 +64,8 @@ impl Intent {
             storage,
             #[cfg(feature = "network")]
             network: None,
+            #[cfg(feature = "network")]
+            setting: None,
             config_digest: String::new(),
             revision: profile::revision(mode)?,
             schema: 1,
@@ -381,7 +386,9 @@ impl Engine {
                 let waiting = !p.events.contains_key("start");
                 let current = host::live(&i, &f, waiting).is_ok();
                 #[cfg(feature = "network")]
-                if !waiting && self.network.lost(&i) {
+                // A dead main also closes the relay. Wait for its exit evidence
+                // instead of recording a synthetic operator stop.
+                if current && !waiting && self.network.lost(&i) {
                     // A restarted controller must never recreate an old publication.
                     p.stop = true;
                 }

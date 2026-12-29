@@ -25,15 +25,15 @@ pub fn execute(model: Project, cmd: &[&str], json: bool) -> Result<()> {
         },
         ["ps"] => ComposeAction::Ps {},
         ["logs"] => ComposeAction::Logs { service: None },
-        ["logs", name @ ("web" | "db")] => ComposeAction::Logs {
+        ["logs", name @ ("web" | "db" | "redis" | "nginx")] => ComposeAction::Logs {
             service: Some(name.to_string()),
         },
         _ => bail!("unsupported Compose operation or option"),
     };
     let project = serde_json::to_value(model)?;
     ensure!(
-        project == skifflet_client::counter(),
-        "execution requires the exact reviewed counter project in validation/v050/compose.yaml"
+        project == skifflet_client::counter() || skifflet_client::settings(&project).is_some(),
+        "execution requires a reviewed project from validation/v050 or validation/v060"
     );
     let logs = matches!(action, ComposeAction::Logs { .. });
     let op = Operation::Compose { project, action };
@@ -48,7 +48,7 @@ pub fn execute(model: Project, cmd: &[&str], json: bool) -> Result<()> {
         println!("{reply}");
     } else if let Some(rows) = reply["items"].as_array() {
         if !logs {
-            println!("SERVICE\tPHASE\tINVOCATION\tPUBLISHED");
+            println!("SERVICE\tPHASE\tHEALTH\tRESTARTS\tINVOCATION\tPUBLISHED");
         }
         for row in rows {
             let name = row["service"].as_str().context("missing service")?;
@@ -58,9 +58,11 @@ pub fn execute(model: Project, cmd: &[&str], json: bool) -> Result<()> {
                 }
             } else {
                 println!(
-                    "{}\t{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}\t{}\t{}",
                     name,
                     row["phase"].as_str().unwrap_or("-"),
+                    row["health"].as_str().unwrap_or("-"),
+                    row["restarts"].as_u64().unwrap_or(0),
                     row["invocation"].as_str().unwrap_or("-"),
                     row["published"].as_str().unwrap_or("-")
                 );
@@ -78,6 +80,23 @@ pub fn execute(model: Project, cmd: &[&str], json: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reviewed_servers_only() {
+        let yaml = include_str!("../../../../validation/v060/compose.yaml");
+        let model = serde_json::to_value(parse_named(yaml, None).unwrap()).unwrap();
+        assert_eq!(model, skifflet_client::servers());
+        for (old, new) in [
+            ("on-failure:2", "always"),
+            ("skifflet\"", "$HOME\""),
+            ("probe-redis", "probe-nginx"),
+            ("1s", "0s"),
+            ("service_healthy", "service_started"),
+        ] {
+            if let Ok(p) = parse_named(&yaml.replace(old, new), None) {
+                assert_ne!(serde_json::to_value(p).unwrap(), model)
+            }
+        }
+    }
     const SAMPLE: &str = include_str!("../../../../validation/v050/compose.yaml");
     #[test]
     fn only_the_reviewed_project_is_executable() {

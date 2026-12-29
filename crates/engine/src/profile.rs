@@ -90,7 +90,13 @@ fn program(name: &str) -> &'static str {
     }
 }
 
-fn config(id: &str, name: &str, storage: Option<&Attachment>, generation: Option<&str>) -> String {
+fn config(
+    id: &str,
+    name: &str,
+    storage: Option<&Attachment>,
+    generation: Option<&str>,
+    setting: Option<&str>,
+) -> String {
     let mut spec: Value =
         serde_json::from_str(&TEMPLATE.replace("@ID@", id)).expect("static OCI policy");
     spec["process"]["args"] = if name.starts_with("alpine") || name == "bash" {
@@ -163,9 +169,9 @@ fn config(id: &str, name: &str, storage: Option<&Attachment>, generation: Option
         if server {
             spec["process"]["args"] = json!(["/skifflet-net", name]);
             let setting = if name == network::REDIS {
-                "CACHE_LIMIT=8mb"
+                format!("CACHE_LIMIT={}", setting.unwrap_or("8mb"))
             } else {
-                "SITE_NAME=skifflet"
+                format!("SITE_NAME={}", setting.unwrap_or("skifflet"))
             };
             spec["process"]["env"]
                 .as_array_mut()
@@ -239,6 +245,9 @@ fn config(id: &str, name: &str, storage: Option<&Attachment>, generation: Option
                 ]
                 .map(|s| json!(s)),
             );
+            if name == network::NGINX {
+                calls.extend(["pwrite64", "pwritev", "pwritev2"].map(|s| json!(s)));
+            }
             // Process creation may share memory or create threads, never namespaces.
             let namespaces = libc::CLONE_NEWNS
                 | libc::CLONE_NEWCGROUP
@@ -249,12 +258,18 @@ fn config(id: &str, name: &str, storage: Option<&Attachment>, generation: Option
                 | libc::CLONE_NEWNET;
             rules.push(json!({"names":["clone"],"action":"SCMP_ACT_ALLOW","args":[{"index":0,"value":namespaces,"valueTwo":0,"op":"SCMP_CMP_MASKED_EQ"}]}));
             rules.push(json!({"names":["kill"],"action":"SCMP_ACT_ALLOW","args":[{"index":0,"value":2,"op":"SCMP_CMP_EQ"},{"index":1,"value":libc::SIGTERM,"op":"SCMP_CMP_EQ"}]}));
-            for flags in [
-                0,
-                libc::SOCK_NONBLOCK,
-                libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-            ] {
-                rules.push(json!({"names":["socket"],"action":"SCMP_ACT_ALLOW","args":[{"index":0,"value":libc::AF_INET,"op":"SCMP_CMP_EQ"},{"index":1,"value":libc::SOCK_STREAM|flags,"op":"SCMP_CMP_EQ"},{"index":2,"value":0,"op":"SCMP_CMP_EQ"}]}));
+            for proto in [0, libc::IPPROTO_TCP] {
+                for flags in [
+                    0,
+                    libc::SOCK_CLOEXEC,
+                    libc::SOCK_NONBLOCK,
+                    libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+                ] {
+                    if proto == 0 && flags == libc::SOCK_CLOEXEC {
+                        continue;
+                    }
+                    rules.push(json!({"names":["socket"],"action":"SCMP_ACT_ALLOW","args":[{"index":0,"value":libc::AF_INET,"op":"SCMP_CMP_EQ"},{"index":1,"value":libc::SOCK_STREAM|flags,"op":"SCMP_CMP_EQ"},{"index":2,"value":proto,"op":"SCMP_CMP_EQ"}]}));
+                }
             }
         }
         for kind in [libc::SOCK_STREAM, libc::SOCK_DGRAM] {
@@ -385,7 +400,7 @@ pub fn inventory() -> Result<Value> {
         };
         items.push(
             json!({"image":name,"digest":revision(name)?,"tree":tree,"tag":store::bound_tag(name)?,"platform":"linux/amd64",
-            "args":serde_json::from_str::<Value>(&config("preview",name,None,None))?["process"]["args"]}),
+            "args":serde_json::from_str::<Value>(&config("preview",name,None,None,None))?["process"]["args"]}),
         );
     }
     Ok(json!({"outcome":"ok","items":items}))
@@ -449,6 +464,7 @@ impl Intent {
             &self.profile,
             self.storage.as_ref(),
             self.network.as_deref(),
+            self.setting.as_deref(),
         )
     }
 }
@@ -484,7 +500,7 @@ mod tests {
     fn network_profiles_require_separate_namespaces_and_fixed_roles() {
         for mode in [network::CLIENT, network::WEB, network::PUBLISHED] {
             let spec: Value =
-                serde_json::from_str(&config("invocation", mode, None, Some("generation")))
+                serde_json::from_str(&config("invocation", mode, None, Some("generation"), None))
                     .unwrap();
             assert_eq!(spec["process"]["args"][2], "generation");
             assert_eq!(spec["root"]["readonly"], true);
@@ -501,7 +517,7 @@ mod tests {
     #[test]
     fn only_init_can_signal_the_child() {
         for name in ["alpine", "hello-world", "alpine-id", "alpine-sleep"] {
-            let spec: Value = serde_json::from_str(&config("abc", name, None, None)).unwrap();
+            let spec: Value = serde_json::from_str(&config("abc", name, None, None, None)).unwrap();
             let rules = spec["linux"]["seccomp"]["syscalls"].as_array().unwrap();
             let init = name == "alpine-sleep";
             assert_eq!(
@@ -525,7 +541,7 @@ mod tests {
     #[test]
     fn commands_are_fixed_and_offline() {
         for name in NAMES {
-            let spec: Value = serde_json::from_str(&config("abc", name, None, None)).unwrap();
+            let spec: Value = serde_json::from_str(&config("abc", name, None, None, None)).unwrap();
             assert_eq!(spec["process"]["user"]["uid"], 65532);
             assert_eq!(spec["root"]["readonly"], true);
             assert_eq!(spec["process"]["args"][0], format!("/{}", program(name)));

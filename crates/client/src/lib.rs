@@ -46,6 +46,45 @@ pub enum ComposeAction {
     Logs { service: Option<String> },
 }
 
+pub fn servers() -> Value {
+    serde_json::from_str(include_str!("../../../validation/v060/normalized.json"))
+        .expect("reviewed server model")
+}
+
+/// Only the two synthetic values and the bounded retry count may vary.
+/// Compare all other declarations with the reviewed effective model.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Settings {
+    pub site: String,
+    pub cache: String,
+    pub retries: u8,
+}
+
+pub fn settings(model: &Value) -> Option<Settings> {
+    let nginx = &model["services"]["nginx"];
+    let redis = &model["services"]["redis"];
+    let site = nginx["environment"]["SITE_NAME"].as_str()?;
+    let cache = redis["environment"]["CACHE_LIMIT"].as_str()?;
+    let retries = match nginx["restart"].as_str()? {
+        "no" => 0,
+        "on-failure:1" => 1,
+        "on-failure:2" => 2,
+        _ => return None,
+    };
+    if !matches!(site, "skifflet" | "preview") || !matches!(cache, "4mb" | "8mb") {
+        return None;
+    }
+    let mut expected = servers();
+    expected["services"]["nginx"]["environment"]["SITE_NAME"] = site.into();
+    expected["services"]["redis"]["environment"]["CACHE_LIMIT"] = cache.into();
+    expected["services"]["nginx"]["restart"] = nginx["restart"].clone();
+    (model == &expected).then(|| Settings {
+        site: site.into(),
+        cache: cache.into(),
+        retries,
+    })
+}
+
 pub fn counter() -> Value {
     serde_json::from_str(include_str!("../../../validation/v050/normalized.json"))
         .expect("reviewed Compose model")

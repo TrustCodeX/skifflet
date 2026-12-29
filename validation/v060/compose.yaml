@@ -1,0 +1,30 @@
+name: servers
+services:
+  redis:
+    image: "redis@sha256:e4ee3e03ce8f75471f40937a7c6b2b0e500390b6812fcdf5cb32c01295ded446"
+    command: ["/skifflet-net", "redis"]
+    pull_policy: "never"
+    read_only: true
+    environment: {"CACHE_LIMIT": "8mb"}
+    restart: "no"
+    healthcheck:
+      test: ["CMD", "/skifflet-net", "probe-redis"]
+      interval: "1s"
+      timeout: "1s"
+      retries: 2
+  nginx:
+    image: "nginx@sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90"
+    command: ["/skifflet-net", "nginx"]
+    pull_policy: "never"
+    read_only: true
+    environment: {"SITE_NAME": "skifflet"}
+    restart: "on-failure:2"
+    healthcheck:
+      test: ["CMD", "/skifflet-net", "probe-nginx"]
+      interval: "1s"
+      timeout: "1s"
+      retries: 2
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports: ["127.0.0.1:18080:8080"]

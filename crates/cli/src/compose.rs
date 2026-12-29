@@ -128,9 +128,23 @@ fn service(name: &str, v: &Value) -> Result<Service> {
             "ports",
             "volumes",
             "healthcheck",
+            "environment",
+            "restart",
         ],
         &path,
     )?;
+    if let Some(vars) = map.get("environment") {
+        ensure!(
+            vars.as_object().is_some_and(|items| !items.is_empty()
+                && items.iter().all(|(key, v)| matches!(
+                    key.as_str(),
+                    "CACHE_LIMIT" | "SITE_NAME"
+                ) && v.as_str().is_some_and(|s| !s.is_empty()
+                    && s.len() <= 32
+                    && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')))),
+            "{path}.environment requires reviewed literal variables"
+        );
+    }
     let image = v["image"]
         .as_str()
         .with_context(|| format!("{path}.image is required"))?;
