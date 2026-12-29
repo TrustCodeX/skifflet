@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 PINS = json.loads(Path(__file__).with_name("images.json").read_text())
 OCI = "application/vnd.oci.image."
 MAX_BYTES = 16 << 20
+SERVERS = ("nginx", "redis")
 
 
 def require(valid, reason):
@@ -110,7 +111,7 @@ def source(name, cache, resolve=False):
             and len(key) == 64
             and all(c in "0123456789abcdef" for c in key)
             and desc["digest"] == "sha256:" + key
-            and 0 < desc["size"] <= 5 << 20,
+            and 0 < desc["size"] <= (21 if name in SERVERS else 5) << 20,
             "unexpected descriptor",
         )
         if cache:
@@ -155,6 +156,8 @@ def image(name, pin, read):
     )
     config = json.loads(read(manifest["config"], "config.v1+json"))
     require((config["os"], config["architecture"]) == ("linux", "amd64"), "platform")
+    if name in SERVERS:
+        return server_files(name, manifest["layers"], config["rootfs"], read)
     defaults = {
         "Cmd": ["/hello" if name == "hello-world" else "/bin/sh"],
         "WorkingDir": "/",
@@ -264,7 +267,82 @@ def apply_layer(entries, data, remaining):
     return remaining - len(seen)
 
 
+def server_files(name, layers, filesystem, read):
+    # The reviewed images require neither entrypoint scripts nor the shell.
+    # Only these regular files may materialize. Map SONAMEs explicitly so
+    # extraction never follows an archive link, including links across layers.
+    selected = {
+        "lib/ld-musl-x86_64.so.1": "lib/ld-musl-x86_64.so.1",
+        "usr/lib/libcrypto.so.3": "usr/lib/libcrypto.so.3",
+        "usr/lib/libssl.so.3": "usr/lib/libssl.so.3",
+    }
+    if name == "nginx":
+        selected.update(
+            {
+                "usr/sbin/nginx": "usr/sbin/nginx",
+                "usr/lib/libpcre2-8.so.0.16.1": "usr/lib/libpcre2-8.so.0",
+                "usr/lib/libz.so.1.3.2": "usr/lib/libz.so.1",
+            }
+        )
+    else:
+        selected["usr/local/bin/redis-server"] = "usr/local/bin/redis-server"
+    require(
+        1 <= len(layers) <= 8 and sum(l["size"] for l in layers) <= 32 << 20,
+        "server layer budget",
+    )
+    require(
+        filesystem["type"] == "layers" and len(filesystem["diff_ids"]) == len(layers),
+        "server diff IDs",
+    )
+    files = {}
+    remaining = 72 << 20
+    for desc, expected in zip(layers, filesystem["diff_ids"], strict=True):
+        packed = read(desc, "layer.v1.tar+gzip")
+        h = hashlib.sha256()
+        with tempfile.TemporaryFile(dir=".") as buf:
+            with gzip.GzipFile(fileobj=io.BytesIO(packed)) as stream:
+                while chunk := stream.read(1 << 20):
+                    remaining -= len(chunk)
+                    require(remaining >= 0, "server expanded budget")
+                    h.update(chunk)
+                    buf.write(chunk)
+            require("sha256:" + h.hexdigest() == expected, "server diff ID")
+            buf.seek(0)
+            with tarfile.open(fileobj=buf, mode="r:") as archive:
+                for index, m in enumerate(archive):
+                    require(
+                        index < 8192
+                        and not any(
+                            x.startswith(".wh.") for x in PurePosixPath(m.name).parts
+                        ),
+                        "server layer shape",
+                    )
+                    if m.name in selected:
+                        require(
+                            m.isfile()
+                            and 0 < m.size <= 18 << 20
+                            and not m.mode & 0o6000,
+                            "server metadata",
+                        )
+                        files[selected[m.name]] = archive.extractfile(m).read()
+    require(set(files) == set(selected.values()), "incomplete runtime")
+    return files
+
+
 def unpack(archives, root):
+    if isinstance(archives, dict):
+        for mount in ("dev", "proc", "tmp"):
+            (root / mount).mkdir()
+        for path, content in archives.items():
+            dest = root / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with dest.open("xb") as f:
+                f.write(content)
+            dest.chmod(0o555)
+        for folder in [*root.rglob("*"), root]:
+            if folder.is_dir():
+                folder.chmod(0o555)
+        return
     entries = {}
     remaining = 1024
     for data in archives:

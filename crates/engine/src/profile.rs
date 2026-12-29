@@ -5,8 +5,8 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 pub use storage::{attachment, Attachment};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v050/skifflet-init";
-const NET: &str = "/opt/skifflet-v050/skifflet-net";
+const INIT: &str = "/opt/skifflet-v060/skifflet-init";
+const NET: &str = "/opt/skifflet-v060/skifflet-net";
 fn extension(mode: &str) -> bool {
     mode == "alpine-sleep" || network::enabled(mode)
 }
@@ -27,7 +27,7 @@ fn binding(name: &str, tree: String, path: &Path) -> Result<String> {
     }
     Ok(digest(format!("{tree}:{}", init_digest(path)?)))
 }
-pub const NAMES: [&str; 3] = ["hello-world", "alpine", "bash"];
+pub const NAMES: [&str; 5] = ["hello-world", "alpine", "bash", "nginx", "redis"];
 
 pub fn resolve(name: &str, command: &[&str]) -> Option<&'static str> {
     match (name, command) {
@@ -43,6 +43,8 @@ pub fn resolve(name: &str, command: &[&str]) -> Option<&'static str> {
 pub fn image(mode: &str) -> Result<&'static str> {
     match mode {
         "bash" => Ok("bash"),
+        "nginx" => Ok("nginx"),
+        "redis" => Ok("redis"),
         "hello-world" => Ok("hello-world"),
         "alpine" | "alpine-id" | "alpine-sleep" | "alpine-storage" => Ok("alpine"),
         n if network::enabled(n) => Ok("alpine"),
@@ -131,6 +133,8 @@ fn config(id: &str, name: &str, storage: Option<&Attachment>, generation: Option
             }
             _ => json!(["/bin/busybox", "cat", "/etc/alpine-release"]),
         }
+    } else if matches!(name, "nginx" | "redis") {
+        json!(["/skifflet-net", name])
     } else {
         json!(["/hello"])
     };
@@ -226,9 +230,9 @@ impl Tree {
             }
             "D".into()
         } else if m.is_file() {
-            ensure!(m.len() <= 16 << 20 && (!self.copy_files || dest.is_some() || m.nlink() == 1));
+            ensure!(m.len() <= 18 << 20 && (!self.copy_files || dest.is_some() || m.nlink() == 1));
             self.bytes += m.len();
-            ensure!(self.bytes <= 16 << 20);
+            ensure!(self.bytes <= 28 << 20);
             let hash = digest(fs::read(&path)?);
             if let Some(d) = out {
                 if self.copy_files {

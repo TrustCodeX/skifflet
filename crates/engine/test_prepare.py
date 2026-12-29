@@ -14,6 +14,23 @@ import prepare as p
 
 
 class Preparation(unittest.TestCase):
+    def test_server_projection_requires_exact_diff_and_complete_files(self):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w"):
+            pass
+        raw = buf.getvalue()
+
+        def read(*_):
+            return gzip.compress(raw)
+
+        fs = {"type": "layers", "diff_ids": ["sha256:" + "0" * 64]}
+        with self.assertRaisesRegex(ValueError, "server diff ID"):
+            p.server_files("redis", [{"size": 1}], fs, read)
+        fs["diff_ids"] = ["sha256:" + p.digest(raw)]
+        with self.assertRaisesRegex(ValueError, "incomplete runtime"):
+            p.server_files("redis", [{"size": 1}], fs, read)
+
+
     def test_corrupt_blobs_and_wrong_length(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

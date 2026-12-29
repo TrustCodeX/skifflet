@@ -16,5 +16,17 @@
     "manifest": "d229ae7c3a312e1b4816122d941e01f799fd01e0987217c9d0948b42e1d78b29",
     "size": 1514,
     "tree": "3bd7fd5ee7e10b70c92946ecc39e1a2bc5a18acf0d3a922513aa74dffa35cc92"
+  },
+  "nginx": {
+    "tag": "stable-alpine",
+    "manifest": "e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90",
+    "size": 2493,
+    "tree": "f8d346b5e62e07a486cd538abab50594ae6de44fecc14bfa2efececcb42ce9b6"
+  },
+  "redis": {
+    "tag": "7-alpine",
+    "manifest": "e4ee3e03ce8f75471f40937a7c6b2b0e500390b6812fcdf5cb32c01295ded446",
+    "size": 2287,
+    "tree": "4b22dc0186bf106daec7790de74c643d561f6e343655f029a362952dc4e8e46d"
   }
 }
