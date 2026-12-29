@@ -44,11 +44,19 @@ macOS process ID identifies neither a workload nor a Linux Instance.
   Revisit storage, authentication and lifecycle before adding interactive
   development sessions.
 
-A future [Compose profile](0025-compose-compatibility.md) on macOS would
-need separate decisions on data lifetime across guest boots, access to
-[Mac paths](0027-volumes-and-bind-mounts.md) and forwarding
-[published ports](0028-networking-and-ports.md) across the VM boundary.
-Keep those capabilities disabled in the disposable sessions described here.
+### Keep disposable sessions independent
+
+The [persistent Mac profile](0035-persistent-macos-vm.md) would move VM
+ownership to a per-user manager. Its disk, identity, guest channel,
+[shared paths](0027-volumes-and-bind-mounts.md) and
+[port forwarding](0028-networking-and-ports.md) require separate review.
+Never attach that profile's disk or grants to this experiment. A failed
+persistent boot must not silently fall back to an empty disposable guest.
+
+Keep the existing smoke and opt-in session results reproducible without
+a running manager or [Desktop](0036-native-desktop.md). Qualify any future
+[Compose behavior](0038-docker-conformance.md) on the persistent profile
+with its own ARM64 images and host observations.
 
 ## Alternatives and consequences
 

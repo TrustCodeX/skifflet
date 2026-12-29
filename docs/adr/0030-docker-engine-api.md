@@ -26,6 +26,28 @@ the delegated identity. Deny operations if that binding is unavailable.
 Treat socket access as privileged. The adapter has no direct access to
 systemd, runtime state, database files or the catalog's write path.
 
+### Select the adapter explicitly
+
+Install the [adapter separately](0037-cross-platform-packaging.md).
+Use a socket distinct from both the private alpha endpoint and the
+[public native API](0034-public-api-and-rust-client.md). A future operator
+could create a dedicated [Docker context](https://docs.docker.com/engine/manage-resources/contexts/)
+for that socket and run `docker --context skifflet ps`. Plain `docker ps`
+would target Skifflet only when the client resolves to that endpoint.
+Do not install a shell alias or change the default context. A missing
+adapter must fail the request without contacting another engine.
+
+Start with discovery and read-only container inventory. Docker lists
+container generations, including stopped objects with `ps -a`. Native
+`skifflet ps` lists active or unresolved attempts in the alpha. Require
+the [container identity model](0029-compose-project-lifecycle.md#map-project-and-runtime-identity)
+before exposing Docker inventory. A renamed command cannot supply it.
+
+On macOS, keep the adapter on the host. Require verified delegation through
+the [guest channel](0035-persistent-macos-vm.md). On either platform,
+translate into authorized native requests. The native CLI and Desktop
+must still work when the adapter is absent.
+
 ### Define a client and version matrix
 
 Pin the Docker CLI, Compose plugin, Engine API range and host profile for
@@ -83,7 +105,10 @@ and native recovery must remain available.
 
 ## Validation and rejection criteria
 
-Use an unmodified pinned client in an isolated context. Compare `up`,
+Run the [original-client comparisons](0038-docker-conformance.md) in an
+isolated context with an unmodified pinned client. Verify `ps` and `ps -a`
+first. Check that another context still targets its own engine and that
+the operator's default is unchanged. Qualify Compose separately. Compare `up`,
 `ps`, `logs`, `exec`, `restart` and `down` against the reference Engine.
 Include interrupted replies, stale IDs, denied peers, a slow event reader,
 adapter restart, state recovery and an unsupported request midway through
