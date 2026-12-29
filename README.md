@@ -5,6 +5,12 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
+**Linux 0.5.0-dev.1** · [Run a two-service HTTP counter](validation/v050/README.md)
+with `skifflet compose up`, `ps`, `logs` and `down`. The
+[Linux trial](validation/v050/RESULTS.md) checks service identity,
+volume persistence and recovery after controller loss. Execution is
+limited to the reviewed counter project in a fresh deployment.
+
 **Linux 0.4.0-dev.1** · [Run two isolated Alpine jobs](validation/v040/README.md)
 with private DNS and optional HTTP publication on guest loopback.
 The [network trial](validation/v040/RESULTS.md) checks collisions,
