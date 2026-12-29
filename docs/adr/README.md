@@ -52,6 +52,7 @@ would change the decision. The first record establishes the process.
 | [0044](0044-compose-services.md) | Can Nginx wait for a healthy Redis and recover within a bounded retry budget? | Proposed |
 | [0045](0045-generic-oci-execution.md) | Can one engine run new OCI images from verified configuration without application-specific code? | Proposed |
 | [0046](0046-linux-tags-and-terminal.md) | Can reviewed Hub names and a foreground terminal use the same Linux controller? | Proposed |
+| [0047](0047-public-hub-policy.md) | Can an operator admit new public repositories and commands without pre-registering every image? | Proposed |
 
 ## Product architecture after the limited alpha
 

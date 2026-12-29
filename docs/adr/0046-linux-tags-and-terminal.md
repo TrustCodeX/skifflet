@@ -79,5 +79,7 @@ guest network, terminal escape leakage and orphaned jobs.
 
 ## Outcome
 
+[ADR 0047](0047-public-hub-policy.md) proposes an opt-in policy for previously unknown repositories.
+
 Open for review. Arbitrary registry access, general tag mutation, remote
 attach, general Compose execution and publication remain outside the trial.
