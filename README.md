@@ -1,5 +1,10 @@
 # Skifflet
 
+**Linux 0.10.0-dev.1** · [Run application images with per-container settings](validation/v0100/README.md).
+The [guest trial](validation/v0100/RESULTS.md) runs Node.js and Python with SQLite
+concurrently, checks the original Node.js entrypoint and verifies CPU, memory
+and task limits in the live cgroups. The published alpha package is unchanged.
+
 **Linux 0.9.0-dev.1** · [Choose a public Docker Hub policy](validation/v090/README.md).
 Pull previously unknown repositories and run custom commands. The
 [guest trial](validation/v090/RESULTS.md) compares public and digest-only
