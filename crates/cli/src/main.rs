@@ -1,3 +1,4 @@
+mod compose;
 use anyhow::{bail, Result};
 use skifflet_client::{Client, Operation::*};
 use std::{
@@ -6,6 +7,7 @@ use std::{
 };
 
 const HELP: &str = "skifflet info | images | ps [-a [--before INVOCATION]]
+skifflet compose -f FILE config [--format json]
 skifflet image inspect IMAGE
 skifflet pull IMAGE | rmi IMAGE
 skifflet run IMAGE --request KEY
@@ -28,6 +30,11 @@ fn main() -> Result<()> {
         }
         ["--version"] | ["version"] => {
             println!("skifflet {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        ["compose", "-f", path, "config"]
+        | ["compose", "-f", path, "config", "--format", "json"] => {
+            println!("{}", serde_json::to_string_pretty(&compose::load(path)?)?);
             return Ok(());
         }
         ["info"] => Info {},

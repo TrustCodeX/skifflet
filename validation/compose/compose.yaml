@@ -1,0 +1,23 @@
+name: reviewed-jobs
+services:
+  greeting:
+    image: hello-world:latest
+    network_mode: none
+    pull_policy: never
+    read_only: true
+  identity:
+    image: alpine:3.23
+    command: ["/bin/busybox", "id", "-u"]
+    network_mode: none
+    pull_policy: never
+    read_only: true
+    depends_on:
+      greeting:
+        condition: service_completed_successfully
+  release:
+    image: alpine:3.23
+    command: ["/bin/busybox", "cat", "/etc/alpine-release"]
+    network_mode: none
+    pull_policy: never
+    read_only: true
+    depends_on: [identity]

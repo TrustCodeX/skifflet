@@ -7,7 +7,7 @@ Mac CLI remain separate.
 
 ## What runs where
 
-- The [Rust CLI](../../crates/client/src/main.rs) uses the
+- The [Rust CLI](../../crates/cli/src/main.rs) uses the
   [local client](../../crates/client/src/lib.rs). The
   [controller](../../crates/engine/src/main.rs) owns the image store and
   [lifecycle ledger](../../experiments/stage9/src/engine.rs). Only the three
@@ -71,7 +71,7 @@ On a Linux amd64 builder with Rust, a C linker and libseccomp-dev, run
 as a regular user. Build init separately for static linking.
 
 ```sh
-cargo build --release --locked -p skifflet-engine -p skifflet-client
+cargo build --release --locked -p skifflet-engine -p skifflet-cli
 rustup target add x86_64-unknown-linux-musl
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --locked --release -p skifflet-init --target x86_64-unknown-linux-musl
 cargo test --release --locked --workspace
