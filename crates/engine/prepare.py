@@ -276,7 +276,7 @@ def image(name, pin, read):
     layers = manifest["layers"]
     public = "media" in pin and generic(name)
     require(
-        1 <= len(layers) <= (8 if public else 4)
+        1 <= len(layers) <= (16 if public else 4)
         and all(type(d["size"]) is int and d["size"] > 0 for d in layers)
         and sum(d["size"] for d in layers) <= (APP_PACKED if public else 10 << 20),
         "layer budget",

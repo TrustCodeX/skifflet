@@ -126,6 +126,7 @@ fn service(name: &str, v: &Value) -> Result<Service> {
             "pids_limit",
             "pull_policy",
             "read_only",
+            "user",
             "entrypoint",
             "command",
             "depends_on",

@@ -5,8 +5,8 @@ use std::os::unix::fs::{lchown, PermissionsExt};
 use std::process::{Child, Command, Stdio};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v0130/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v0130/blobs";
+const WORKER: &str = "/opt/skifflet-v0140/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v0140/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
     if let Some(e) = hub::by_key(name) {
@@ -143,7 +143,7 @@ fn content(path: &Path, pin: &str, size: u64, index: bool) -> Result<Value> {
     // The exact pinned manifest authenticates the complete descriptor chain. The unprivileged
     // worker checks the diff ID. The controller independently checks the final tree.
     let layers = manifest["layers"].as_array().context("layers")?;
-    ensure!((1..=8).contains(&layers.len()));
+    ensure!((1..=if hub::policy().is_some() { 16 } else { 8 }).contains(&layers.len()));
     if hub::policy().is_some() {
         let mut remaining = 128u64 << 20;
         for layer in layers {

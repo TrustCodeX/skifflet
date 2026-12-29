@@ -3,7 +3,7 @@ use crate::Launch;
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,6 +22,7 @@ struct Service {
     entrypoint: Option<Vec<String>>,
     pull_policy: String,
     read_only: bool,
+    user: Option<String>,
     networks: Value,
     #[serde(default)]
     depends_on: BTreeMap<String, Value>,
@@ -37,7 +38,14 @@ struct Service {
     volumes: Vec<Value>,
     healthcheck: Option<Value>,
 }
+pub fn compose_bind() -> Value {
+    json!({"type":"bind","source":"/srv/skifflet-v0140/input","target":"/input","read_only":true,"bind":{"create_host_path":false}})
+}
 pub struct Job {
+    pub mounts: BTreeMap<String, String>,
+    pub bind: bool,
+    pub uid: u32,
+    pub shell_entry: bool,
     pub name: String,
     pub image: String,
     pub command: Vec<String>,
@@ -62,10 +70,21 @@ fn key(s: &str) -> bool {
 }
 
 impl OciProject {
+    pub fn extended(&self) -> bool {
+        self.jobs.iter().any(|j| {
+            j.bind
+                || j.shell_entry
+                || j.mounts.contains_key("/reports")
+                || j.writable && !j.mounts.is_empty()
+        }) || self.jobs.iter().map(|j| j.mounts.len()).sum::<usize>() > 1
+            || self.jobs.len() == 2 && self.jobs[0].image == self.jobs[1].image
+    }
     pub fn stateful(&self) -> bool {
-        self.jobs
-            .iter()
-            .any(|j| j.volume.is_some() || j.writable || j.probe.is_some() || j.retries > 0)
+        self.extended()
+            || self
+                .jobs
+                .iter()
+                .any(|j| j.volume.is_some() || j.writable || j.probe.is_some() || j.retries > 0)
     }
     pub fn parse(value: &Value) -> Result<Self> {
         let Model {
@@ -89,7 +108,8 @@ impl OciProject {
         );
         let mut jobs = vec![];
         let mut published = false;
-        let mut images = BTreeSet::new();
+        ensure!(volumes.len() <= 2, "at most two volumes");
+        let mut bound = false;
         while !services.is_empty() {
             let id = services
                 .iter()
@@ -120,10 +140,7 @@ impl OciProject {
                 s.networks == json!({(net.clone()):null}),
                 "service must join the project network"
             );
-            ensure!(
-                s.pull_policy == "never" && s.entrypoint.is_none(),
-                "require pull_policy never and image entrypoint"
-            );
+            ensure!(s.pull_policy == "never", "require pull_policy never");
             let retries = match s.restart.as_deref() {
                 None | Some("no") => 0,
                 Some("on-failure:1") => 1,
@@ -144,18 +161,44 @@ impl OciProject {
             } else {
                 None
             };
-            let volume = if let Some(m) = s.volumes.first() {
+            let shell_entry = s.entrypoint.is_some();
+            let uid = match (s.user.as_deref(), s.entrypoint.as_ref()) {
+                (None, None) => 65532,
+                (Some(user @ ("70:70" | "65532:65532")), Some(args))
+                    if args == &["/bin/sh"]
+                        && s.command
+                            .as_ref()
+                            .is_some_and(|a| a.len() == 2 && a[0] == "-ec")
+                        && probe.is_none() =>
+                {
+                    if user == "70:70" {
+                        70
+                    } else {
+                        65532
+                    }
+                }
+                _ => anyhow::bail!("unsupported service identity or entrypoint"),
+            };
+            let mut mounts = BTreeMap::new();
+            let mut bind = false;
+            for m in &s.volumes {
+                if *m == compose_bind() {
+                    ensure!(!bound, "duplicate input bind");
+                    bound = true;
+                    bind = true;
+                    continue;
+                }
+                let target = m["target"].as_str().context("expected mount target")?;
                 let source = m["source"].as_str().context("missing volume")?;
                 let label = format!("{name}_{source}");
                 ensure!(
-                    s.volumes.len() == 1
-                        && s.read_only
+                    matches!(target, "/data" | "/reports")
                         && key(source)
                         && key(&label)
-                        && (*m == json!({"type":"volume","source":source,"target":"/data"})
+                        && (*m == json!({"type":"volume","source":source,"target":target})
                             || *m
-                                == json!({"type":"volume","source":source,"target":"/data","volume":{}})),
-                    "expected one volume at /data on a read-only root"
+                                == json!({"type":"volume","source":source,"target":target,"volume":{}})),
+                    "unsupported named mount"
                 );
                 let decl = volumes
                     .remove(source)
@@ -164,10 +207,12 @@ impl OciProject {
                     decl == json!({"name":label}) || decl == json!({"name":label,"driver":"local"}),
                     "expected project-local volume"
                 );
-                Some(label)
-            } else {
-                None
-            };
+                ensure!(
+                    mounts.insert(target.to_string(), label).is_none(),
+                    "duplicate mount target"
+                );
+            }
+            let volume = mounts.get("/data").cloned();
             let (repo, hash) = s
                 .image
                 .split_once("@sha256:")
@@ -181,9 +226,8 @@ impl OciProject {
                     && hash.len() == 64
                     && hash
                         .bytes()
-                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-                    && images.insert(hash.to_owned()),
-                "expected distinct digest-pinned images"
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+                "expected digest-pinned images"
             );
             let mut options = Launch {
                 network: Some("private".into()),
@@ -236,16 +280,17 @@ impl OciProject {
                 command: s.command.unwrap_or_default(),
                 options,
                 volume,
+                mounts,
+                uid,
+                shell_entry,
+                bind,
                 writable: !s.read_only,
                 probe,
                 wait_healthy,
                 retries,
             });
         }
-        ensure!(
-            volumes.is_empty() && jobs.iter().filter(|j| j.volume.is_some()).count() <= 1,
-            "expected at most one exclusive volume"
-        );
+        ensure!(volumes.is_empty(), "unused volume declaration");
         Ok(Self {
             name,
             network,
@@ -290,6 +335,25 @@ mod tests {
         assert!(OciProject::parse(&model).is_err());
     }
     #[test]
+    fn mounts_are_exclusive_and_operator_scoped() {
+        let mut m = json!({"name":"demo","networks":{"default":{"name":"demo_default","ipam":{}}},"services":{"db":service('a'),"client":service('a')},"volumes":{"db":{"name":"demo_db"},"out":{"name":"demo_out"}}});
+        m["services"]["db"]["volumes"] = json!([{"type":"volume","source":"db","target":"/data"},{"type":"volume","source":"out","target":"/reports"}]);
+        m["services"]["client"]["volumes"] = json!([compose_bind()]);
+        assert!(OciProject::parse(&m).unwrap().extended());
+        for (key, value) in [
+            ("source", json!("/tmp")),
+            ("target", json!("/data/child")),
+            ("read_only", json!(false)),
+            ("bind", json!({"create_host_path":true})),
+        ] {
+            let mut bad = m.clone();
+            bad["services"]["client"]["volumes"][0][key] = value;
+            assert!(OciProject::parse(&bad).is_err());
+        }
+        m["services"]["db"]["volumes"][1]["target"] = json!("/data");
+        assert!(OciProject::parse(&m).is_err());
+    }
+    #[test]
     fn validate_graph_and_reject_unmodeled_api_fields() {
         let mut model = json!({"name":"demo","networks":{"default":{"name":"demo_default","ipam":{}}},"services":{"api":service('a'),"store":service('b')}});
         let edge = json!({"condition":"service_started","required":true});
@@ -302,7 +366,7 @@ mod tests {
             ("command", json!([])),
             ("restart", json!("on-failure:3")),
             ("healthcheck", json!({"test":["CMD","sh"]})),
-            ("image", service('a')["image"].clone()),
+            ("image", json!("demo:latest")),
             ("depends_on", json!({"api":edge})),
             ("depends_on", json!({"unknown":edge})),
             ("mem_limit", json!("257m")),
