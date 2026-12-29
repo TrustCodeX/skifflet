@@ -605,10 +605,15 @@ impl Intent {
             spec["process"]["args"] = if let Some(path) = &p.scratch_volume {
                 let uid = self.mounts.as_ref().map_or(65532, |m| m.uid);
                 spec["mounts"].as_array_mut().unwrap().push(json!({"destination":path,"source":"tmpfs","type":"tmpfs","options":["nosuid","nodev","noexec","size=1m","mode=700",format!("uid={uid}"),format!("gid={uid}")]}));
-                let mut args = vec!["/skifflet-init".to_string(), "interrupt".to_string()];
+                let mode = match self.probe {
+                    Some(api::Probe::Postgres) => "check-db",
+                    Some(api::Probe::Web) => "check-web",
+                    _ => "interrupt",
+                };
+                let mut args = vec!["/skifflet-init".to_string(), mode.to_string()];
                 args.extend(p.args.clone());
                 json!(args)
-            } else if let Some(port) = self.probe {
+            } else if let Some(api::Probe::Http(port)) = self.probe {
                 let mut args = vec![
                     "/skifflet-init".to_string(),
                     "supervise".into(),
@@ -714,12 +719,22 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
         let p = intent.process.as_ref().context("missing OCI process")?;
         ensure!(intent.setting.is_none());
         if intent.ipc() {
-            ensure!(intent.mounts.is_some() && intent.probe.is_none() && intent.network.is_some());
+            ensure!(
+                intent.mounts.is_some()
+                    && intent.network.is_some()
+                    && !matches!(intent.probe, Some(api::Probe::Http(_)))
+            );
             ensure!(
                 init_digest(&bundle.join("rootfs/skifflet-init"))? == init_digest(Path::new(INIT))?
             );
         }
-        if let Some(port) = intent.probe {
+        if matches!(intent.probe, Some(api::Probe::Postgres | api::Probe::Web)) {
+            ensure!(
+                intent.ipc()
+                    && hub::policy().is_some_and(|p| p.secret_application_digest.is_some())
+            );
+        }
+        if let Some(api::Probe::Http(port)) = intent.probe {
             ensure!(
                 port >= 1024
                     && intent.network.is_some()

@@ -43,6 +43,20 @@ struct Service {
 pub fn compose_bind() -> Value {
     json!({"type":"bind","source":"/srv/skifflet-v0150/input","target":"/input","read_only":true,"bind":{"create_host_path":false}})
 }
+#[derive(serde::Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub enum Probe {
+    Http(u16),
+    Postgres,
+    Web,
+}
+impl Probe {
+    pub fn http_port(self) -> Option<u16> {
+        match self {
+            Self::Http(p) => Some(p),
+            _ => None,
+        }
+    }
+}
 pub struct Job {
     pub secret: Option<String>,
     pub mounts: BTreeMap<String, String>,
@@ -55,7 +69,7 @@ pub struct Job {
     pub options: Launch,
     pub volume: Option<String>,
     pub writable: bool,
-    pub probe: Option<u16>,
+    pub probe: Option<Probe>,
     pub wait_healthy: bool,
     pub retries: u8,
 }
@@ -152,16 +166,45 @@ impl OciProject {
                 _ => anyhow::bail!("unsupported restart budget"),
             };
             let probe = if let Some(h) = s.healthcheck {
-                let port = h["test"][3]
-                    .as_str()
-                    .context("missing HTTP port")?
-                    .parse::<u16>()?;
-                ensure!(
-                    port >= 1024
-                        && h == json!({"test":["CMD","/skifflet-init","probe-http",port.to_string()],"interval":"1s","timeout":"1s","retries":2}),
-                    "unsupported healthcheck"
-                );
-                Some(port)
+                if s.secrets.is_some() {
+                    let (kind, test) = match id.as_str() {
+                        "db" => (
+                            Probe::Postgres,
+                            json!([
+                                "CMD",
+                                "/usr/local/bin/pg_isready",
+                                "-q",
+                                "-h",
+                                "127.0.0.1",
+                                "-U",
+                                "postgres",
+                                "-d",
+                                "postgres"
+                            ]),
+                        ),
+                        "web" => (
+                            Probe::Web,
+                            json!(["CMD", "/skifflet-init", "probe-http", "8080"]),
+                        ),
+                        _ => anyhow::bail!("unknown probe consumer"),
+                    };
+                    ensure!(
+                        h == json!({"test":test,"interval":"1s","timeout":"1s","retries":2}),
+                        "unsupported executable check"
+                    );
+                    Some(kind)
+                } else {
+                    let port = h["test"][3]
+                        .as_str()
+                        .context("missing HTTP port")?
+                        .parse::<u16>()?;
+                    ensure!(
+                        port >= 1024
+                            && h == json!({"test":["CMD","/skifflet-init","probe-http",port.to_string()],"interval":"1s","timeout":"1s","retries":2}),
+                        "unsupported healthcheck"
+                    );
+                    Some(Probe::Http(port))
+                }
             } else {
                 None
             };
@@ -173,7 +216,7 @@ impl OciProject {
                         && s.command
                             .as_ref()
                             .is_some_and(|a| a.len() == 2 && a[0] == "-ec")
-                        && probe.is_none() =>
+                        && (probe.is_none() || s.secrets.is_some()) =>
                 {
                     if user == "70:70" {
                         70
@@ -317,6 +360,9 @@ impl OciProject {
                     && web.name == "web"
                     && db.secret.as_deref() == Some("password")
                     && web.secret.as_deref() == Some("pgpass")
+                    && db.probe == Some(Probe::Postgres)
+                    && web.probe == Some(Probe::Web)
+                    && web.wait_healthy
                     && db.uid == 70
                     && web.uid == 65532
                     && db.shell_entry

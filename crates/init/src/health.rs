@@ -1,4 +1,4 @@
-//! Optional HTTP supervision in the same PID, mount and network namespaces.
+//! Bounded health supervision in the same PID, mount and network namespaces.
 use std::{
     ffi::CString,
     io::{self, Read, Write},
@@ -41,22 +41,71 @@ fn successful(reply: &[u8]) -> bool {
         && reply.windows(4).any(|s| s == b"\r\n\r\n")
 }
 
+pub enum Check {
+    Http(u16),
+    Database,
+    Web,
+}
+
+fn execute(args: &[&str], budget: Duration) -> io::Result<bool> {
+    use std::process::{Command, Stdio};
+    let end = Instant::now() + budget;
+    let mut child = Command::new(args[0])
+        .args(&args[1..])
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status.success() && Instant::now() <= end),
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                child.wait()?;
+                return Ok(false);
+            }
+        }
+    }
+}
+impl Check {
+    fn run(&self) -> io::Result<bool> {
+        match self {
+            Self::Http(port) => check(*port),
+            Self::Database => execute(
+                &[
+                    "/usr/local/bin/pg_isready",
+                    "-q",
+                    "-h",
+                    "127.0.0.1",
+                    "-U",
+                    "postgres",
+                    "-d",
+                    "postgres",
+                ],
+                SECOND,
+            ),
+            Self::Web => execute(&["/skifflet-init", "probe-http", "8080"], SECOND),
+        }
+    }
+}
 pub struct Monitor {
-    port: u16,
+    check: Check,
     next: Instant,
     failures: u8,
 }
 impl Monitor {
-    pub fn new(port: u16) -> Self {
+    pub fn new(check: Check) -> Self {
         Self {
-            port,
+            check,
             next: Instant::now(),
             failures: 0,
         }
     }
     pub fn wait(&mut self) -> libc::timespec {
         if Instant::now() >= self.next {
-            self.failures = if check(self.port).unwrap_or(false) {
+            self.failures = if self.check.run().unwrap_or(false) {
                 0
             } else {
                 self.failures.saturating_add(1)
@@ -94,6 +143,14 @@ pub fn probe(port: u16) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bounded_exec_status() {
+        use super::*;
+        assert!(execute(&["/bin/true"], SECOND).unwrap());
+        assert!(!execute(&["/bin/false"], SECOND).unwrap());
+        assert!(!execute(&["/bin/sleep", "5"], Duration::from_millis(25)).unwrap());
+        assert!(execute(&["/missing"], SECOND).is_err());
+    }
     #[test]
     fn only_complete_http_success() {
         assert!(super::successful(b"HTTP/1.0 200 OK\r\n\r\n"));

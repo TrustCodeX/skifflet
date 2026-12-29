@@ -11,7 +11,12 @@ fn main() -> ExitCode {
     let mut forward = SIGTERM;
     let command = match args.next().as_deref() {
         None => vec!["/bin/busybox".to_owned(), "sleep".into(), "8".into()],
-        Some("interrupt") => {
+        Some(mode @ ("interrupt" | "check-db" | "check-web")) => {
+            monitor = match mode {
+                "check-db" => Some(health::Monitor::new(health::Check::Database)),
+                "check-web" => Some(health::Monitor::new(health::Check::Web)),
+                _ => None,
+            };
             forward = libc::SIGINT;
             args.collect()
         }
@@ -26,7 +31,7 @@ fn main() -> ExitCode {
             if mode == "probe-http" {
                 return ExitCode::from(u8::from(!health::probe(port)));
             }
-            monitor = Some(health::Monitor::new(port));
+            monitor = Some(health::Monitor::new(health::Check::Http(port)));
             args.collect()
         }
         _ => return ExitCode::FAILURE,
