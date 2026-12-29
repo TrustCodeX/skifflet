@@ -50,6 +50,10 @@ def configure(target, bridge, role):
     ip("link", "set", "eth0", "netns", f"/proc/{os.getpid()}/fd/{target}")
     os.setns(target, NS)
     address = WEB if role == "web" else CLIENT
+    # A replacement can reuse an address while the bridge and peer
+    # still have reachable ARP entries for its predecessor.
+    mac = "02:00:0a:2a:00:02" if address == WEB else "02:00:0a:2a:00:03"
+    ip("link", "set", "eth0", "address", mac)
     ip("addr", "add", address + "/24", "dev", "eth0")
     ip("link", "set", "eth0", "up")
     ip("link", "set", "lo", "up")
@@ -228,6 +232,7 @@ def main():
     if inode == host:
         raise RuntimeError("bridge isolation")
     ip("link", "add", "br0", "type", "bridge", "forward_delay", "0")
+    ip("link", "set", "br0", "address", "02:00:0a:2a:00:01")
     ip("addr", "add", BRIDGE + "/24", "dev", "br0")
     ip("link", "set", "br0", "up")
     attach(target, bridge, "web")
@@ -262,6 +267,7 @@ def resolver(parent):
     os.unshare(NS)
     inode = os.stat("/proc/self/ns/net").st_ino
     ip("link", "add", "br0", "type", "bridge", "forward_delay", "0")
+    ip("link", "set", "br0", "address", "02:00:0a:2a:00:01")
     ip("addr", "add", BRIDGE + "/24", "dev", "br0")
     ip("link", "set", "br0", "up")
     isolated({"lo", "br0"})

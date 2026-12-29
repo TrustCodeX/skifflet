@@ -1,10 +1,43 @@
-//! PID 1 for the reviewed Alpine sleep profile only. No host control channel.
+//! PID 1 for Alpine sleep and monitored OCI services. No host control channel.
+mod health;
 use libc::{SIGCHLD, SIGTERM};
 use std::{io, process::ExitCode};
 
 extern "C" fn caught(_: libc::c_int) {}
 
 fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    let mut monitor = None;
+    let command = match args.next().as_deref() {
+        None => vec!["/bin/busybox".to_owned(), "sleep".into(), "8".into()],
+        Some(mode @ ("supervise" | "probe-http")) => {
+            let Some(port) = args
+                .next()
+                .and_then(|p| p.parse::<u16>().ok())
+                .filter(|p| *p >= 1024)
+            else {
+                return ExitCode::FAILURE;
+            };
+            if mode == "probe-http" {
+                return ExitCode::from(u8::from(!health::probe(port)));
+            }
+            monitor = Some(health::Monitor::new(port));
+            args.collect()
+        }
+        _ => return ExitCode::FAILURE,
+    };
+    if !command.first().is_some_and(|p| p.starts_with('/')) {
+        return ExitCode::FAILURE;
+    }
+    let strings = command
+        .into_iter()
+        .map(|s| std::ffi::CString::new(s).unwrap())
+        .collect::<Vec<_>>();
+    let argv = strings
+        .iter()
+        .map(|s| s.as_ptr())
+        .chain([std::ptr::null()])
+        .collect::<Vec<_>>();
     // This statically linked process starts single threaded with no user input.
     // Install the disposition while TERM is blocked. ExecStop observes SigCgt.
     unsafe {
@@ -25,16 +58,10 @@ fn main() -> ExitCode {
         // No clone flags, threads or namespace creation. PID 2 is the sole child.
         let pid = libc::syscall(libc::SYS_fork) as libc::pid_t;
         if pid == 0 {
-            let argv = [
-                c"busybox".as_ptr(),
-                c"sleep".as_ptr(),
-                c"8".as_ptr(),
-                std::ptr::null(),
-            ];
             if libc::signal(SIGTERM, libc::SIG_DFL) != libc::SIG_ERR
                 && libc::sigprocmask(libc::SIG_SETMASK, &old, std::ptr::null_mut()) == 0
             {
-                libc::execv(c"/bin/busybox".as_ptr(), argv.as_ptr());
+                libc::execv(argv[0], argv.as_ptr());
             }
             libc::_exit(127);
         }
@@ -67,8 +94,19 @@ fn main() -> ExitCode {
                 }
                 return ExitCode::FAILURE;
             }
+            if child > 0 {
+                continue;
+            }
             let mut sig = 0;
-            if libc::sigwait(&mask, &mut sig) != 0 {
+            if let Some(h) = monitor.as_mut() {
+                sig = libc::sigtimedwait(&mask, std::ptr::null_mut(), &h.wait());
+                if sig < 0 {
+                    match io::Error::last_os_error().kind() {
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => continue,
+                        _ => return ExitCode::FAILURE,
+                    }
+                }
+            } else if libc::sigwait(&mask, &mut sig) != 0 {
                 return ExitCode::FAILURE;
             }
             if sig == SIGTERM && !forwarded && libc::kill(pid, SIGTERM) == 0 {
