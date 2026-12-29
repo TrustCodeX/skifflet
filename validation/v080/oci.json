@@ -1,0 +1,48 @@
+{
+  "oci@sha256:4982316723c1242097cdb63f1362899011d8f95168da8a619a774453b7d9e1c1": {
+    "manifest": "4982316723c1242097cdb63f1362899011d8f95168da8a619a774453b7d9e1c1",
+    "size": 1022,
+    "tree": "5feadfd48391b3b97c0382febfa7a0edaaf28867dc98fa2cd8e0cf3f3ab10c89",
+    "commands": [
+      [
+        "echo",
+        "Hello Skifflet"
+      ],
+      [
+        "id",
+        "-u"
+      ],
+      [
+        "false"
+      ]
+    ],
+    "hub": {
+      "repository": "alpine",
+      "tag": "latest"
+    },
+    "shell": true
+  },
+  "oci@sha256:47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a": {
+    "manifest": "47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a",
+    "size": 608,
+    "tree": "57b7fd025099eafe0706735f17ffc61cb34736639deaf340dc552ddf1d8e1c2c",
+    "commands": [
+      [
+        "echo",
+        "Hello Skifflet"
+      ],
+      [
+        "id",
+        "-u"
+      ],
+      [
+        "false"
+      ]
+    ],
+    "hub": {
+      "repository": "busybox",
+      "tag": "1.37.0-musl"
+    },
+    "shell": false
+  }
+}

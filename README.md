@@ -1,5 +1,10 @@
 # Skifflet
 
+**Linux 0.8.0-dev.1** · [Pull reviewed Hub tags and open an Alpine shell](validation/v080/README.md).
+Run `skifflet run -it alpine sh` offline after a verified pull. The
+[guest trial](validation/v080/RESULTS.md) covers foreground exit codes,
+terminal ownership and cleanup. The published alpha package is unchanged.
+
 **Linux 0.7.0-dev.1** · [Run reviewed OCI images by digest](validation/v070/README.md).
 The native engine derives arguments, environment and working directory from
 image metadata. [Two guest trials](validation/v070/RESULTS.md) exercised
