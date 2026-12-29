@@ -1,0 +1,206 @@
+//! Report requirements without acquiring resources. No lifecycle mutations.
+use super::*;
+use serde_json::json;
+use skifflet_client::{Client, Operation};
+
+pub fn review(project: &Project, local: bool) -> Result<Value> {
+    if !local {
+        return project.plan(None);
+    }
+    let mut client = Client::local();
+    let inventory = client.call(&Operation::Images {})?;
+    ensure!(inventory["outcome"] == "ok", "local inventory unavailable");
+    project.plan(Some(
+        inventory["items"].as_array().context("invalid inventory")?,
+    ))
+}
+
+fn command_supported(repo: &str, svc: &Service) -> bool {
+    if svc.entrypoint.is_some() {
+        return false;
+    }
+    let args = svc
+        .command
+        .as_ref()
+        .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
+    matches!(
+        (repo, args.as_deref()),
+        ("hello-world", None | Some(["/hello"]))
+            | (
+                "alpine",
+                Some(
+                    ["/bin/busybox", "cat", "/etc/alpine-release"]
+                        | ["/bin/busybox", "id", "-u"]
+                        | ["/bin/busybox", "sleep", "8"]
+                )
+            )
+    )
+}
+
+impl Project {
+    fn plan(&self, inventory: Option<&[Value]>) -> Result<Value> {
+        let pins: Value = serde_json::from_str(include_str!("../../../engine/images.json"))?;
+        let order = self.order()?;
+        let mut rows = vec![];
+        let mut blocked = BTreeSet::new();
+        for name in &order {
+            let service = &self.services[name];
+            let mut diagnostics = vec![];
+            let mut problem = |field: &str, reason: &str| {
+                diagnostics
+                    .push(json!({"field":format!("services.{name}.{field}"),"reason":reason}))
+            };
+            let requested = &service.image;
+            let mut digest = None;
+            let mut cache = "unchecked";
+            if let Some((repo, pin)) =
+                pins.as_object()
+                    .context("invalid pin set")?
+                    .iter()
+                    .find(|(repo, pin)| {
+                        let tag = pin["tag"].as_str().unwrap_or_default();
+                        let hex = pin["manifest"].as_str().unwrap_or_default();
+                        *requested == format!("{repo}:{tag}")
+                            || *requested == format!("{repo}@sha256:{hex}")
+                    })
+            {
+                let revision = format!(
+                    "sha256:{}",
+                    pin["manifest"].as_str().context("missing digest")?
+                );
+                if !command_supported(repo, service) {
+                    problem(
+                        "command",
+                        "image defaults or command differ from the reviewed workload",
+                    );
+                }
+                if let Some(images) = inventory {
+                    cache = match images.iter().find(|i| i["image"] == *repo) {
+                        None => "missing",
+                        Some(i)
+                            if i["digest"] != revision
+                                || i["tree"] != pin["tree"]
+                                || i["platform"] != "linux/amd64" =>
+                        {
+                            "mismatch"
+                        }
+                        Some(i) if !requested.contains('@') && i["tag"] != *requested => "unbound",
+                        _ => "verified",
+                    };
+                    if cache != "verified" {
+                        problem("image", cache);
+                    }
+                }
+                digest = Some(revision);
+            } else {
+                problem("image", "expected a reviewed tag or qualified digest");
+            }
+            let res = &service.resources;
+            if !res.contains_key("network_mode") {
+                problem("networks", "project networking is unavailable");
+            }
+            if !res.contains_key("read_only") {
+                problem("read_only", "a writable root is unavailable");
+            }
+            if !res.contains_key("pull_policy") {
+                problem("pull_policy", "explicit never is required");
+            }
+            for (key, reason) in [
+                ("ports", "host publication is unavailable"),
+                ("volumes", "mounts are unavailable"),
+                ("healthcheck", "health probes are unavailable"),
+            ] {
+                if res.contains_key(key) {
+                    problem(key, reason);
+                }
+            }
+            for (dep, edge) in &service.depends_on {
+                let path = format!("depends_on.{dep}");
+                if edge.condition == "service_healthy" {
+                    problem(&path, "no health evidence");
+                }
+                if edge.required && blocked.contains(dep) {
+                    problem(&path, "required predecessor has blockers");
+                }
+            }
+            if !diagnostics.is_empty() {
+                blocked.insert(name.clone());
+            }
+            rows.push(
+                json!({"service":name,"image":requested,"expected_digest":digest,
+              "local":cache,"depends_on":service.depends_on,"blockers":diagnostics}),
+            );
+        }
+        Ok(
+            json!({"project":self.name,"mode":"review","execution_supported":false,
+          "inventory_checked":inventory.is_some(),"blocked_services":blocked,"start_order":order,
+          "shutdown_order":order.iter().rev().collect::<Vec<_>>(),"services":rows,
+          "runtime_policy":{"uid":65532,"network":"none","read_only":true,"memory_mib":64,"tasks":32,"max_active":2}}),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn static_plan_keeps_unverified_state_explicit() {
+        let p = parse_named(
+            include_str!("../../../../validation/compose/compose.yaml"),
+            None,
+        )
+        .unwrap();
+        let result = p.plan(None).unwrap();
+        assert_eq!(result["inventory_checked"], false);
+        assert_eq!(result["execution_supported"], false);
+        assert_eq!(
+            result["shutdown_order"],
+            json!(["release", "identity", "greeting"])
+        );
+        assert_eq!(result["blocked_services"], json!([]));
+        let missing = p.plan(Some(&[])).unwrap();
+        assert_eq!(missing["blocked_services"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            missing["services"][1]["blockers"][1]["reason"],
+            "required predecessor has blockers"
+        );
+    }
+    #[test]
+    fn missing_bindings_and_unexpected_digests_are_distinct() {
+        let p = parse_named(
+            include_str!("../../../../validation/compose/compose.yaml"),
+            None,
+        )
+        .unwrap();
+        let pins: Value =
+            serde_json::from_str(include_str!("../../../engine/images.json")).unwrap();
+        let images = [
+            json!({"image":"hello-world","digest":"wrong"}),
+            json!({"image":"alpine","platform":"linux/amd64","tree":pins["alpine"]["tree"],
+                   "digest":format!("sha256:{}",pins["alpine"]["manifest"].as_str().unwrap())}),
+        ];
+        let result = p.plan(Some(&images)).unwrap();
+        assert_eq!(result["services"][0]["local"], "mismatch");
+        assert_eq!(result["services"][1]["local"], "unbound");
+    }
+    #[test]
+    fn no_silent_resource_fallback() {
+        let p = parse_named(
+            include_str!("../../../../validation/compose/counter.yaml"),
+            None,
+        )
+        .unwrap();
+        let result = p.plan(None).unwrap();
+        assert_eq!(result["start_order"], json!(["db", "web"]));
+        let text = result.to_string();
+        for key in [
+            "db.volumes",
+            "db.healthcheck",
+            "db.networks",
+            "web.ports",
+            "web.depends_on.db",
+        ] {
+            assert!(text.contains(key), "{key}");
+        }
+    }
+}
