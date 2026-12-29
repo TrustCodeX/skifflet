@@ -80,7 +80,49 @@ def check_index(raw, pin):
     )
 
 
-def source(name, cache, resolve=False, admission=None):
+MANIFEST = OCI + "manifest.v1+json"
+INDEX = OCI + "index.v1+json"
+DOCKER = {
+    "manifest.v1+json": "application/vnd.docker.distribution.manifest.v2+json",
+    "config.v1+json": "application/vnd.docker.container.image.v1+json",
+    "layer.v1.tar+gzip": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+}
+LIST = "application/vnd.docker.distribution.manifest.list.v2+json"
+
+
+def select(raw, expected=None):
+    doc = json.loads(raw)
+    require(doc["schemaVersion"] == 2, "unsupported registry schema")
+    if doc["mediaType"] in (INDEX, LIST):
+        require(expected is None, "platform manifest required")
+        matches = [
+            d
+            for d in doc["manifests"]
+            if d.get("platform") == {"os": "linux", "architecture": "amd64"}
+        ]
+        require(len(matches) == 1, "ambiguous or missing platform")
+        desc = matches[0]
+    else:
+        desc = {
+            "mediaType": doc["mediaType"],
+            "digest": "sha256:" + digest(raw),
+            "size": len(raw),
+        }
+    require(
+        desc["mediaType"] in (MANIFEST, DOCKER["manifest.v1+json"])
+        and re.fullmatch("sha256:[0-9a-f]{64}", desc["digest"])
+        and 0 < desc["size"] <= 65536
+        and (expected is None or desc["digest"] == expected),
+        "invalid platform descriptor",
+    )
+    return {
+        "manifest": desc["digest"][7:],
+        "size": desc["size"],
+        "media": desc["mediaType"],
+    }
+
+
+def source(name, cache, resolve=False, admission=None, *, public=None):
     hub = admission["hub"] if resolve and admission else None
     if hub:
         require(
@@ -89,6 +131,16 @@ def source(name, cache, resolve=False, admission=None):
             "invalid registry name",
         )
     repo = "library/" + (hub["repository"] if hub else name)
+    if public is not None:
+        match = re.fullmatch(
+            r"([a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9._-]*)(?::([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})|@(sha256:[0-9a-f]{64}))",
+            name,
+        )
+        require(
+            match is not None and len(name) <= 400 and not cache and not resolve,
+            "invalid public reference",
+        )
+        repo, tag, pinned = match.groups()
     token = None
 
     def auth():
@@ -100,6 +152,18 @@ def source(name, cache, resolve=False, admission=None):
             ]
         return "Bearer " + token
 
+    if public is not None:
+        raw = get(
+            "https://registry-1.docker.io/v2/" + repo + "/manifests/" + (tag or pinned),
+            {
+                "Authorization": auth(),
+                "Accept": ", ".join(
+                    [INDEX, LIST, MANIFEST, DOCKER["manifest.v1+json"]]
+                ),
+            },
+            262144,
+        )
+        public.update(select(raw, pinned), response=raw.decode("utf-8"), source=name)
     if resolve:
         require(cache is None, "tag refresh requires registry access")
         pin = admission or PINS[name]
@@ -116,16 +180,27 @@ def source(name, cache, resolve=False, admission=None):
             out.write(raw)
 
     def read(desc, kind):
+        if kind == "config.v1+json":
+            require(0 < desc["size"] <= 65536, "config budget")
         key = desc["digest"].removeprefix("sha256:")
         require(
-            desc["mediaType"] == OCI + kind
+            (
+                desc["mediaType"] == OCI + kind
+                or (public is not None and desc["mediaType"] == DOCKER[kind])
+            )
             and len(key) == 64
             and all(c in "0123456789abcdef" for c in key)
             and desc["digest"] == "sha256:" + key
             and 0 < desc["size"] <= (21 if name in SERVERS else 5) << 20,
             "unexpected descriptor",
         )
-        if cache:
+        if (
+            public is not None
+            and kind == "manifest.v1+json"
+            and digest(public["response"].encode()) == key
+        ):
+            data = public["response"].encode()
+        elif cache:
             with (cache / key).open("rb") as f:
                 data = f.read(desc["size"] + 1)
         else:
@@ -137,7 +212,7 @@ def source(name, cache, resolve=False, admission=None):
             )
             data = get(
                 url + desc["digest"],
-                {"Authorization": auth(), "Accept": OCI + kind},
+                {"Authorization": auth(), "Accept": desc["mediaType"]},
                 desc["size"],
                 blob,
             )
@@ -157,7 +232,7 @@ def image(name, pin, read):
     manifest = json.loads(
         read(
             {
-                "mediaType": OCI + "manifest.v1+json",
+                "mediaType": pin.get("media", MANIFEST),
                 "digest": "sha256:" + pin["manifest"],
                 "size": pin["size"],
             },
@@ -166,7 +241,7 @@ def image(name, pin, read):
     )
     require(
         manifest["schemaVersion"] == 2
-        and manifest["mediaType"] == OCI + "manifest.v1+json",
+        and manifest["mediaType"] == pin.get("media", MANIFEST),
         "manifest",
     )
     config = json.loads(read(manifest["config"], "config.v1+json"))
@@ -432,7 +507,12 @@ def worker(name, offline, mode):
         and not os.getgroups(),
         "worker credentials",
     )
-    if generic(name):
+    if mode == "public":
+        require(offline is None, "offline deployment")
+        pin = {}
+        read = source(name, None, public=pin)
+        name = "oci@sha256:" + pin["manifest"]
+    elif generic(name):
         policy = json.loads(Path(__file__).with_name("oci.json").read_bytes())
         pin = policy[name]
         require(
@@ -442,9 +522,10 @@ def worker(name, offline, mode):
         )
     else:
         pin = PINS[name]
-    read = source(
-        name, offline, mode in ("tag", "refresh"), pin if generic(name) else None
-    )
+    if mode != "public":
+        read = source(
+            name, offline, mode in ("tag", "refresh"), pin if generic(name) else None
+        )
     if mode == "refresh":
         return
 
@@ -458,14 +539,28 @@ def worker(name, offline, mode):
     root = Path("rootfs")
     root.mkdir()
     unpack(archive, root, oci=generic(name))
-    require(tree(root) == pin["tree"], "normalized root mismatch")
+    if mode == "public":
+        with Path("index.json").open("x") as out:
+            json.dump(
+                {
+                    "source": pin["source"],
+                    "response": pin["response"],
+                    "tree": tree(root),
+                },
+                out,
+                ensure_ascii=False,
+            )
+    else:
+        require(tree(root) == pin["tree"], "normalized root mismatch")
 
 
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("output", nargs="?", type=Path)
     args.add_argument("--worker")
-    args.add_argument("--mode", choices=("pin", "tag", "refresh"), default="pin")
+    args.add_argument(
+        "--mode", choices=("pin", "tag", "refresh", "public"), default="pin"
+    )
     args.add_argument("--offline", type=Path, help="read blobs named by bare SHA-256")
     options = args.parse_args()
     if options.worker:
