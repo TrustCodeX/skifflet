@@ -5,8 +5,8 @@ use std::os::unix::fs::{lchown, PermissionsExt};
 use std::process::{Child, Command, Stdio};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v090/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v090/blobs";
+const WORKER: &str = "/opt/skifflet-v0100/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v0100/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
     if let Some(e) = hub::by_key(name) {
@@ -57,7 +57,12 @@ fn blob(path: &Path, key: &str, size: u64) -> Result<Vec<u8>> {
     ensure!(
         key.len() == 64
             && key.bytes().all(|b| b.is_ascii_hexdigit())
-            && (1..=21 << 20).contains(&size)
+            && (1..=if hub::policy().is_some() {
+                128 << 20
+            } else {
+                21 << 20
+            })
+                .contains(&size)
     );
     let file = path.join(key);
     let m = file.symlink_metadata()?;
@@ -139,6 +144,14 @@ fn content(path: &Path, pin: &str, size: u64, index: bool) -> Result<Value> {
     // worker checks the diff ID. The controller independently checks the final tree.
     let layers = manifest["layers"].as_array().context("layers")?;
     ensure!((1..=8).contains(&layers.len()));
+    if hub::policy().is_some() {
+        let mut remaining = 128u64 << 20;
+        for layer in layers {
+            remaining = remaining
+                .checked_sub(layer["size"].as_u64().context("layer size")?)
+                .context("compressed budget")?;
+        }
+    }
     for desc in std::iter::once(&manifest["config"]).chain(layers) {
         let key = desc["digest"]
             .as_str()
@@ -263,7 +276,12 @@ fn seal(path: &Path, depth: usize, budget: &mut usize) -> Result<()> {
 
 fn commit(job: &Job, name: &str) -> Result<()> {
     let stage = &job.stage;
-    seal(stage, 0, &mut 1040)?;
+    let mut budget = if hub::policy().is_some() {
+        16384 + 16
+    } else {
+        1040
+    };
+    seal(stage, 0, &mut budget)?;
     if hub::policy().is_some() {
         return publish_public(stage, name, job.refresh);
     }
@@ -491,7 +509,13 @@ impl Pulls {
         }
         // Only the reviewed alias and a fixed mode reach the worker.
         ensure!(
-            engine::fs2_available()? > (1 << 30) + (64 << 20),
+            engine::fs2_available()?
+                > (1 << 30)
+                    + if hub::policy().is_some() {
+                        640 << 20
+                    } else {
+                        64 << 20
+                    },
             "low disk space"
         );
         let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?

@@ -18,6 +18,9 @@ from pathlib import Path, PurePosixPath
 PINS = json.loads(Path(__file__).with_name("images.json").read_text())
 OCI = "application/vnd.oci.image."
 MAX_BYTES = 16 << 20
+APP_PACKED = 128 << 20
+APP_EXPANDED = 384 << 20
+APP_ENTRIES = 16384
 SERVERS = ("nginx", "redis")
 
 
@@ -182,6 +185,9 @@ def source(name, cache, resolve=False, admission=None, *, public=None):
     def read(desc, kind):
         if kind == "config.v1+json":
             require(0 < desc["size"] <= 65536, "config budget")
+        limit = (
+            APP_PACKED if public is not None else (21 if name in SERVERS else 5) << 20
+        )
         key = desc["digest"].removeprefix("sha256:")
         require(
             (
@@ -191,7 +197,8 @@ def source(name, cache, resolve=False, admission=None, *, public=None):
             and len(key) == 64
             and all(c in "0123456789abcdef" for c in key)
             and desc["digest"] == "sha256:" + key
-            and 0 < desc["size"] <= (21 if name in SERVERS else 5) << 20,
+            and type(desc["size"]) is int
+            and 0 < desc["size"] <= limit,
             "unexpected descriptor",
         )
         if (
@@ -267,11 +274,14 @@ def image(name, pin, read):
     else:
         require(config["config"] == defaults, "image defaults")
     layers = manifest["layers"]
+    public = "media" in pin and generic(name)
     require(
-        1 <= len(layers) <= 4 and sum(d["size"] for d in layers) <= 10 << 20,
+        1 <= len(layers) <= (8 if public else 4)
+        and all(type(d["size"]) is int and d["size"] > 0 for d in layers)
+        and sum(d["size"] for d in layers) <= (APP_PACKED if public else 10 << 20),
         "layer budget",
     )
-    remaining = MAX_BYTES
+    remaining = APP_EXPANDED if public else MAX_BYTES
     archives = []
     for layer in layers:
         packed = read(layer, "layer.v1.tar+gzip")
@@ -301,7 +311,7 @@ def link_target(path, target):
     return os.path.relpath("/" + "/".join(parts), "/" + str(path.parent))
 
 
-def apply_layer(entries, data, remaining, *, final_aliases=False):
+def apply_layer(entries, data, remaining, *, final_aliases=False, application=False):
     # Work entirely in the virtual tree. No path from a tar is followed on disk.
     updates = {}
     seen = set()
@@ -309,12 +319,27 @@ def apply_layer(entries, data, remaining, *, final_aliases=False):
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
         for member in archive:
             path = PurePosixPath(member.name)
-            if final_aliases and member.name in (".", "./") and member.isdir():
+            if application:
+                # tarfile has already applied these two fields. Validate the
+                # resulting names and never materialize archive ownership.
+                require(
+                    set(member.pax_headers) <= {"path", "linkpath"},
+                    "unsupported PAX metadata",
+                )
+                member.pax_headers = {}
+                if member.isdir():
+                    member.mode &= ~0o2000
+            if (
+                (application or final_aliases)
+                and member.name in (".", "./")
+                and member.isdir()
+            ):
                 continue
             # Some static multicall archives use hundreds of hard links.
             # Normalize only final-layer aliases of an earlier regular file
             # in the same layer. Never ask the host to resolve a tar link.
-            if final_aliases and member.islnk():
+            copy_from = None
+            if (application or final_aliases) and member.islnk():
                 target = PurePosixPath(member.linkname)
                 require(
                     target in updates
@@ -323,8 +348,15 @@ def apply_layer(entries, data, remaining, *, final_aliases=False):
                     and not member.mode & 0o6000,
                     "unsupported hard link",
                 )
-                member.type = tarfile.SYMTYPE
-                member.linkname = "/" + str(target)
+                if application:
+                    # Keep the bytes even if a later layer deletes the target.
+                    # Charge each materialized copy against the root budget.
+                    copy_from = updates[target]
+                    member.type = tarfile.REGTYPE
+                    member.mode = copy_from[0].mode
+                else:
+                    member.type = tarfile.SYMTYPE
+                    member.linkname = "/" + str(target)
             require(
                 0 < len(path.parts) <= 32
                 and not path.is_absolute()
@@ -356,7 +388,9 @@ def apply_layer(entries, data, remaining, *, final_aliases=False):
                 masks.append((path.parent if opaque else path.parent / target, opaque))
             else:
                 payload = None
-                if member.isfile():
+                if copy_from is not None:
+                    payload = copy_from[1]
+                elif member.isfile():
                     payload = archive.extractfile(member).read()
                 elif member.issym():
                     payload = link_target(path, member.linkname)
@@ -442,7 +476,7 @@ def server_files(name, layers, filesystem, read):
     return files
 
 
-def unpack(archives, root, *, oci=False):
+def unpack(archives, root, *, oci=False, application=False):
     if isinstance(archives, dict):
         for mount in ("dev", "proc", "tmp"):
             (root / mount).mkdir()
@@ -457,10 +491,25 @@ def unpack(archives, root, *, oci=False):
                 folder.chmod(0o555)
         return
     entries = {}
-    remaining = 1024
+    remaining = APP_ENTRIES if application else 1024
     for index, data in enumerate(archives):
         remaining = apply_layer(
-            entries, data, remaining, final_aliases=oci and index + 1 == len(archives)
+            entries,
+            data,
+            remaining,
+            application=application,
+            final_aliases=oci and index + 1 == len(archives),
+        )
+    if application:
+        require(
+            sum(len(payload) for m, payload in entries.values() if m.isfile())
+            <= APP_EXPANDED,
+            "materialized root budget",
+        )
+        require(
+            len(set(entries) | {PurePosixPath(m) for m in ("dev", "proc", "tmp")})
+            <= APP_ENTRIES,
+            "root entries",
         )
     for mount in ("dev", "proc", "tmp"):
         key = PurePosixPath(mount)
@@ -538,7 +587,7 @@ def worker(name, offline, mode):
     archive = image(name, pin, save)
     root = Path("rootfs")
     root.mkdir()
-    unpack(archive, root, oci=generic(name))
+    unpack(archive, root, oci=generic(name), application=mode == "public")
     if mode == "public":
         with Path("index.json").open("x") as out:
             json.dump(

@@ -35,6 +35,41 @@ class Preparation(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.apply_layer({}, archive("file"), 10)
 
+    def test_application_links_are_charged_as_copies(self):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w") as tar:
+            folder = tarfile.TarInfo("data")
+            folder.type = tarfile.DIRTYPE
+            folder.mode = 0o2755
+            tar.addfile(folder)
+            file = tarfile.TarInfo("data/café")
+            file.size = 3
+            tar.addfile(file, io.BytesIO(b"abc"))
+            link = tarfile.TarInfo("copy")
+            link.type = tarfile.LNKTYPE
+            link.linkname = file.name
+            tar.addfile(link)
+        entries = {}
+        p.apply_layer(entries, data.getvalue(), 4, application=True)
+        self.assertEqual(entries[PurePosixPath("data")][0].mode, 0o755)
+        self.assertEqual(entries[PurePosixPath("copy")][1], b"abc")
+        with (
+            patch.object(p, "APP_EXPANDED", 5),
+            tempfile.TemporaryDirectory() as d,
+            self.assertRaisesRegex(ValueError, "materialized root budget"),
+        ):
+            p.unpack([data.getvalue()], Path(d), application=True)
+
+    def test_pax_fields_do_not_authorize_escaping_paths(self):
+        for metadata in ({"path": "../outside"}, {"SCHILY.xattr.user.foo": "x"}):
+            data = io.BytesIO()
+            with tarfile.open(fileobj=data, mode="w") as tar:
+                file = tarfile.TarInfo("safe")
+                file.pax_headers = metadata
+                tar.addfile(file)
+            with self.assertRaises(ValueError):
+                p.apply_layer({}, data.getvalue(), 4, application=True)
+
     def test_server_projection_requires_exact_diff_and_complete_files(self):
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w"):
