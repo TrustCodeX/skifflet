@@ -58,6 +58,7 @@ would change the decision. The first record establishes the process.
 | [0050](0050-oci-compose.md) | Can Compose run verified OCI applications with project DNS and explicit loopback publication? | Proposed |
 | [0051](0051-stateful-compose.md) | How can OCI Compose preserve data, gate startup on health and bound replacements? | Proposed |
 | [0052](0052-compose-storage.md) | How do multiple volumes, a read-only bind and writable state behave across retries and recreation? | Proposed |
+| [0053](0053-compose-configuration.md) | How do public settings, file secrets, numeric users and executable probes interact in Compose? | Proposed |
 
 ## Product architecture after the limited alpha
 
