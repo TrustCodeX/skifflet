@@ -3,6 +3,18 @@ use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+pub fn cpu(s: &str) -> Result<u16> {
+    let (whole, fraction) = s.split_once('.').unwrap_or((s, ""));
+    ensure!(
+        matches!(whole, "0" | "1")
+            && fraction.len() <= 3
+            && fraction.bytes().all(|b| b.is_ascii_digit())
+            && !s.ends_with('.'),
+        "invalid CPU decimal"
+    );
+    Ok(whole.parse::<u16>()? * 1000 + format!("{fraction:0<3}").parse::<u16>()?)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Launch {

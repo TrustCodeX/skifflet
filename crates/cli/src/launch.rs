@@ -1,18 +1,7 @@
 use anyhow::{bail, ensure, Context, Result};
 use skifflet_client::Launch;
 
-fn cpu(s: &str) -> Result<u16> {
-    let (whole, fraction) = s.split_once('.').unwrap_or((s, ""));
-    ensure!(
-        matches!(whole, "0" | "1")
-            && fraction.len() <= 3
-            && fraction.bytes().all(|b| b.is_ascii_digit())
-            && !s.ends_with('.'),
-        "invalid CPU decimal"
-    );
-    Ok(whole.parse::<u16>()? * 1000 + format!("{fraction:0<3}").parse::<u16>()?)
-}
-
+use skifflet_client::cpu;
 // Options are parsed only before the image. Everything after it remains
 // literal argv or the existing explicit request-key form.
 pub fn parse(args: &mut Vec<String>) -> Result<Launch> {

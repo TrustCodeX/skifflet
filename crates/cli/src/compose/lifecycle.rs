@@ -25,16 +25,15 @@ pub fn execute(model: Project, cmd: &[&str], json: bool) -> Result<()> {
         },
         ["ps"] => ComposeAction::Ps {},
         ["logs"] => ComposeAction::Logs { service: None },
-        ["logs", name @ ("web" | "db" | "redis" | "nginx")] => ComposeAction::Logs {
+        ["logs", name] if model.services.contains_key(*name) => ComposeAction::Logs {
             service: Some(name.to_string()),
         },
         _ => bail!("unsupported Compose operation or option"),
     };
     let project = serde_json::to_value(model)?;
-    ensure!(
-        project == skifflet_client::counter() || skifflet_client::settings(&project).is_some(),
-        "execution requires a reviewed project from validation/v050 or validation/v060"
-    );
+    if project != skifflet_client::counter() && skifflet_client::settings(&project).is_none() {
+        skifflet_client::OciProject::parse(&project)?;
+    }
     let logs = matches!(action, ComposeAction::Logs { .. });
     let op = Operation::Compose { project, action };
     let mut client = Client::local();
@@ -80,6 +79,22 @@ pub fn execute(model: Project, cmd: &[&str], json: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn named_internal_network_and_loopback_mapping() {
+        let file=format!("name: demo\nnetworks:\n  bus: {{internal: true}}\nservices:\n  proxy:\n    image: demo@sha256:{}\n    networks: [bus]\n    read_only: true\n    pull_policy: never\n    ports: ['127.0.0.1:18080:8888']\n    mem_limit: 96m\n    cpus: '0.25'\n    pids_limit: 16\n","a".repeat(64));
+        let model = serde_json::to_value(parse_named(&file, None).unwrap()).unwrap();
+        let parsed = skifflet_client::OciProject::parse(&model).unwrap();
+        assert_eq!(parsed.network, "demo_bus");
+        assert_eq!(parsed.jobs[0].options.cpu_millis, 250);
+        assert_eq!(parsed.jobs[0].options.target().unwrap(), Some(8888));
+        for bad in [
+            file.replace("[bus]", "[public]"),
+            file.replace("internal: true", "external: true"),
+            file.replace("96m", "512m"),
+        ] {
+            assert!(parse_named(&bad, None).is_err());
+        }
+    }
     #[test]
     fn reviewed_servers_only() {
         let yaml = include_str!("../../../../validation/v060/compose.yaml");

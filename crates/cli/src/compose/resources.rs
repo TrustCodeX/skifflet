@@ -132,7 +132,47 @@ fn mount(v: &Value) -> Result<Value> {
 
 pub(super) fn service_fields(v: &Value) -> Result<Map<String, Value>> {
     let mut out = Map::new();
-    if let Some(mode) = v.get("network_mode") {
+    for k in ["mem_limit", "cpus", "pids_limit"] {
+        if let Some(val) = v.get(k) {
+            match k {
+                "pids_limit" => ensure!(
+                    val.as_u64().is_some_and(|n| (4..=64).contains(&n)),
+                    "invalid pids_limit"
+                ),
+                "cpus" => ensure!(
+                    (10..=1000).contains(&skifflet_client::cpu(
+                        val.as_str().context("quote the CPU decimal")?
+                    )?),
+                    "invalid cpus"
+                ),
+                _ => ensure!(
+                    val.as_str()
+                        .and_then(|s| s.strip_suffix(['m', 'M']))
+                        .and_then(|s| s.parse::<u16>().ok())
+                        .is_some_and(|n| (16..=256).contains(&n)),
+                    "invalid mem_limit"
+                ),
+            }
+            out.insert(k.into(), val.clone());
+        }
+    }
+    if let Some(networks) = v.get("networks") {
+        ensure!(
+            v.get("network_mode").is_none(),
+            "network_mode conflicts with networks"
+        );
+        let name = match networks {
+            Value::Array(a) if a.len() == 1 => a[0].as_str(),
+            Value::Object(m) if m.len() == 1 => m
+                .iter()
+                .find(|(_, v)| v.is_null() || **v == json!({}))
+                .map(|(k, _)| k.as_str()),
+            _ => None,
+        }
+        .filter(|n| name_ok(n))
+        .context("expected one named network")?;
+        out.insert("networks".into(), json!({(name):null}));
+    } else if let Some(mode) = v.get("network_mode") {
         ensure!(
             mode == "none",
             "only network_mode none or the default network is supported"
@@ -229,10 +269,32 @@ pub(super) fn project_fields(
     doc: &Value,
 ) -> Result<Map<String, Value>> {
     let mut out = Map::new();
-    if services
+    let links = services
         .values()
-        .any(|s| s.resources.contains_key("networks"))
-    {
+        .filter_map(|s| s.resources.get("networks"))
+        .collect::<Vec<_>>();
+    if let Some(nets) = doc.get("networks") {
+        let map = nets
+            .as_object()
+            .filter(|m| m.len() == 1)
+            .context("expected one network declaration")?;
+        let (key, definition) = map.iter().next().unwrap();
+        ensure!(
+            name_ok(key)
+                && (*definition == json!({"internal":true})
+                    || *definition == json!({"internal":true,"driver":"bridge"})),
+            "expected an internal bridge"
+        );
+        ensure!(
+            !links.is_empty() && links.iter().all(|m| m.get(key).is_some()),
+            "network not declared or unused"
+        );
+        out.insert("networks".into(),json!({(key):{"name":format!("{name}_{key}"),"ipam":{},"driver":"bridge","internal":true}}));
+    } else if !links.is_empty() {
+        ensure!(
+            links.iter().all(|m| m.get("default").is_some()),
+            "undeclared network"
+        );
         out.insert(
             "networks".into(),
             json!({"default":{"name":format!("{name}_default"),"ipam":{}}}),
