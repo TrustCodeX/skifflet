@@ -37,6 +37,7 @@ would change the decision. The first record establishes the process.
 | [0029](0029-compose-project-lifecycle.md) | How should the controller reconcile project operations, dependencies and replicas? | Proposed |
 | [0030](0030-docker-engine-api.md) | How could the original Compose client use an optional local Engine API adapter? | Proposed |
 | [0031](0031-linux-alpha-package.md) | How should the limited alpha install and retain state on Debian and Ubuntu? | Proposed |
+| [0032](0032-pacoca-live-provisioning.md) | How does a Paçoca Live guest recover engine state across fresh installations? | Proposed |
 
 ## Docker Compose interoperability
 
