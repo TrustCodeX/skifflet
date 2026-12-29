@@ -27,6 +27,8 @@ pub struct Intent {
     pub boot: String,
     pub profile: String,
     pub fixture: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<profile::Attachment>,
     config_digest: String,
     revision: String,
     schema: u8,
@@ -45,7 +47,7 @@ impl Intent {
             ("STAGE1_FIXTURE", &self.fixture),
         ]
     }
-    fn new(name: &str, mode: &str) -> Result<Self> {
+    fn new(name: &str, mode: &str, storage: Option<profile::Attachment>) -> Result<Self> {
         let mut i = Self {
             id: uuid()?,
             instance: uuid()?,
@@ -53,6 +55,7 @@ impl Intent {
             boot: boot()?,
             profile: mode.into(),
             fixture: String::new(),
+            storage,
             config_digest: String::new(),
             revision: profile::revision(mode)?,
             schema: 1,
@@ -328,6 +331,7 @@ impl Engine {
                 }
                 checkpoint("cleanup")?;
                 ensure!(fs::read_dir(d.join("runtime"))?.next().is_none());
+                i.discard_root()?;
                 p.clean = true;
             }
         } else if i.boot != self.boot {
@@ -452,13 +456,16 @@ impl Engine {
     // The preview embeds this controller. The historical binaries have no rmi.
     #[allow(dead_code)]
     pub fn image_in_use(&self, revision: &str) -> Result<bool> {
+        self.referenced(|i| i.revision == revision)
+    }
+    pub(super) fn referenced(&self, matches: impl Fn(&Intent) -> bool) -> Result<bool> {
         let mut q = self.db.prepare("SELECT id,resolved FROM attempts")?;
         for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))? {
             let (id, resolved) = row?;
             let (i, p) = self
                 .load(&id)?
                 .ok_or_else(|| anyhow::anyhow!("missing attempt"))?;
-            if i.revision == revision && (!resolved || !p.clean) {
+            if matches(&i) && (!resolved || !p.clean) {
                 return Ok(true);
             }
         }
@@ -580,7 +587,8 @@ impl Engine {
             if let Some(refusal) = profile::refusal(mode)? {
                 return Ok(refusal);
             }
-            let i = Intent::new(&name, mode)?;
+            let storage = profile::attachment(self, &args[6..])?;
+            let i = Intent::new(&name, mode, storage)?;
             (
                 i,
                 Progress {

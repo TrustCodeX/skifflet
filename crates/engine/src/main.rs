@@ -8,6 +8,7 @@ mod host;
 #[path = "../../../experiments/stage1/src/main.rs"]
 mod launcher;
 mod profile;
+mod storage;
 mod store;
 mod volume;
 
@@ -79,6 +80,7 @@ fn session() -> Result<api::Session> {
             "info",
             "images",
             "volumes",
+            "storagejobs",
             "volumecreate",
             "volumeinspect",
             "volumeremove",
@@ -153,7 +155,11 @@ fn dispatch(
             ];
             args.extend(command);
             // A committed receipt is replayable even after the image has been retired.
-            return e.handle_checked(&args, || Ok(!tagged || store::bound_tag(name)?.is_some()));
+            return e.handle_checked(&args, || {
+                let command = args[6..].iter().map(String::as_str).collect::<Vec<_>>();
+                Ok((!tagged || store::bound_tag(name)?.is_some())
+                    && storage::available(e, &command)?)
+            });
         }
         Inspect { invocation } => vec!["inspect".into(), invocation],
         Wait { invocation } => vec!["wait".into(), invocation],

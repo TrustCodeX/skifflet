@@ -13,7 +13,13 @@ fn qualification() -> bool {
 pub fn refusal(_: &str) -> Result<Option<Value>> {
     Ok(None)
 }
+// Historical profiles have no storage attachments.
+pub type Attachment = ();
+pub fn attachment(_: &crate::engine::Engine, _: &[&str]) -> Result<Option<Attachment>> {
+    Ok(None)
+}
 impl Intent {
+    pub fn discard_root(&self) -> Result<()> { Ok(()) }
     pub fn describe_main(&self, _: &mut Value) {}
     pub fn source(&self) -> PathBuf {
         Path::new(BIN).with_file_name(if self.profile == "term" {

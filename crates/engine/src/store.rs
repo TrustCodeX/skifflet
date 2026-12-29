@@ -110,7 +110,7 @@ fn verified_manifest(path: &Path, name: &str) -> Result<Value> {
 
 fn validate(path: &Path, name: &str) -> Result<String> {
     verified_manifest(path, name)?;
-    profile::verify(&path.join("rootfs"), name, None, false)
+    profile::verify(&path.join("rootfs"), name)
 }
 
 pub fn inspect(reference: &str, engine: &engine::Engine) -> Result<Value> {
@@ -127,7 +127,7 @@ pub fn inspect(reference: &str, engine: &engine::Engine) -> Result<Value> {
     if reference == tag(name)? && binding.is_none() {
         return Ok(missing());
     }
-    let tree = profile::verify(&dir.join("rootfs"), name, None, false)?;
+    let tree = profile::verify(&dir.join("rootfs"), name)?;
     let revision = profile::revision(name)?;
     let config = &manifest["config"];
     let key = config["digest"]

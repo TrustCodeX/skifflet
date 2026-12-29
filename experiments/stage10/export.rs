@@ -69,6 +69,7 @@ mod tests {
         e.db.execute_batch(SQL)?;
         let mut cursor = Cursor::new()?;
         let mut i = Intent {
+            storage: None,
             id: "a".repeat(32),
             instance: "b".repeat(32),
             boot: "one".into(),
