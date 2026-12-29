@@ -1,4 +1,5 @@
 mod compose;
+mod foreground;
 use anyhow::{bail, Result};
 use skifflet_client::{Client, Operation::*};
 use std::{
@@ -15,6 +16,7 @@ skifflet compose [-p PROJECT] -f FILE impact TARGET [--from CONSUMER]
 skifflet volume ls | volume (create|inspect) NAME | volume rm NAME --id ID
 skifflet image inspect IMAGE
 skifflet pull IMAGE | rmi IMAGE
+skifflet run IMAGE COMMAND [ARG ...]
 skifflet run IMAGE --request KEY
 skifflet run oci@sha256:DIGEST --request KEY [-- ARG ...]
 skifflet run alpine --request KEY -- (id -u | sleep 8)
@@ -30,6 +32,16 @@ Append --json for machine output. Linux amd64 lab only.";
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
+    // Everything after the foreground image is literal argv, including --json.
+    if let [op, image, first, ..] = args.as_slice() {
+        if op == "run"
+            && first != "--request"
+            && !image.starts_with('-')
+            && !first.starts_with("--")
+        {
+            std::process::exit(foreground::run(image, &args[2..])?);
+        }
+    }
     let json = args.last().is_some_and(|a| a == "--json");
     if json {
         args.pop();
