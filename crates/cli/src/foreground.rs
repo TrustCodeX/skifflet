@@ -50,7 +50,7 @@ pub fn run(image: &str, args: &[String], terminal: bool) -> Result<i32> {
         info["image"]
             .as_str()
             .is_some_and(|s| s.starts_with("oci@sha256:")),
-        "pull a reviewed OCI image first"
+        "pull an admitted OCI image first"
     );
     let request = key()?;
     let mut owner = terminal

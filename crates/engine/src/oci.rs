@@ -59,7 +59,7 @@ pub fn hex(s: &str) -> bool {
         && s.bytes()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
-fn literal(s: &str) -> bool {
+pub fn literal(s: &str) -> bool {
     s.len() <= 256 && !s.chars().any(char::is_control)
 }
 fn policy(bytes: &[u8]) -> Result<Admissions> {
@@ -220,9 +220,12 @@ impl Admission {
         }
     }
     pub fn shell(&self) -> bool {
-        self.shell
+        hub::policy().map_or(self.shell, |p| p.allow_terminal)
     }
     pub fn permits(&self, args: &[&str]) -> bool {
+        if let Some(p) = hub::policy() {
+            return p.permits(args);
+        }
         self.commands.iter().any(|cmd| cmd == args)
     }
     pub fn validate(&self, root: &Path, metadata: &Value) -> Result<()> {

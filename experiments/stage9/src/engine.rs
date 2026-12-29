@@ -689,7 +689,17 @@ impl Engine {
                 if oci::find(mode).is_some() {
                     ensure!(i.storage.is_none());
                     i.terminal = (a[0] == "terminal").then(|| key.to_owned());
-                    i.process = Some(store::process(mode, &a[6..], i.terminal.is_some())?);
+                    let process = match store::process(mode, &a[6..], i.terminal.is_some()) {
+                        Ok(p) => p,
+                        Err(err) if hub::policy().is_some() => {
+                            eprintln!("public process validation failed: {err:#}");
+                            return Ok(
+                                json!({"outcome":"rejected","reason":"cannot verify image or command"}),
+                            );
+                        }
+                        Err(err) => return Err(err),
+                    };
+                    i.process = Some(process);
                 }
                 lease = match self.network.reserve(&mut i) {
                     Ok(lease) => lease,

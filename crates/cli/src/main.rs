@@ -18,7 +18,7 @@ skifflet volume ls | volume (create|inspect) NAME | volume rm NAME --id ID
 skifflet image inspect IMAGE
 skifflet pull IMAGE | rmi IMAGE
 skifflet run -it IMAGE sh (Ctrl-] aborts)
-skifflet run IMAGE COMMAND [ARG ...]
+skifflet run IMAGE [COMMAND [ARG ...]]
 skifflet run IMAGE --request KEY
 skifflet run oci@sha256:DIGEST --request KEY [-- ARG ...]
 skifflet run alpine --request KEY -- (id -u | sleep 8)
@@ -37,6 +37,11 @@ fn main() -> Result<()> {
     if let [op, flag, image, shell] = args.as_slice() {
         if op == "run" && flag == "-it" && shell == "sh" {
             std::process::exit(foreground::run(image, &[], true)?);
+        }
+    }
+    if let [op, image] = args.as_slice() {
+        if op == "run" && !image.starts_with('-') {
+            std::process::exit(foreground::run(image, &[], false)?);
         }
     }
     // Everything after the foreground image is literal argv, including --json.

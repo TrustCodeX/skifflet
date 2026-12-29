@@ -524,6 +524,8 @@ impl Intent {
             );
             if self.terminal.is_some() {
                 terminal::configure(&mut spec);
+            } else if hub::policy().is_some() {
+                terminal::command_syscalls(&mut spec);
             }
             return spec.to_string();
         }
