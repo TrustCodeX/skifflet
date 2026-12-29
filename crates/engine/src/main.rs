@@ -1,0 +1,239 @@
+//! Linux developer preview. Only systemd may enter a privileged process role.
+#[cfg(not(all(feature = "stage4", feature = "stage8")))]
+compile_error!("both cgroup limits and startup arbitration are mandatory");
+#[path = "../../../experiments/stage9/src/engine.rs"]
+mod engine;
+#[path = "../../../experiments/stage9/src/host.rs"]
+mod host;
+#[path = "../../../experiments/stage1/src/main.rs"]
+mod launcher;
+mod profile;
+
+use anyhow::{ensure, Context, Result};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use skifflet_client::{self as api, Operation};
+use std::{
+    env, fs,
+    os::unix::{
+        fs::MetadataExt,
+        net::{UnixListener, UnixStream},
+    },
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+
+const BIN: &str = "/opt/skifflet-v020/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v020";
+const CONTROLLER: &str = "/system.slice/skifflet-v020.service";
+const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
+
+fn token(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+fn digest(bytes: impl AsRef<[u8]>) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+fn boot() -> Result<String> {
+    Ok(fs::read_to_string("/proc/sys/kernel/random/boot_id")?
+        .trim()
+        .into())
+}
+fn private(path: &Path) -> Result<()> {
+    let stat = path.symlink_metadata()?;
+    ensure!(
+        stat.is_dir() && stat.uid() == 0 && stat.mode() & 0o077 == 0,
+        "private directory required"
+    );
+    Ok(())
+}
+
+fn session() -> Result<api::Session> {
+    let identity = Path::new(BASE).join("identity");
+    if !identity.try_exists()? {
+        ensure!(
+            !Path::new(BASE).join("ledger.db").try_exists()?,
+            "missing engine identity"
+        );
+        let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?
+            .trim()
+            .replace('-', "");
+        host::publish(Path::new(BASE), "identity", &id)?;
+    } else {
+        ensure!(
+            Path::new(BASE).join("ledger.db").is_file(),
+            "missing engine ledger"
+        );
+    }
+    let engine = fs::read_to_string(identity)?;
+    ensure!(token(&engine));
+    Ok(api::Session {
+        version: api::VERSION,
+        engine,
+        boot: boot()?,
+        scope: "root:reviewed-images".into(),
+        capabilities: [
+            "info", "images", "ps", "run", "inspect", "wait", "logs", "stop", "rm",
+        ]
+        .map(String::from)
+        .to_vec(),
+        max_request: api::MAX_REQUEST,
+        max_reply: api::MAX_REPLY,
+    })
+}
+
+fn dispatch(e: &engine::Engine, hello: &api::Session, op: Operation) -> Result<Value> {
+    use Operation::*;
+    let args = match op {
+        Info {} => {
+            return Ok(json!({"outcome":"ok","session":hello,"build":env!("CARGO_PKG_VERSION")}))
+        }
+        Images {} => return profile::inventory(),
+        Ps {} => vec!["ps".into()],
+        Run {
+            image,
+            request,
+            command,
+        } => {
+            if profile::resolve(
+                &image,
+                &command.iter().map(String::as_str).collect::<Vec<_>>(),
+            )
+            .is_none()
+            {
+                return Ok(json!({"outcome":"rejected","reason":"unreviewed image or command"}));
+            }
+            let revision = profile::revision(&image)?;
+            let mut args = vec![
+                "run".into(),
+                image,
+                "--revision".into(),
+                revision,
+                "--request".into(),
+                request,
+            ];
+            args.extend(command);
+            args
+        }
+        Inspect { invocation } => vec!["inspect".into(), invocation],
+        Wait { invocation } => vec!["wait".into(), invocation],
+        Logs { invocation } => vec!["logs".into(), invocation],
+        Stop {
+            invocation,
+            request,
+        } => vec!["stop".into(), invocation, "--request".into(), request],
+        Rm {
+            invocation,
+            request,
+        } => vec!["rm".into(), invocation, "--request".into(), request],
+    };
+    e.handle(&args)
+}
+
+fn negotiate(sock: &mut UnixStream, session: &api::Session) -> Result<Option<Operation>> {
+    let deadline = Instant::now() + Duration::from_millis(450);
+    let hello: api::Hello = api::receive(sock, api::MAX_REQUEST, deadline)?;
+    if !hello.versions.contains(&api::VERSION) {
+        return Ok(None);
+    }
+    api::send(sock, session, api::MAX_REPLY)?;
+    let request: api::Request = api::receive(sock, api::MAX_REQUEST, deadline)?;
+    ensure!(request.version == session.version, "version changed");
+    Ok(Some(request.operation))
+}
+
+fn exchange(sock: &mut UnixStream, session: &api::Session, e: &engine::Engine) -> Result<()> {
+    api::authenticate(sock)?;
+    let op = match negotiate(sock, session) {
+        Ok(Some(op)) => op,
+        Ok(None) => {
+            return api::send(
+                sock,
+                &json!({"outcome":"unsupported","versions":[api::VERSION]}),
+                api::MAX_REPLY,
+            )
+        }
+        Err(_) => {
+            return api::send(
+                sock,
+                &json!({"version":api::VERSION,"outcome":"rejected","reason":"invalid exchange"}),
+                api::MAX_REPLY,
+            )
+        }
+    };
+    // Once admission may have committed, a lost reply can never imply rejection.
+    let mut reply = dispatch(e, session, op).unwrap_or_else(|e| {
+        eprintln!("operation unavailable: {e:#}");
+        json!({"outcome":"unavailable","reason":"storage or observation unavailable"})
+    });
+    reply["version"] = json!(session.version);
+    api::send(sock, &reply, api::MAX_REPLY)
+}
+
+fn serve() -> Result<()> {
+    private(Path::new(BASE))?;
+    private(Path::new(api::SOCKET).parent().unwrap())?;
+    let lock = fs::File::create(Path::new(BASE).join("controller.lock"))?;
+    lock.try_lock()?;
+    let session = session()?;
+    let engine = engine::Engine::open()?;
+    if Path::new(api::SOCKET).try_exists()? {
+        fs::remove_file(api::SOCKET)?;
+    }
+    let socket = UnixListener::bind(api::SOCKET)?;
+    socket.set_nonblocking(true)?;
+    loop {
+        if let Err(err) = engine.tick() {
+            eprintln!("reconciliation: {err:#}");
+        }
+        match socket.accept() {
+            Ok((mut sock, _)) => {
+                let _ = exchange(&mut sock, &session, &engine);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(15))
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    ensure!(unsafe { libc::geteuid() } == 0);
+    unsafe {
+        libc::umask(0o077);
+    }
+    let mut args = env::args().skip(1);
+    let role = args.next().unwrap_or_default();
+    ensure!(args.next().is_none());
+    let cg = fs::read_to_string("/proc/self/cgroup")?;
+    if role == "controller" {
+        ensure!(cg.trim() == format!("0::{CONTROLLER}"));
+        return serve();
+    }
+    let id = env::var("STAGE1_ID")?;
+    ensure!(token(&id));
+    let dir = Path::new(BASE).join(&id);
+    private(&dir)?;
+    ensure!(env::current_dir()? == dir);
+    let spec: engine::Intent = serde_json::from_slice(&fs::read("intent")?)?;
+    ensure!(
+        spec.id == id
+            && spec.profile == env::var("STAGE1_CASE")?
+            && spec.fixture == env::var("STAGE1_FIXTURE")?
+    );
+    profile::image(&spec.profile)?;
+    ensure!(role == "cleanup" || spec.boot == boot()?);
+    let unit = format!("/skifflet.slice/{}", spec.unit());
+    let expected = match role.as_str() {
+        "" => format!("{unit}/launcher"),
+        "stop" | "post" => format!("{unit}/.control"),
+        "expire" => format!("/system.slice/s8d{id}.service"),
+        "cleanup" | "cancel" => CONTROLLER.into(),
+        _ => anyhow::bail!("invalid role"),
+    };
+    ensure!(cg.trim() == format!("0::{expected}"));
+    launcher::run_profile(BASE, profile::check_bundle, spec.executable())
+        .map_err(|e| anyhow::anyhow!("{e}"))
+}

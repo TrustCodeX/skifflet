@@ -10,6 +10,7 @@ compile_error!("stage 9 requires the stage 8 amd64 guard alone");
 mod catalog;
 mod engine;
 mod host;
+mod profile;
 #[path = "../../stage1/src/main.rs"]
 mod launcher;
 mod wire;

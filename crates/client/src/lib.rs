@@ -1,0 +1,205 @@
+//! Experimental Linux-only protocol. One negotiated operation per connection.
+use anyhow::{ensure, Result};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    io::{Read, Write},
+    os::{fd::AsRawFd, unix::net::UnixStream},
+    time::{Duration, Instant},
+};
+
+pub const SOCKET: &str = "/run/skifflet-v020/api.sock";
+pub const VERSION: [u16; 2] = [0, 2];
+pub const MAX_REQUEST: usize = 2048;
+pub const MAX_REPLY: usize = 65536;
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Hello {
+    pub versions: Vec<[u16; 2]>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Session {
+    pub version: [u16; 2],
+    pub engine: String,
+    pub boot: String,
+    pub capabilities: Vec<String>,
+    pub scope: String,
+    pub max_request: usize,
+    pub max_reply: usize,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub version: [u16; 2],
+    pub operation: Operation,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Operation {
+    Info {},
+    Images {},
+    Ps {},
+    Run {
+        image: String,
+        request: String,
+        #[serde(default)]
+        command: Vec<String>,
+    },
+    Inspect {
+        invocation: String,
+    },
+    Wait {
+        invocation: String,
+    },
+    Logs {
+        invocation: String,
+    },
+    Stop {
+        invocation: String,
+        request: String,
+    },
+    Rm {
+        invocation: String,
+        request: String,
+    },
+}
+
+pub fn authenticate(socket: &UnixStream) -> Result<()> {
+    let mut peer = libc::ucred {
+        pid: 0,
+        uid: !0,
+        gid: !0,
+    };
+    let mut size = std::mem::size_of_val(&peer) as libc::socklen_t;
+    // SO_PEERCRED returns the kernel credentials at connection time.
+    let status = unsafe {
+        libc::getsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut peer as *mut libc::ucred).cast(),
+            &mut size,
+        )
+    };
+    ensure!(
+        status == 0 && size as usize == std::mem::size_of_val(&peer) && peer.uid == 0,
+        "unexpected peer"
+    );
+    Ok(())
+}
+
+pub fn send(socket: &mut UnixStream, msg: &impl Serialize, limit: usize) -> Result<()> {
+    let data = serde_json::to_vec(msg)?;
+    ensure!(data.len() <= limit, "oversized frame");
+    socket.set_write_timeout(Some(Duration::from_millis(300)))?;
+    socket.write_all(&(data.len() as u32).to_be_bytes())?;
+    socket.write_all(&data)?;
+    Ok(())
+}
+
+pub fn receive<T: DeserializeOwned>(
+    socket: &mut UnixStream,
+    limit: usize,
+    deadline: Instant,
+) -> Result<T> {
+    let mut buf = vec![0; 4];
+    for body in [false, true] {
+        if body {
+            let size = u32::from_be_bytes(buf[..].try_into()?) as usize;
+            ensure!((1..=limit).contains(&size), "invalid frame size");
+            buf.resize(size, 0);
+        }
+        let mut rest = buf.as_mut_slice();
+        while !rest.is_empty() {
+            socket.set_read_timeout(Some(deadline.saturating_duration_since(Instant::now())))?;
+            let n = socket.read(rest)?;
+            ensure!(n != 0, "truncated frame");
+            rest = &mut rest[n..];
+        }
+    }
+    Ok(serde_json::from_slice(&buf)?)
+}
+
+pub struct Client {
+    identity: Option<(String, String)>,
+}
+
+impl Client {
+    pub fn local() -> Self {
+        Self { identity: None }
+    }
+
+    /// Never replay a mutation on transport failure. Keep the original request key.
+    pub fn call(&mut self, operation: &Operation) -> Result<Value> {
+        let mut socket = UnixStream::connect(SOCKET)?;
+        authenticate(&socket)?;
+        let deadline = Instant::now() + Duration::from_secs(6);
+        send(
+            &mut socket,
+            &Hello {
+                versions: vec![VERSION],
+            },
+            MAX_REQUEST,
+        )?;
+        let hello: Session = receive(&mut socket, MAX_REPLY, deadline)?;
+        ensure!(
+            hello.version == VERSION
+                && hello.max_request == MAX_REQUEST
+                && hello.max_reply == MAX_REPLY,
+            "incompatible engine"
+        );
+        let identity = (hello.engine, hello.boot);
+        ensure!(
+            self.identity.get_or_insert_with(|| identity.clone()) == &identity,
+            "engine or boot changed"
+        );
+        let op = serde_json::to_value(operation)?;
+        ensure!(
+            hello.capabilities.iter().any(|name| op["op"] == *name),
+            "unsupported operation"
+        );
+        send(
+            &mut socket,
+            &serde_json::json!({"version":VERSION,"operation":op}),
+            MAX_REQUEST,
+        )?;
+        let reply: Value = receive(&mut socket, MAX_REPLY, deadline)?;
+        ensure!(
+            reply["version"] == serde_json::json!(VERSION),
+            "incompatible reply"
+        );
+        Ok(reply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn strict_schema() {
+        for raw in [
+            r#"{"op":"ps","extra":0}"#,
+            r#"{"op":"run","image":"alpine","image":"other","request":"k"}"#,
+            r#"{"op":"run","image":"alpine","request":"k","args":["sh"]}"#,
+            r#"{"op":"controller"}"#,
+        ] {
+            assert!(serde_json::from_str::<Operation>(raw).is_err());
+        }
+    }
+    #[test]
+    fn reject_lengths_and_truncation() {
+        for bytes in [&[0, 0, 0, 0][..], &[0, 1, 0, 1], &[0, 0, 0, 4, 123]] {
+            let (mut a, mut b) = UnixStream::pair().unwrap();
+            a.write_all(bytes).unwrap();
+            drop(a);
+            assert!(
+                receive::<Value>(&mut b, MAX_REQUEST, Instant::now() + Duration::from_secs(1))
+                    .is_err()
+            );
+        }
+    }
+}

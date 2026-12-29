@@ -235,6 +235,15 @@ pub fn run(base: &str) -> Result<()> {
         base,
         "/var/lib/skifflet-stage9" | "/var/lib/skifflet-stage10" | "/var/lib/skifflet-alpha1"
     ));
+    run_profile(base, check_bundle, "fixture")
+}
+
+// The profile is selected at compile time by the embedding controller.
+pub fn run_profile(
+    base: &str,
+    verify: fn(&str, &str) -> Result<PathBuf>,
+    executable: &str,
+) -> Result<()> {
     let action = env::args().nth(1).unwrap_or_default();
     if action.is_empty() {
         protect::reexec()?;
@@ -257,7 +266,7 @@ pub fn run(base: &str) -> Result<()> {
         return cleanup(&id, &cg);
     }
     if action == "stop" {
-        return stop::observe(&id, &manager, &cg);
+        return stop::observe(&id, &manager, &cg, executable);
     }
     let own = fs::read_to_string("/proc/self/cgroup")?;
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
@@ -282,7 +291,7 @@ pub fn run(base: &str) -> Result<()> {
     }
     assert!(action.is_empty());
     assert_eq!(unsafe { libc::getppid() }, 1);
-    let bundle = check_bundle(&id, &case)?;
+    let bundle = verify(&id, &case)?;
     // No supplemental groups or activated descriptors may survive into the runtime.
     if unsafe { libc::setgroups(0, std::ptr::null()) } != 0 {
         return Err(io::Error::last_os_error().into());
