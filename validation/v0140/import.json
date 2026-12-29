@@ -1,0 +1,11 @@
+{
+  "repositories": ["library/postgres"],
+  "require_digest": true,
+  "allow_defaults": false,
+  "allow_commands": true,
+  "allow_terminal": false,
+  "allow_private_network": true,
+  "allow_loopback_publish": false,
+  "allow_oci_compose": true,
+  "allow_stateful_compose": true
+}
