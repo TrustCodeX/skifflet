@@ -4,6 +4,7 @@ use super::*;
 use api::OciProject;
 
 pub(super) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS oci_volumes(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,project TEXT NOT NULL,service TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS oci_projects(
  generation TEXT PRIMARY KEY, project TEXT NOT NULL, revision TEXT NOT NULL,
  network TEXT NOT NULL, phase TEXT NOT NULL, deadline INTEGER NOT NULL);
@@ -54,6 +55,18 @@ fn prepare(model: &OciProject) -> Result<Vec<Intent>> {
                     .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
             "private resolver unavailable"
         );
+        if job.writable || job.volume.is_some() {
+            let target = root
+                .parent()
+                .unwrap()
+                .join(if job.writable { "work" } else { "data" });
+            ensure!(
+                target
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+                "reserved storage target"
+            );
+        }
         let mut intent = Intent::new(key, key, None)?;
         intent.process = Some(process);
         intent.options = job.options.clone();
@@ -117,7 +130,7 @@ impl Engine {
                 let mut view = p.view(&i);
                 self.network.inspect(&i, &mut view);
                 let mut row = json!({"service":m.name,"image":m.image,"phase":p.phase,"instance":view["instance"],
-                    "invocation":i.id,"network":g.network,"address":view["network"]["address"],
+                    "storage":i.storage.as_ref().map(storage::Attachment::view),"invocation":i.id,"network":g.network,"address":view["network"]["address"],
                     "published":view["network"]["published"],"requested":i.options.publish,"exit":view["result"]["code"]});
                 if logs {
                     let evidence = if p.events.contains_key("launcher") {
@@ -156,7 +169,14 @@ impl Engine {
             Ok(m) => m,
             Err(e) => return Ok(reject(&e.to_string())),
         };
-        if model.stateful() {
+        if model.stateful() && !hub::policy().is_some_and(|p| p.allow_stateful_compose) {
+            return Ok(reject("stateful Compose requires operator permission"));
+        }
+        if model
+            .jobs
+            .iter()
+            .any(|j| j.probe.is_some() || j.retries > 0)
+        {
             return Ok(reject("stateful execution unavailable"));
         }
         let revision = digest(serde_json::to_vec(&project)?);
@@ -209,6 +229,16 @@ impl Engine {
                         return Ok(conflict("network or port unavailable"));
                     };
                     leases.commit(m);
+                }
+                for (job, i) in model.jobs.iter().zip(&mut intents) {
+                    if let Some(label) = &job.volume {
+                        let Ok(v) = volume::for_service(self, name, &job.name, label) else {
+                            return Ok(reject("volume unavailable or foreign"));
+                        };
+                        i.storage = Some(storage::Attachment::application(Some(v)));
+                    } else if job.writable {
+                        i.storage = Some(storage::Attachment::application(None));
+                    }
                     i.config_digest = digest(i.config());
                 }
                 generation = Some(intents[0].id.clone());

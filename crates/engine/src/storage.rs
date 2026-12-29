@@ -1,4 +1,4 @@
-//! The only storage sources available to the reviewed Alpine jobs.
+//! Controller-selected sources for fixed jobs and authorized OCI projects.
 use super::*;
 use engine::{Engine, Intent};
 use serde::{Deserialize, Serialize};
@@ -8,7 +8,7 @@ use volume::{Volume, OWNER};
 const INPUT: &str = "/srv/skifflet-v0130/input";
 const MARKER: &[u8] = b"skifflet-bind-v1\n";
 
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 struct Input {
     device: u64,
     directory: u64,
@@ -62,7 +62,7 @@ impl Input {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 enum Source {
     Local { volume: Volume, readonly: bool },
     Input(Input),
@@ -70,12 +70,13 @@ enum Source {
 }
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy)]
 enum Job {
+    Application,
     Counter,
     Copy,
     Read,
     Sleep,
 }
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 pub struct Attachment {
     source: Source,
     job: Job,
@@ -155,6 +156,26 @@ pub fn attachment(engine: &Engine, cmd: &[&str]) -> Result<Option<Attachment>> {
     Ok(Some(Attachment { source, job }))
 }
 impl Attachment {
+    pub fn application(volume: Option<Volume>) -> Self {
+        Self {
+            job: Job::Application,
+            source: volume.map_or(Source::Scratch, |volume| Source::Local {
+                volume,
+                readonly: false,
+            }),
+        }
+    }
+    pub fn is_application(&self) -> bool {
+        self.job == Job::Application
+            && matches!(
+                self.source,
+                Source::Local {
+                    readonly: false,
+                    ..
+                } | Source::Scratch
+            )
+    }
+
     pub fn counter(volume: Volume) -> Result<Self> {
         volume.has_count()?;
         Ok(Self {
@@ -214,6 +235,11 @@ impl Attachment {
                     .unwrap()
                     .extend(["lstat", "umask", "sendfile", "copy_file_range"].map(|s| json!(s)));
             }
+            // musl checks path components and can use vectored positional writes.
+            Job::Application => spec["linux"]["seccomp"]["syscalls"][0]["names"]
+                .as_array_mut()
+                .unwrap()
+                .extend(["lstat", "pwritev", "pwritev2"].map(|s| json!(s))),
             Job::Sleep | Job::Counter => {}
         }
         let (source, access) = match &self.source {
@@ -262,7 +288,9 @@ impl Attachment {
         match &self.source {
             Source::Local { volume, .. } => {
                 volume.verify()?;
-                if self.job == Job::Counter {
+                if self.job == Job::Application {
+                    volume.database()?;
+                } else if self.job == Job::Counter {
                     volume.has_count()?;
                 } else {
                     volume.has_release()?;
@@ -300,6 +328,18 @@ impl Intent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn application_storage_preserves_the_image_command() {
+        let mut spec: Value = serde_json::from_str(TEMPLATE).unwrap();
+        let args = spec["process"]["args"].clone();
+        Attachment::application(None).configure(&mut spec);
+        assert_eq!(spec["process"]["args"], args);
+        assert_eq!(spec["root"]["readonly"], false);
+        assert!(spec["linux"]["seccomp"]["syscalls"][0]["names"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("lstat")));
+    }
     #[test]
     fn copy_syscalls_are_scoped_to_the_reviewed_copy_job() {
         for job in [Job::Read, Job::Copy] {

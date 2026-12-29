@@ -125,6 +125,11 @@ fn session() -> Result<api::Session> {
         session.capabilities.push("launch-options".into());
         if p.allow_private_network && lan::offline() {
             session.capabilities.push("private-network".into());
+            if p.allow_stateful_compose {
+                session
+                    .capabilities
+                    .extend(["stateful-compose".into(), "volumeremove".into()]);
+            }
             if p.allow_oci_compose {
                 session
                     .capabilities
@@ -145,7 +150,10 @@ fn dispatch(
     op: Operation,
 ) -> Result<Value> {
     use Operation::*;
-    if hub::policy().is_some() && matches!(&op, VolumeCreate { .. } | VolumeRemove { .. }) {
+    if hub::policy().is_some_and(|p| {
+        matches!(&op, VolumeCreate { .. })
+            || (matches!(&op, VolumeRemove { .. }) && !(p.allow_stateful_compose && lan::offline()))
+    }) {
         return Ok(
             json!({"outcome":"rejected","reason":"operation unavailable in public image deployment"}),
         );

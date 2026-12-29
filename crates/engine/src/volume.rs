@@ -109,6 +109,37 @@ impl Volume {
         }
         Ok(found)
     }
+    // Validate only while detached. Never follow a link or remove journal
+    // files that might be needed for recovery.
+    pub fn database(&self) -> Result<Option<String>> {
+        self.verify()?;
+        let mut found = None;
+        for entry in fs::read_dir(self.path())? {
+            let entry = entry?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("invalid database name"))?;
+            let m = entry.metadata()?;
+            ensure!(
+                found.is_none()
+                    && name.strip_suffix(".db").is_some_and(valid)
+                    && m.is_file()
+                    && m.nlink() == 1
+                    && m.dev() == self.device
+                    && m.uid() == OWNER
+                    && m.gid() == OWNER
+                    && m.mode() & 0o7022 == 0
+                    && (100..=64 << 20).contains(&m.len()),
+                "unexpected volume contents"
+            );
+            let mut header = [0; 16];
+            std::io::Read::read_exact(&mut fs::File::open(entry.path())?, &mut header)?;
+            ensure!(&header == b"SQLite format 3\0", "unexpected file format");
+            found = Some(name);
+        }
+        Ok(found)
+    }
     fn view(&self) -> Value {
         json!({"outcome":"ok","name":self.name,"driver":"local","id":self.id})
     }
@@ -193,6 +224,23 @@ pub fn create(engine: &Engine, name: &str) -> Result<Value> {
     Ok(v.view())
 }
 
+pub fn for_service(engine: &Engine, project: &str, service: &str, name: &str) -> Result<Volume> {
+    let tx = engine.db.unchecked_transaction()?;
+    if lookup(engine, name)?.is_none() {
+        let created = create(engine, name)?;
+        let id = created["id"].as_str().context("cannot provision volume")?;
+        tx.execute(
+            "INSERT INTO oci_volumes VALUES(?,?,?,?)",
+            params![id, name, project, service],
+        )?;
+    }
+    let v = lookup(engine, name)?.context("missing volume")?;
+    ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM oci_volumes WHERE id=? AND name=? AND project=? AND service=?)",params![v.id,v.name,project,service],|r|r.get::<_,bool>(0))?,"foreign volume");
+    v.database()?;
+    tx.commit()?;
+    Ok(v)
+}
+
 pub fn remove(engine: &Engine, name: &str, id: &str) -> Result<Value> {
     let Some(v) = lookup(engine, name)? else {
         return Ok(rejected());
@@ -204,11 +252,27 @@ pub fn remove(engine: &Engine, name: &str, id: &str) -> Result<Value> {
         return Ok(json!({"outcome":"conflict","reason":"volume in use"}));
     }
     v.verify()?;
-    let known = if engine.owns_volume(&v.id)? {
+    let public = hub::policy().is_some();
+    let known = if public {
+        if !engine.oci_down()? {
+            return Ok(json!({"outcome":"conflict","reason":"project still active"}));
+        }
+        if !engine.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM oci_volumes WHERE id=? AND name=?)",
+            params![v.id, name],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Ok(rejected());
+        }
+        let Ok(file) = v.database() else {
+            return Ok(rejected());
+        };
+        file
+    } else if engine.owns_volume(&v.id)? {
         ensure!(engine.project_down()?, "project owns volume");
-        v.has_count()?.then_some("count")
+        v.has_count()?.then_some("count".into())
     } else {
-        v.has_release()?.then_some("release")
+        v.has_release()?.then_some("release".into())
     };
     if let Some(file) = known {
         fs::remove_file(v.path().join(file))?;
@@ -217,12 +281,17 @@ pub fn remove(engine: &Engine, name: &str, id: &str) -> Result<Value> {
     // Never recursively remove unknown contents.
     fs::remove_dir(v.path())?;
     fs::File::open(root())?.sync_all()?;
+    let tx = engine.db.unchecked_transaction()?;
+    if public {
+        ensure!(tx.execute("DELETE FROM oci_volumes WHERE id=?", [id])? == 1);
+    }
     ensure!(
-        engine.db.execute(
+        tx.execute(
             "DELETE FROM volumes WHERE name=? AND id=?",
             params![name, id]
         )? == 1
     );
+    tx.commit()?;
     Ok(json!({"outcome":"ok","name":name,"id":id,"removed":true}))
 }
 
