@@ -5,8 +5,8 @@ use std::os::unix::fs::{lchown, PermissionsExt};
 use std::process::{Child, Command, Stdio};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v050/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v050/blobs";
+const WORKER: &str = "/opt/skifflet-v060/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v060/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
     Ok(format!("{name}:{}", profile::pin(name, "tag")?))
@@ -31,7 +31,7 @@ fn blob(path: &Path, key: &str, size: u64) -> Result<Vec<u8>> {
     ensure!(
         key.len() == 64
             && key.bytes().all(|b| b.is_ascii_hexdigit())
-            && (1..=5 << 20).contains(&size)
+            && (1..=21 << 20).contains(&size)
     );
     let file = path.join(key);
     let m = file.symlink_metadata()?;
@@ -96,7 +96,7 @@ fn verified_manifest(path: &Path, name: &str) -> Result<Value> {
     // The exact pinned manifest authenticates the complete descriptor chain. The unprivileged
     // worker checks the diff ID. The controller independently checks the final tree.
     let layers = manifest["layers"].as_array().context("layers")?;
-    ensure!((1..=4).contains(&layers.len()));
+    ensure!((1..=8).contains(&layers.len()));
     for desc in std::iter::once(&manifest["config"]).chain(layers) {
         let key = desc["digest"]
             .as_str()
@@ -286,6 +286,14 @@ impl Pulls {
             return Ok(json!({"outcome":"rejected","reason":"unreviewed reference"}));
         };
         let digest = profile::revision(name)?;
+        if matches!(name, "redis" | "nginx")
+            && (reference == tag(name)?
+                || env::var_os("SKIFFLET_OFFLINE").as_deref() != Some(std::ffi::OsStr::new("1")))
+        {
+            return Ok(
+                json!({"outcome":"rejected","reason":"server profiles require offline pinned imports"}),
+            );
+        }
         let tagged = tag(name)? == reference;
         if poll.is_some() && !self.jobs.contains_key(name) {
             return Ok(json!({"outcome":"unknown","reason":"pull session lost, inspect images"}));
