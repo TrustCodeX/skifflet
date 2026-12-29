@@ -115,4 +115,6 @@ loss of state or cross-project cleanup.
 
 Proposed. The [Linux alpha](0024-alpha-release-criteria.md) retains fixed
 workloads and explicit starts. The [counter trial](0043-compose-counter.md)
-proposes a bounded test of four project operations.
+proposes a bounded test of four project operations. The
+[service trial](0044-compose-services.md) proposes invocation-scoped
+health checks and bounded controller retries for two real servers.
