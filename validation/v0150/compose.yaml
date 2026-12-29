@@ -1,0 +1,61 @@
+name: billing
+services:
+  db:
+    image: "postgres@sha256:a21b89cba8b1d2fde2c32d6bf5b50d540ab370ac05e93dfc63ad36a8893341ae"
+    pull_policy: never
+    user: "70:70"
+    entrypoint: ["/bin/sh"]
+    command: ["-ec", "exec /bin/sh /input/init.sh"]
+    secrets: [password]
+    read_only: true
+    volumes:
+      - database:/data
+      - type: bind
+        source: /srv/skifflet-v0150/input
+        target: /input
+        read_only: true
+        bind:
+          create_host_path: false
+    mem_limit: 256m
+    cpus: "1"
+    pids_limit: 64
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+      interval: 1s
+      timeout: 1s
+      retries: 2
+  web:
+    image: "postgres@sha256:a21b89cba8b1d2fde2c32d6bf5b50d540ab370ac05e93dfc63ad36a8893341ae"
+    pull_policy: never
+    user: "65532:65532"
+    entrypoint: ["/bin/sh"]
+    command: ["-ec", "exec /skifflet-app"]
+    environment:
+      SITE_NAME: "${SITE_NAME}"
+    secrets: [pgpass]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/skifflet-init", "probe-http", "8080"]
+      interval: 1s
+      timeout: 1s
+      retries: 2
+    read_only: true
+    ports: ["127.0.0.1:18080:8080"]
+    mem_limit: 96m
+    cpus: "0.5"
+    pids_limit: 16
+    networks: [private]
+networks:
+  private:
+    driver: bridge
+    internal: true
+volumes:
+  database: {}
+secrets:
+  password:
+    external: true
+  pgpass:
+    external: true

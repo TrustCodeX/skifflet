@@ -1,5 +1,11 @@
 # Skifflet
 
+**Linux 0.15.0-dev.1** · [Run a Rust billing API with PostgreSQL](validation/v0150/README.md).
+Select public settings with `--env-file`, mount separate credentials for
+two non-root users and wait for an executable readiness check. The
+[guest trial](validation/v0150/RESULTS.md) verifies authentication, health
+recovery and committed invoices across project recreation.
+
 **Linux 0.14.0-dev.1** · [Run PostgreSQL with multiple Compose volumes](validation/v0140/README.md).
 The [guest trial](validation/v0140/RESULTS.md) runs a database and a billing
 client from one digest. It verifies read-only SQL input, persistent exports

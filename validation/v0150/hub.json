@@ -1,0 +1,20 @@
+{
+  "repositories": [
+    "library/postgres"
+  ],
+  "require_digest": true,
+  "allow_defaults": false,
+  "allow_commands": true,
+  "allow_terminal": false,
+  "allow_private_network": true,
+  "allow_loopback_publish": true,
+  "allow_oci_compose": true,
+  "allow_stateful_compose": true,
+  "allow_compose_mounts": true,
+  "ipc_image": "a21b89cba8b1d2fde2c32d6bf5b50d540ab370ac05e93dfc63ad36a8893341ae",
+  "input_digest": "919fd9502892d177d34eb7a0638502349135aba420b217f52894f2e7c7bde9fc",
+  "environment": [
+    "SITE_NAME"
+  ],
+  "secret_application_digest": "551d51bcd06b6c07f652d79cdb42e7488c5a967842369c94018adf69f643fdd3"
+}
