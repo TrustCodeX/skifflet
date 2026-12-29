@@ -504,6 +504,9 @@ impl Intent {
                 ]
                 .map(|s| json!(s)),
             );
+            if self.terminal.is_some() {
+                terminal::configure(&mut spec);
+            }
             return spec.to_string();
         }
         config(
@@ -535,11 +538,11 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
         let p = intent.process.as_ref().context("missing OCI process")?;
         ensure!(intent.storage.is_none() && intent.network.is_none() && intent.setting.is_none());
         ensure!(
-            *p == store::process(name, &p.replacement)?,
+            *p == store::process(name, &p.replacement, intent.terminal.is_some())?,
             "image process changed"
         );
     } else {
-        ensure!(intent.process.is_none());
+        ensure!(intent.process.is_none() && intent.terminal.is_none());
     }
     let root = bundle.join("rootfs");
     let tree = verify_tree(&root, name, None, Some(&intent))?;

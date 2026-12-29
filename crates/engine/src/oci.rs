@@ -14,6 +14,8 @@ pub struct Admission {
     pub size: u64,
     pub tree: String,
     commands: Vec<Vec<String>>,
+    #[serde(default)]
+    shell: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub: Option<Hub>,
 }
@@ -192,10 +194,16 @@ pub struct Process {
 }
 
 impl Admission {
+    pub fn shell(&self) -> bool {
+        self.shell
+    }
     pub fn permits(&self, args: &[&str]) -> bool {
         self.commands.iter().any(|cmd| cmd == args)
     }
     pub fn validate(&self, root: &Path, metadata: &Value) -> Result<()> {
+        if self.shell {
+            process(root, metadata, &["sh".to_owned()])?;
+        }
         for cmd in &self.commands {
             process(root, metadata, cmd)?;
         }

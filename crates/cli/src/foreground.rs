@@ -40,7 +40,7 @@ fn wait(client: &mut Client, id: &str, clean: bool) -> Result<Value> {
     }
 }
 
-pub fn run(image: &str, args: &[String]) -> Result<i32> {
+pub fn run(image: &str, args: &[String], terminal: bool) -> Result<i32> {
     let mut client = Client::local();
     let image = reference(image);
     let info = client.call(&ImageInspect {
@@ -53,16 +53,40 @@ pub fn run(image: &str, args: &[String]) -> Result<i32> {
         "pull a reviewed OCI image first"
     );
     let request = key()?;
-    let reply = client.call(&Run {
-        image,
-        request: request.clone(),
-        command: args.to_vec(),
-    })?;
+    let mut owner = terminal
+        .then(|| crate::terminal::Owner::bind(&request))
+        .transpose()?;
+    let op = if terminal {
+        Terminal {
+            image,
+            request: request.clone(),
+        }
+    } else {
+        Run {
+            image,
+            request: request.clone(),
+            command: args.to_vec(),
+        }
+    };
+    let reply = client.call(&op)?;
     ensure!(reply["outcome"] == "accepted", "run refused: {reply}");
     let id = reply["invocation"].as_str().context("missing invocation")?;
+    if let Some(session) = &mut owner {
+        if let Err(error) = session.attach() {
+            drop(owner);
+            let _ = client.call(&Stop {
+                invocation: id.into(),
+                request: format!("stop-{request}"),
+            });
+            let _ = wait(&mut client, id, true);
+            return Err(error);
+        }
+    }
     let state = wait(&mut client, id, false)?;
-    let logs = client.call(&Logs {
-        invocation: id.into(),
+    let logs = (!terminal).then(|| {
+        client.call(&Logs {
+            invocation: id.into(),
+        })
     });
     let removed = client.call(&Rm {
         invocation: id.into(),
@@ -70,13 +94,15 @@ pub fn run(image: &str, args: &[String]) -> Result<i32> {
     })?;
     ensure!(removed["outcome"] == "accepted", "cleanup refused for {id}");
     wait(&mut client, id, true)?;
-    for line in logs?["lines"]
-        .as_array()
-        .context("missing journal snapshot")?
-    {
-        let s = line.as_str().context("invalid journal entry")?;
-        ensure!(!s.chars().any(char::is_control));
-        println!("{s}");
+    if let Some(logs) = logs {
+        for line in logs?["lines"]
+            .as_array()
+            .context("missing journal snapshot")?
+        {
+            let s = line.as_str().context("invalid journal entry")?;
+            ensure!(!s.chars().any(char::is_control));
+            println!("{s}");
+        }
     }
     ensure!(
         state["result"]["source"] == "main",

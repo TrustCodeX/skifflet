@@ -38,6 +38,9 @@ pub struct Intent {
     #[cfg(feature = "network")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<oci::Process>,
+    #[cfg(feature = "network")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
     config_digest: String,
     revision: String,
     schema: u8,
@@ -71,6 +74,8 @@ impl Intent {
             setting: None,
             #[cfg(feature = "network")]
             process: None,
+            #[cfg(feature = "network")]
+            terminal: None,
             config_digest: String::new(),
             revision: profile::revision(mode)?,
             schema: 1,
@@ -354,6 +359,14 @@ impl Engine {
             }
             p = next;
         }
+        #[cfg(feature = "network")]
+        if let Some(owner) = &i.terminal {
+            if !terminal::owned(owner) {
+                p.stop = true;
+                p.remove = true;
+                terminal::discard(owner);
+            }
+        }
         if p.result.is_some() {
             #[cfg(feature = "network")]
             self.network.withdraw(id);
@@ -572,6 +585,17 @@ impl Engine {
                 });
                 return Ok(view);
             }
+            #[cfg(feature = "network")]
+            ["terminal", name, "--revision", _, "--request", key, "sh"]
+                if token(key) && oci::find(name).is_some_and(|a| a.shell()) =>
+            {
+                (
+                    name.to_string(),
+                    oci::reference(name).context("missing digest")?,
+                    *key,
+                    None,
+                )
+            }
             ["run", name, "--revision", _, "--request", key, command @ ..] => {
                 let Some(mode) = profile::resolve(name, command) else {
                     return Ok(rejected());
@@ -664,7 +688,8 @@ impl Engine {
                 let mut i = i;
                 if oci::find(mode).is_some() {
                     ensure!(i.storage.is_none());
-                    i.process = Some(store::process(mode, &a[6..])?);
+                    i.terminal = (a[0] == "terminal").then(|| key.to_owned());
+                    i.process = Some(store::process(mode, &a[6..], i.terminal.is_some())?);
                 }
                 lease = match self.network.reserve(&mut i) {
                     Ok(lease) => lease,

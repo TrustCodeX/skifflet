@@ -100,6 +100,10 @@ pub fn launch(i: &Intent) -> Result<()> {
     ] {
         c.args(["-p", prop]);
     }
+    #[cfg(feature = "network")]
+    if i.terminal.is_some() {
+        c.args(["-p", "RuntimeMaxSec=600s"]);
+    }
     output(c.arg(BIN))?;
     Ok(())
 }
@@ -240,6 +244,13 @@ pub fn live(i: &Intent, child: &Fields, waiting: bool) -> Result<()> {
             && parts[19] == child["start"]
             && fs::read_to_string(proc.join("cgroup"))?.trim() == format!("0::{cg}/workload")
     );
+    let runtime = "infinity";
+    #[cfg(feature = "network")]
+    let runtime = if i.terminal.is_some() {
+        "10min"
+    } else {
+        runtime
+    };
     for (key, want) in [
         ("MainPID", child["pid"].as_str()),
         ("ControlGroup", &cg),
@@ -247,7 +258,7 @@ pub fn live(i: &Intent, child: &Fields, waiting: bool) -> Result<()> {
         ("InvocationID", &child["manager"]),
         ("NotifyAccess", "none"),
         ("Restart", "no"),
-        ("RuntimeMaxUSec", "infinity"),
+        ("RuntimeMaxUSec", runtime),
     ] {
         ensure!(
             unit.get(key).is_some_and(|s| s == want),
