@@ -45,6 +45,7 @@ would change the decision. The first record establishes the process.
 | [0037](0037-cross-platform-packaging.md) | How should Linux and Mac components install and update independently? | Proposed |
 | [0038](0038-docker-conformance.md) | Which comparisons justify a Docker compatibility claim? | Proposed |
 | [0039](0039-reviewed-pulls-and-namespace-init.md) | How can the Linux preview pull reviewed roots and stop Alpine sleep without a forced kill? | Proposed |
+| [0040](0040-reviewed-tags-layers-and-removal.md) | How can reviewed tags and layered roots support safe local image removal? | Proposed |
 
 ## Product architecture after the limited alpha
 
