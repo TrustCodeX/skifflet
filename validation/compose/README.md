@@ -80,7 +80,9 @@ requested conditions and field-specific blockers. A missing required
 predecessor capability propagates to its dependents. It keeps an unknown
 inventory distinct from a missing or mismatched entry. The command exits
 successfully when it produces a report, including one with blockers.
-`execution_supported` stays false. No assessment reserves a replica slot,
+For the review examples here, `execution_supported` stays false.
+The [server profile](../v060/README.md) and [counter](../v050/compose.yaml)
+have separate execution contracts. No assessment reserves a replica slot,
 proves service health, implements project reconciliation or grants startup.
 
 ### Guest check

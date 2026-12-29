@@ -1,5 +1,11 @@
 # Skifflet
 
+**Linux 0.6.0-dev.1** · [Run Nginx and Redis with Compose](validation/v060/README.md).
+Set the HTTP response and Redis memory limit, wait for a healthy dependency
+and observe automatic retries with `skifflet compose ps`. The
+[guest trial](validation/v060/RESULTS.md) covers the reviewed server
+project in an isolated deployment. The published package is unchanged.
+
 Skifflet is a proposed Rust container engine for Linux. It explores how
 systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
