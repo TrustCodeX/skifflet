@@ -69,7 +69,7 @@ def isolated(links):
             raise RuntimeError("unexpected default route")
 
 
-def dns(sock):
+def dns(sock, counter):
     data, peer = sock.recvfrom(512)
     if (
         peer[0] != CLIENT
@@ -84,7 +84,7 @@ def dns(sock):
         or question[-5:] != b"\0\0\1\0\1"
     ):
         return
-    found = question == b"\3web\0\0\1\0\1"
+    found = question == (b"\2db\0\0\1\0\1" if counter else b"\3web\0\0\1\0\1")
     header = bytes.fromhex("85000001000100000000" if found else "85030001000000000000")
     record = (
         bytes.fromhex("c00c00010001000000000004") + socket.inet_aton(WEB)
@@ -94,7 +94,7 @@ def dns(sock):
     sock.sendto(data[:2] + header + question + record, peer)
 
 
-def relay(listener):
+def relay(listener, counter):
     conn, peer = listener.accept()
     with conn:
         if peer[0] != LOCAL[0]:
@@ -111,13 +111,22 @@ def relay(listener):
             if not chunk:
                 return
             request += chunk
-        if not request.endswith(b"\r\n\r\n") or request.split(b"\r\n", 1)[0] not in (
-            b"GET / HTTP/1.0",
-            b"GET / HTTP/1.1",
-        ):
+        if not request.endswith(b"\r\n\r\n"):
             return
-        with socket.create_connection((WEB, 8080), timeout=0.2) as upstream:
-            upstream.sendall(REQUEST)
+        line = request.split(b"\r\n", 1)[0]
+        if line in (b"GET / HTTP/1.0", b"GET / HTTP/1.1"):
+            message = REQUEST
+        elif counter and line in (
+            b"POST /increment HTTP/1.0",
+            b"POST /increment HTTP/1.1",
+        ):
+            message = b"POST /increment HTTP/1.0\r\nHost: web\r\n\r\n"
+        else:
+            return
+        with socket.create_connection(
+            (CLIENT if counter else WEB, 8080), timeout=0.2
+        ) as upstream:
+            upstream.sendall(message)
             data = b""
             while len(data) < 512:
                 remaining = end - time.monotonic()
@@ -132,10 +141,13 @@ def relay(listener):
                 data += chunk
 
 
-def serve(parent, workload, publish, inode):
-    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    udp.bind((BRIDGE, 53))
-    udp.setblocking(False)
+def serve(parent, workload, role, inode):
+    publish = role in ("published", "counter-web")
+    udp = None
+    if role != "counter-web":
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp.bind((BRIDGE, 53))
+        udp.setblocking(False)
     listener = socket.socket(fileno=0) if publish else None
     if listener:
         if listener.getsockname() != LOCAL or not listener.getsockopt(
@@ -150,7 +162,9 @@ def serve(parent, workload, publish, inode):
     if ctypes.CDLL(None).prctl(38, 1, 0, 0, 0) != 0:
         raise RuntimeError("no_new_privs")
     signal.alarm(0)
-    sockets = [parent, workload, udp]
+    sockets = [parent, workload]
+    if udp:
+        sockets.append(udp)
     if listener:
         sockets.append(listener)
     print(inode, flush=True)
@@ -160,9 +174,9 @@ def serve(parent, workload, publish, inode):
             return
         try:
             if udp in ready:
-                dns(udp)
+                dns(udp, role == "counter-db")
             if listener in ready:
-                relay(listener)
+                relay(listener, role == "counter-web")
         except OSError:
             continue
 
@@ -185,14 +199,18 @@ def main():
     host = os.stat("/proc/self/ns/net").st_ino
     if os.fstat(target).st_ino == host or os.getppid() == 1:
         raise RuntimeError("invalid namespace or parent")
-    if role == "client":
+    if role in ("client", "counter-web"):
         bridge = netfd(owner)
         if os.fstat(bridge).st_ino != int(expected) or int(expected) == host:
             raise RuntimeError("bridge identity mismatch")
         os.setns(bridge, NS)
         attach(target, bridge, "client")
+        if role == "counter-web":
+            os.close(target)
+            os.close(bridge)
+            serve(parent, workload, role, int(expected))
         return
-    if role not in ("web", "published"):
+    if role not in ("web", "published", "counter-db"):
         raise RuntimeError("invalid role")
     os.unshare(NS)
     bridge = netfd("self")
@@ -206,7 +224,7 @@ def main():
     isolated({"lo", "br0", "web"})
     os.close(target)
     os.close(bridge)
-    serve(parent, workload, role == "published", inode)
+    serve(parent, workload, role, inode)
 
 
 if __name__ == "__main__":

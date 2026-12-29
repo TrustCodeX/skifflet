@@ -92,6 +92,7 @@ impl Project {
 
     fn plan(&self, inventory: Option<&[Value]>) -> Result<Value> {
         let pins: Value = serde_json::from_str(include_str!("../../../engine/images.json"))?;
+        let counter = serde_json::to_value(self)? == skifflet_client::counter();
         let order = self.order()?;
         let mut rows = vec![];
         let mut blocked = BTreeSet::new();
@@ -120,7 +121,7 @@ impl Project {
                     "sha256:{}",
                     pin["manifest"].as_str().context("missing digest")?
                 );
-                if !command_supported(repo, service) {
+                if !counter && !command_supported(repo, service) {
                     problem(
                         "command",
                         "image defaults or command differ from the reviewed workload",
@@ -148,7 +149,7 @@ impl Project {
                 problem("image", "expected a reviewed tag or qualified digest");
             }
             let res = &service.resources;
-            if !res.contains_key("network_mode") {
+            if !counter && !res.contains_key("network_mode") {
                 problem("networks", "project networking is unavailable");
             }
             if !res.contains_key("read_only") {
@@ -162,7 +163,7 @@ impl Project {
                 ("volumes", "mounts are unavailable"),
                 ("healthcheck", "health probes are unavailable"),
             ] {
-                if res.contains_key(key) {
+                if !counter && res.contains_key(key) {
                     problem(key, reason);
                 }
             }
@@ -184,10 +185,10 @@ impl Project {
             );
         }
         Ok(
-            json!({"project":self.name,"mode":"review","execution_supported":false,
+            json!({"project":self.name,"mode":"review","execution_supported":counter && blocked.is_empty(),
           "volumes":self.volume_plan()?,"inventory_checked":inventory.is_some(),"blocked_services":blocked,"start_order":order,
           "shutdown_order":order.iter().rev().collect::<Vec<_>>(),"services":rows,
-          "runtime_policy":{"uid":65532,"network":"none","read_only":true,"memory_mib":64,"tasks":32,"max_active":2}}),
+          "runtime_policy":{"uid":65532,"network":if counter{"counter_default"}else{"none"},"read_only":true,"memory_mib":64,"tasks":32,"max_active":2}}),
         )
     }
 }

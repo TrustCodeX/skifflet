@@ -30,9 +30,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v040/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v040";
-const CONTROLLER: &str = "/system.slice/skifflet-v040.service";
+const BIN: &str = "/opt/skifflet-v050/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v050";
+const CONTROLLER: &str = "/system.slice/skifflet-v050.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 fn token(s: &str) -> bool {
@@ -80,6 +80,7 @@ fn session() -> Result<api::Session> {
         boot: boot()?,
         scope: "root:reviewed-images".into(),
         capabilities: [
+            "compose",
             "info",
             "images",
             "volumes",
@@ -116,6 +117,7 @@ fn dispatch(
 ) -> Result<Value> {
     use Operation::*;
     let args = match op {
+        Compose { project, action } => return e.compose(project, action),
         Info {} => {
             return Ok(json!({"outcome":"ok","session":hello,"build":env!("CARGO_PKG_VERSION")}))
         }
@@ -161,7 +163,8 @@ fn dispatch(
             // A committed receipt is replayable even after the image has been retired.
             return e.handle_checked(&args, || {
                 let command = args[6..].iter().map(String::as_str).collect::<Vec<_>>();
-                Ok((!tagged || store::bound_tag(name)?.is_some())
+                Ok(e.project_down()?
+                    && (!tagged || store::bound_tag(name)?.is_some())
                     && storage::available(e, &command)?)
             });
         }
@@ -234,6 +237,7 @@ fn serve() -> Result<()> {
     let session = session()?;
     let engine = engine::Engine::open()?;
     volume::init(&engine)?;
+    engine.init_projects()?;
     if Path::new(api::SOCKET).try_exists()? {
         fs::remove_file(api::SOCKET)?;
     }

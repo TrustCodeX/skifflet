@@ -1,5 +1,6 @@
-//! Bounded, file-only Compose normalization. No controller or registry calls.
+//! File-only normalization. Lifecycle operations use the local controller.
 mod impact;
+pub mod lifecycle;
 pub mod plan;
 mod resources;
 use anyhow::{bail, ensure, Context, Result};

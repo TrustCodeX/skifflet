@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::os::unix::fs::{chown, PermissionsExt};
 use volume::{Volume, OWNER};
 
-const INPUT: &str = "/srv/skifflet-v040/input";
+const INPUT: &str = "/srv/skifflet-v050/input";
 const MARKER: &[u8] = b"skifflet-bind-v1\n";
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -70,6 +70,7 @@ enum Source {
 }
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy)]
 enum Job {
+    Counter,
     Copy,
     Read,
     Sleep,
@@ -130,7 +131,10 @@ pub fn mode(cmd: &[&str]) -> Option<&'static str> {
 // remains valid even after the volume has been removed.
 pub fn available(engine: &Engine, cmd: &[&str]) -> Result<bool> {
     if let Some((Selection::Local(name, _), _)) = parse(cmd) {
-        return Ok(volume::lookup(engine, name)?.is_some());
+        let Some(v) = volume::lookup(engine, name)? else {
+            return Ok(false);
+        };
+        return Ok(!engine.owns_volume(&v.id)?);
     }
     Ok(true)
 }
@@ -151,6 +155,25 @@ pub fn attachment(engine: &Engine, cmd: &[&str]) -> Result<Option<Attachment>> {
     Ok(Some(Attachment { source, job }))
 }
 impl Attachment {
+    pub fn counter(volume: Volume) -> Result<Self> {
+        volume.has_count()?;
+        Ok(Self {
+            source: Source::Local {
+                volume,
+                readonly: false,
+            },
+            job: Job::Counter,
+        })
+    }
+    pub fn counter_id(&self) -> Option<&str> {
+        match &self.source {
+            Source::Local {
+                volume,
+                readonly: false,
+            } if self.job == Job::Counter => Some(&volume.id),
+            _ => None,
+        }
+    }
     pub fn references(&self, v: &Volume) -> bool {
         matches!(&self.source,Source::Local{volume,..} if volume.id==v.id || volume.name==v.name)
     }
@@ -191,7 +214,7 @@ impl Attachment {
                     .unwrap()
                     .extend(["lstat", "umask", "sendfile", "copy_file_range"].map(|s| json!(s)));
             }
-            Job::Sleep => {}
+            Job::Sleep | Job::Counter => {}
         }
         let (source, access) = match &self.source {
             Source::Local { volume, readonly } => {
@@ -239,7 +262,11 @@ impl Attachment {
         match &self.source {
             Source::Local { volume, .. } => {
                 volume.verify()?;
-                volume.has_release()?;
+                if self.job == Job::Counter {
+                    volume.has_count()?;
+                } else {
+                    volume.has_release()?;
+                }
             }
             Source::Input(input) => ensure!(Input::probe()? == *input),
             Source::Scratch => {}
