@@ -1,5 +1,10 @@
 # Skifflet
 
+**Linux 0.13.0-dev.1** · [Run a stateful Compose application](validation/v0130/README.md).
+The [guest trial](validation/v0130/RESULTS.md) stores invoices in SQLite,
+gates the Node.js API on provider health and exercises bounded retries
+with a fresh writable root. The published alpha package is unchanged.
+
 **Linux 0.12.0-dev.1** · [Run Compose projects with OCI images](validation/v0120/README.md).
 Two [guest examples](validation/v0120/RESULTS.md) exercise service DNS,
 ordered startup, optional loopback TCP publication and recovery after

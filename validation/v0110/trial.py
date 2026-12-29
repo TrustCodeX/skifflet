@@ -158,7 +158,7 @@ def expect(body):
     print("Guest loopback /invoice", body.decode())
 
 
-def live(token, alias, published=False):
+def live(token, alias, published=False, *, readonly=True):
     def running():
         view = g.cli("ps")["items"]
         return any(i["invocation"] == token and i["phase"] == "running" for i in view)
@@ -200,7 +200,7 @@ def live(token, alias, published=False):
         "options timeout:1 attempts:1",
     ]
     assert any(
-        x.split()[4] == "/" and "ro" in x.split()[5].split(",")
+        x.split()[4] == "/" and ("ro" if readonly else "rw") in x.split()[5].split(",")
         for x in (proc / "mountinfo").read_text().splitlines()
     )
 
