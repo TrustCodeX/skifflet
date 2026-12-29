@@ -128,6 +128,10 @@ pub enum Operation {
         pull: String,
     },
     Ps {},
+    Terminal {
+        image: String,
+        request: String,
+    },
     Run {
         image: String,
         request: String,
@@ -151,6 +155,11 @@ pub enum Operation {
         invocation: String,
         request: String,
     },
+}
+
+pub fn console_path(key: &str) -> std::path::PathBuf {
+    assert!(key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()));
+    std::path::Path::new(SOCKET).with_file_name(format!("pty-{key}"))
 }
 
 pub fn authenticate(socket: &UnixStream) -> Result<()> {

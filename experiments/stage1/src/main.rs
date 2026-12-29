@@ -244,6 +244,15 @@ pub fn run_profile(
     verify: fn(&str, &str) -> Result<PathBuf>,
     executable: &str,
 ) -> Result<()> {
+    run_profile_console(base, verify, executable, None)
+}
+
+pub fn run_profile_console(
+    base: &str,
+    verify: fn(&str, &str) -> Result<PathBuf>,
+    executable: &str,
+    console: Option<PathBuf>,
+) -> Result<()> {
     let action = env::args().nth(1).unwrap_or_default();
     if action.is_empty() {
         protect::reexec()?;
@@ -340,6 +349,11 @@ pub fn run_profile(
     #[cfg(feature = "arm64-guest")]
     let builder = if matches!(case.as_str(), "alpine-tty" | "alpine-net") {
         builder.with_console_socket(Some(env::current_dir()?.join("console.sock")))
+    } else {
+        builder
+    };
+    let builder = if console.is_some() {
+        builder.with_console_socket(console)
     } else {
         builder
     };

@@ -14,6 +14,7 @@ mod profile;
 compile_error!("the preview requires network ownership hooks");
 mod storage;
 mod store;
+mod terminal;
 mod volume;
 
 use anyhow::{ensure, Context, Result};
@@ -98,6 +99,7 @@ fn session() -> Result<api::Session> {
             "pullstatus",
             "ps",
             "run",
+            "terminal",
             "inspect",
             "wait",
             "logs",
@@ -134,6 +136,29 @@ fn dispatch(
         Pull { image } => return pulls.request(&image, None),
         Pullstatus { image, pull } => return pulls.request(&image, Some(&pull)),
         Ps {} => vec!["ps".into()],
+        Terminal { image, request } => {
+            let Some(name) = oci::tagged(&image) else {
+                return Ok(json!({"outcome":"rejected","reason":"reviewed tag required"}));
+            };
+            if !token(&request)
+                || !oci::find(name).is_some_and(|a| a.shell())
+                || !terminal::owned(&request)
+            {
+                return Ok(json!({"outcome":"rejected","reason":"terminal not admitted"}));
+            }
+            let args = vec![
+                "terminal".into(),
+                name.into(),
+                "--revision".into(),
+                profile::revision(name)?,
+                "--request".into(),
+                request,
+                "sh".into(),
+            ];
+            return e.handle_checked(&args, || {
+                Ok(e.project_down()? && store::bound_tag(name)?.is_some())
+            });
+        }
         Run {
             image,
             request,
@@ -299,6 +324,7 @@ fn main() -> Result<()> {
         _ => anyhow::bail!("invalid role"),
     };
     ensure!(cg.trim() == format!("0::{expected}"));
-    launcher::run_profile(BASE, profile::check_bundle, spec.executable())
+    let socket = spec.terminal.as_deref().map(api::console_path);
+    launcher::run_profile_console(BASE, profile::check_bundle, spec.executable(), socket)
         .map_err(|e| anyhow::anyhow!("{e}"))
 }

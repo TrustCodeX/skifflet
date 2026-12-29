@@ -150,9 +150,13 @@ fn validate(path: &Path, name: &str) -> Result<String> {
     Ok(tree)
 }
 
-pub fn process(name: &str, cmd: &[String]) -> Result<oci::Process> {
+pub fn process(name: &str, cmd: &[String], terminal: bool) -> Result<oci::Process> {
     let policy = oci::find(name).context("missing admission")?;
-    ensure!(policy.permits(&cmd.iter().map(String::as_str).collect::<Vec<_>>()));
+    if terminal {
+        ensure!(policy.shell() && cmd == ["sh"]);
+    } else {
+        ensure!(policy.permits(&cmd.iter().map(String::as_str).collect::<Vec<_>>()));
+    }
     let path = location(name)?;
     let manifest = verified_manifest(&path, name)?;
     let root = path.join("rootfs");
