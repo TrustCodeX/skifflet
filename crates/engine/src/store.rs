@@ -5,8 +5,8 @@ use std::os::unix::fs::{lchown, PermissionsExt};
 use std::process::{Child, Command, Stdio};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v020d3/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v020d3/blobs";
+const WORKER: &str = "/opt/skifflet-v020d4/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v020d4/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
     Ok(format!("{name}:{}", profile::pin(name, "tag")?))
@@ -84,7 +84,7 @@ pub fn bound_tag(name: &str) -> Result<Option<String>> {
     })
 }
 
-fn validate(path: &Path, name: &str) -> Result<String> {
+fn verified_manifest(path: &Path, name: &str) -> Result<Value> {
     private(path)?;
     let pin = profile::pin(name, "manifest")?;
     let pins: Value = serde_json::from_str(include_str!("../images.json"))?;
@@ -105,7 +105,56 @@ fn validate(path: &Path, name: &str) -> Result<String> {
         blob(path, key, desc["size"].as_u64().context("size")?)?;
     }
     ensure!(fs::read_dir(path)?.count() == 3 + layers.len() + usize::from(has_index(path, name)?));
+    Ok(manifest)
+}
+
+fn validate(path: &Path, name: &str) -> Result<String> {
+    verified_manifest(path, name)?;
     profile::verify(&path.join("rootfs"), name, None, false)
+}
+
+pub fn inspect(reference: &str, engine: &engine::Engine) -> Result<Value> {
+    let missing = || json!({"outcome":"rejected","reason":"image not found"});
+    let Some(name) = resolve(reference) else {
+        return Ok(missing());
+    };
+    let dir = location(name)?;
+    if !dir.try_exists()? {
+        return Ok(missing());
+    }
+    let manifest = verified_manifest(&dir, name)?;
+    let binding = bound_tag(name)?;
+    if reference == tag(name)? && binding.is_none() {
+        return Ok(missing());
+    }
+    let tree = profile::verify(&dir.join("rootfs"), name, None, false)?;
+    let revision = profile::revision(name)?;
+    let config = &manifest["config"];
+    let key = config["digest"]
+        .as_str()
+        .and_then(|v| v.strip_prefix("sha256:"))
+        .context("config")?;
+    let metadata: Value = serde_json::from_slice(&blob(
+        &dir,
+        key,
+        config["size"].as_u64().context("config size")?,
+    )?)?;
+    let diffs = metadata["rootfs"]["diff_ids"]
+        .as_array()
+        .context("diff IDs")?;
+    let layers = manifest["layers"].as_array().context("layers")?;
+    ensure!(layers.len() == diffs.len());
+    let chain: Vec<_> = layers
+        .iter()
+        .zip(diffs)
+        .map(|(d, diff)| json!({"digest":d["digest"],"compressed_bytes":d["size"],"diff_id":diff}))
+        .collect();
+    Ok(
+        json!({"outcome":"ok","image":name,"platform":"linux/amd64","digest":revision,
+        "tag":binding,"tree":tree,"config_digest":config["digest"],"layers":chain,
+        "compressed_layer_bytes":layers.iter().filter_map(|l|l["size"].as_u64()).sum::<u64>(),
+        "referenced":engine.image_in_use(&revision)?}),
+    )
 }
 
 pub fn cached(name: &str) -> Result<Option<String>> {

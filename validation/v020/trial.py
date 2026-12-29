@@ -9,10 +9,10 @@ import sys
 import time
 from pathlib import Path
 
-BIN = Path("/opt/skifflet-v020d3")
-STATE = Path("/var/lib/skifflet-v020d3")
-UNIT = "skifflet-v020d3.service"
-SOCK = Path("/run/skifflet-v020d3/api.sock")
+BIN = Path("/opt/skifflet-v020d4")
+STATE = Path("/var/lib/skifflet-v020d4")
+UNIT = "skifflet-v020d4.service"
+SOCK = Path("/run/skifflet-v020d4/api.sock")
 VERSION = [0, 2]
 
 
@@ -47,9 +47,9 @@ def until(check, timeout=5):
 def start():
     settings = [
         "Type=exec",
-        "RuntimeDirectory=skifflet-v020d3",
+        "RuntimeDirectory=skifflet-v020d4",
         "RuntimeDirectoryMode=0700",
-        "StateDirectory=skifflet-v020d3",
+        "StateDirectory=skifflet-v020d4",
         "StateDirectoryMode=0700",
         "UMask=0077",
         "LimitCORE=0",
@@ -61,6 +61,7 @@ def start():
         "systemd-run",
         "--quiet",
         "--collect",
+        "--setenv=SKIFFLET_OFFLINE=1",
         "--unit",
         UNIT,
         *["--property=" + p for p in settings],
@@ -120,6 +121,14 @@ def pulls():
     assert cli("pull", "hello-world:latest")["cached"] is True
     layered = cli("pull", "bash:5.3")
     assert layered["tag"] == "bash:5.3" and layered["cached"] is False
+    view = cli("image", "inspect", "bash:5.3")
+    assert view["digest"] == layered["digest"] and not view["referenced"]
+    assert view["compressed_layer_bytes"] == 6826703
+    assert [layer["compressed_bytes"] for layer in view["layers"]] == [
+        3873817,
+        2952553,
+        333,
+    ]
     assert cli("rmi", "bash@" + layered["digest"])["removed"]
     assert cli("pull", "bash:5.3") == layered
     pins = json.loads((BIN / "images.json").read_text())
@@ -173,6 +182,7 @@ def cache_checks(pins):
         last.chmod(0o400)
         cli("images", outcome="unavailable")
         cli("rmi", "bash", outcome="unavailable")
+        cli("image", "inspect", "bash", outcome="unavailable")
         run("bash:5.3", "drift-layer", outcome="unavailable")
     finally:
         saved.replace(last)
@@ -367,6 +377,7 @@ def layered_image(pins):
     result = cli("wait", token, outcome="complete")
     assert result["result"]["code"] == 0, result
     cli("rmi", "bash:5.3", outcome="conflict")
+    assert cli("image", "inspect", "bash")["referenced"]
     expected = [
         "969db38cec39234976bc9534050e775072dbbea72485690a61eca63fe4983d39  /etc/alpine-release",
         "00630b24cd2d1a3f07fe473aff182b42a3796f01c7c95e91f52e33efe5ec003f  /usr/local/bin/bash",
@@ -374,7 +385,9 @@ def layered_image(pins):
     ]
     until(lambda: cli("logs", token)["lines"] == expected)
     finish(receipt, pins["bash"], expected[0])
+    assert not cli("image", "inspect", "bash:5.3")["referenced"]
     assert cli("rmi", "bash:5.3")["removed"]
+    cli("image", "inspect", "bash:5.3", outcome="rejected")
     cli("rmi", "bash", outcome="rejected")
     run("bash:5.3", "absent", outcome="rejected")
     assert run("bash:5.3", "layers") == receipt
@@ -411,6 +424,9 @@ def main():
         stop()
         assert start() == session
         assert live(sleeping) == before
+        assert cli("image", "inspect", "alpine")["referenced"]
+        page = operation(op="history", limit=2)
+        assert page["next"] == sleeping["invocation"] and len(page["items"]) == 2
         cli("rmi", "alpine", outcome="conflict")
         assert {i["image"] for i in cli("images")["items"]} == {"alpine", "hello-world"}
         assert run("alpine", "sleep", "--", "sleep", "8") == sleeping
@@ -428,6 +444,16 @@ def main():
         assert run("hello-world", "hello") == hello
         assert run("alpine", "release") == release
         assert not cli("ps")["items"]
+        full = cli("ps", "-a")
+        assert len(full["items"]) == 8 and all(i["clean"] for i in full["items"])
+        assert full["next"] is None
+        assert cli("ps", "-a", "--before", page["next"])["items"] == full["items"][-1:]
+        for bad in [{"limit": 0}, {"limit": 33}, {"limit": 3, "before": "0" * 32}]:
+            assert operation(op="history", **bad)["outcome"] == "rejected"
+        print(
+            "Verified ordered image metadata and history pagination across new attempts",
+            flush=True,
+        )
     finally:
         if SOCK.exists():
             stop()

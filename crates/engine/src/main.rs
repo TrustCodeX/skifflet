@@ -25,9 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v020d3/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v020d3";
-const CONTROLLER: &str = "/system.slice/skifflet-v020d3.service";
+const BIN: &str = "/opt/skifflet-v020d4/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v020d4";
+const CONTROLLER: &str = "/system.slice/skifflet-v020d4.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 fn token(s: &str) -> bool {
@@ -77,6 +77,8 @@ fn session() -> Result<api::Session> {
         capabilities: [
             "info",
             "images",
+            "imageinspect",
+            "history",
             "rmi",
             "pull",
             "pullstatus",
@@ -107,6 +109,8 @@ fn dispatch(
             return Ok(json!({"outcome":"ok","session":hello,"build":env!("CARGO_PKG_VERSION")}))
         }
         Images {} => return profile::inventory(),
+        ImageInspect { image } => return store::inspect(&image, e),
+        History { before, limit } => return e.history(before.as_deref(), limit),
         Rmi { image } => return pulls.remove(&image, e),
         Pull { image } => return pulls.request(&image, None),
         Pullstatus { image, pull } => return pulls.request(&image, Some(&pull)),

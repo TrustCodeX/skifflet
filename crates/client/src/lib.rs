@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const SOCKET: &str = "/run/skifflet-v020d3/api.sock";
+pub const SOCKET: &str = "/run/skifflet-v020d4/api.sock";
 pub const VERSION: [u16; 2] = [0, 2];
 pub const MAX_REQUEST: usize = 2048;
 pub const MAX_REPLY: usize = 65536;
@@ -42,6 +42,13 @@ pub struct Request {
 pub enum Operation {
     Info {},
     Images {},
+    ImageInspect {
+        image: String,
+    },
+    History {
+        before: Option<String>,
+        limit: u8,
+    },
     Rmi {
         image: String,
     },
