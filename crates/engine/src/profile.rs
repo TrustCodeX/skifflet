@@ -317,6 +317,7 @@ fn immutable(path: &Path) -> Result<fs::Metadata> {
 struct Tree {
     extension: Option<&'static str>,
     extra: Option<&'static str>,
+    resolver: bool,
     copy_files: bool,
     entries: Vec<String>,
     bytes: u64,
@@ -338,6 +339,9 @@ impl Tree {
                     && ((self.extension.is_some_and(|t| name == t))
                         || self.extra.is_some_and(|t| name == t))
                 {
+                    continue;
+                }
+                if self.resolver && rel == Path::new("etc") && name == "resolv.conf" {
                     continue;
                 }
                 self.walk(src, &rel.join(name), dest)?;
@@ -415,6 +419,20 @@ pub fn check_new_tree(src: &Path, expected: &str) -> Result<()> {
 pub fn verify(src: &Path, name: &str) -> Result<String> {
     verify_tree(src, name, None, None)
 }
+const RESOLVER: &[u8] = b"nameserver 10.42.0.1\noptions timeout:1 attempts:1\n";
+fn check_resolver(root: &Path) -> Result<()> {
+    ensure!(immutable(&root.join("etc"))?.is_dir());
+    let path = root.join("etc/resolv.conf");
+    let m = immutable(&path)?;
+    ensure!(
+        m.is_file()
+            && m.nlink() == 1
+            && m.mode() & 0o777 == 0o444
+            && m.len() == RESOLVER.len() as u64
+            && fs::read(path)? == RESOLVER
+    );
+    Ok(())
+}
 fn verify_tree(
     src: &Path,
     name: &str,
@@ -425,7 +443,12 @@ fn verify_tree(
     let bundle = intent.is_some() && dest.is_none();
     let expected = pin(image(name)?, "tree")?;
     ensure!(immutable(src)?.is_dir());
+    let networked = intent.is_some_and(|i| i.options.network.is_some());
+    if networked && bundle {
+        check_resolver(src)?;
+    }
     let mut tree = Tree {
+        resolver: networked && bundle,
         extension: (bundle && extension(name)).then(|| program(name)),
         extra: storage.filter(|_| bundle).map(Attachment::target),
         copy_files: storage.is_some_and(Attachment::scratch),
@@ -496,6 +519,14 @@ impl Intent {
     pub fn prepare_root(&self, root: &Path) -> Result<()> {
         fs::create_dir(root.parent().context("bundle path")?)?;
         let tree = verify_tree(&self.source()?, &self.profile, Some(root), Some(self))?;
+        if self.options.network.is_some() {
+            ensure!(immutable(&root.join("etc"))?.is_dir());
+            let mut f = fs::File::create_new(root.join("etc/resolv.conf"))?;
+            std::io::Write::write_all(&mut f, RESOLVER)?;
+            f.set_permissions(fs::Permissions::from_mode(0o444))?;
+            f.sync_all()?;
+            fs::File::open(root.join("etc"))?.sync_all()?;
+        }
         if let Some(storage) = &self.storage {
             storage.prepare(root)?;
         }
@@ -553,6 +584,9 @@ impl Intent {
             } else if hub::policy().is_some() {
                 terminal::command_syscalls(&mut spec);
             }
+            if self.options.network.is_some() {
+                lan::configure(&mut spec);
+            }
             return spec.to_string();
         }
         config(
@@ -582,7 +616,11 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
     );
     if oci::find(name).is_some() {
         let p = intent.process.as_ref().context("missing OCI process")?;
-        ensure!(intent.storage.is_none() && intent.network.is_none() && intent.setting.is_none());
+        ensure!(intent.storage.is_none() && intent.setting.is_none());
+        ensure!(intent.network.is_some() == intent.options.network.is_some());
+        if let Some(generation) = &intent.network {
+            ensure!(token(generation) && intent.terminal.is_none());
+        }
         ensure!(
             *p == store::process(
                 name,
