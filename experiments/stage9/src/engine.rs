@@ -573,7 +573,10 @@ impl Engine {
                     return Ok(rejected());
                 };
                 #[cfg(feature = "network")]
-                if matches!(i.profile.as_str(), network::DB | network::FRONT) {
+                if matches!(
+                    i.profile.as_str(),
+                    network::DB | network::FRONT | network::REDIS | network::NGINX
+                ) {
                     return Ok(rejected());
                 }
                 (i.workload.clone(), "", *key, Some((i, p)))
