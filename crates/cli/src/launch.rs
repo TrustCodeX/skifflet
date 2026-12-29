@@ -33,6 +33,17 @@ pub fn parse(args: &mut Vec<String>) -> Result<Launch> {
             )
         };
         match key {
+            "--network" | "--name" | "-p" | "--publish" => {
+                let field = match key {
+                    "--network" => &mut options.network,
+                    "--name" => &mut options.name,
+                    _ => &mut options.publish,
+                };
+                ensure!(
+                    field.replace(value.to_owned()).is_none(),
+                    "duplicate network flag"
+                );
+            }
             "-e" | "--env" => options.env.push(value.into()),
             "--memory" | "--cpus" | "--pids-limit" => {
                 ensure!(seen.insert(key), "duplicate resource flag");
@@ -61,6 +72,40 @@ mod tests {
     use super::*;
     fn argv(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
+    }
+    #[test]
+    fn explicit_private_endpoints() {
+        let mut args =
+            argv("run --network=private --name api-2 -p 127.0.0.1:18080:8080 image --name arg");
+        let opts = parse(&mut args).unwrap();
+        assert_eq!(opts.target().unwrap(), Some(8080));
+        assert_eq!(args, argv("run image --name arg"));
+        for bad in [
+            "--network host --name foo",
+            "--name foo",
+            "--network private",
+            "-p 127.0.0.1:18080:8080",
+            "--network private --name localhost",
+            "--network private --name a.b",
+            "--network private --name 127",
+            "--network private --name a --name b",
+        ] {
+            assert!(parse(&mut argv(&format!("run {bad} image"))).is_err());
+        }
+        for bad in [
+            "0.0.0.0:18080:8080",
+            "127.0.0.1:18081:8080",
+            "127.0.0.1:18080:80",
+            "127.0.0.1:18080:8080/udp",
+            "127.0.0.1:18080:+8080",
+            "127.0.0.1:18080:65536",
+            "127.0.0.1:18080:8080 -p 127.0.0.1:18080:8080",
+        ] {
+            assert!(parse(&mut argv(&format!(
+                "run --network private --name api --publish={bad} image"
+            )))
+            .is_err());
+        }
     }
     #[test]
     fn options_stop_at_image() {
