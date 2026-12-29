@@ -14,7 +14,7 @@ fn server(redis: bool) -> io::Result<Command> {
     if redis {
         let mut cmd = Command::new("/usr/local/bin/redis-server");
         let limit = env::var("CACHE_LIMIT").map_err(|_| io::ErrorKind::InvalidInput)?;
-        if limit != "8mb" {
+        if !matches!(limit.as_str(), "8mb" | "4mb") {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         cmd.args([
@@ -33,13 +33,15 @@ fn server(redis: bool) -> io::Result<Command> {
             &limit,
             "--maxclients",
             "32",
+            "--set-proc-title",
+            "no",
             "--daemonize",
             "no",
         ]);
         Ok(cmd)
     } else {
         let greeting = env::var("SITE_NAME").map_err(|_| io::ErrorKind::InvalidInput)?;
-        if greeting != "skifflet" {
+        if !matches!(greeting.as_str(), "skifflet" | "preview") {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         fs::write(
@@ -89,7 +91,10 @@ pub fn probe(redis: bool) -> io::Result<()> {
         stream.write_all(super::REQUEST)?;
         let mut bytes = Vec::new();
         stream.take(512).read_to_end(&mut bytes)?;
-        if bytes.starts_with(b"HTTP/1.0 200 ") && bytes.ends_with(b"\r\n\r\nskifflet") {
+        if (bytes.starts_with(b"HTTP/1.0 200 ") || bytes.starts_with(b"HTTP/1.1 200 "))
+            && env::var("SITE_NAME")
+                .is_ok_and(|site| bytes.ends_with(format!("\r\n\r\n{site}").as_bytes()))
+        {
             return Ok(());
         }
     }

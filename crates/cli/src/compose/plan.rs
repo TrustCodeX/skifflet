@@ -92,7 +92,9 @@ impl Project {
 
     fn plan(&self, inventory: Option<&[Value]>) -> Result<Value> {
         let pins: Value = serde_json::from_str(include_str!("../../../engine/images.json"))?;
-        let counter = serde_json::to_value(self)? == skifflet_client::counter();
+        let model = serde_json::to_value(self)?;
+        let servers = skifflet_client::settings(&model).is_some();
+        let supported = servers || model == skifflet_client::counter();
         let order = self.order()?;
         let mut rows = vec![];
         let mut blocked = BTreeSet::new();
@@ -121,7 +123,7 @@ impl Project {
                     "sha256:{}",
                     pin["manifest"].as_str().context("missing digest")?
                 );
-                if !counter && !command_supported(repo, service) {
+                if !supported && !command_supported(repo, service) {
                     problem(
                         "command",
                         "image defaults or command differ from the reviewed workload",
@@ -149,7 +151,7 @@ impl Project {
                 problem("image", "expected a reviewed tag or qualified digest");
             }
             let res = &service.resources;
-            if !counter && !res.contains_key("network_mode") {
+            if !supported && !res.contains_key("network_mode") {
                 problem("networks", "project networking is unavailable");
             }
             if !res.contains_key("read_only") {
@@ -162,14 +164,16 @@ impl Project {
                 ("ports", "host publication is unavailable"),
                 ("volumes", "mounts are unavailable"),
                 ("healthcheck", "health probes are unavailable"),
+                ("restart", "restart policy requires a reviewed server"),
+                ("environment", "environment requires a reviewed server"),
             ] {
-                if !counter && res.contains_key(key) {
+                if !supported && res.contains_key(key) {
                     problem(key, reason);
                 }
             }
             for (dep, edge) in &service.depends_on {
                 let path = format!("depends_on.{dep}");
-                if edge.condition == "service_healthy" {
+                if !servers && edge.condition == "service_healthy" {
                     problem(&path, "no health evidence");
                 }
                 if edge.required && blocked.contains(dep) {
@@ -185,10 +189,10 @@ impl Project {
             );
         }
         Ok(
-            json!({"project":self.name,"mode":"review","execution_supported":counter && blocked.is_empty(),
+            json!({"project":self.name,"mode":"review","execution_supported":supported && blocked.is_empty(),
           "volumes":self.volume_plan()?,"inventory_checked":inventory.is_some(),"blocked_services":blocked,"start_order":order,
           "shutdown_order":order.iter().rev().collect::<Vec<_>>(),"services":rows,
-          "runtime_policy":{"uid":65532,"network":if counter{"counter_default"}else{"none"},"read_only":true,"memory_mib":64,"tasks":32,"max_active":2}}),
+          "runtime_policy":{"uid":65532,"network":if servers{"servers_default"}else if supported{"counter_default"}else{"none"},"read_only":true,"memory_mib":64,"tasks":32,"max_active":2}}),
         )
     }
 }

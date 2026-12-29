@@ -8,7 +8,7 @@ use std::{
 
 const HELP: &str = "skifflet info | images | ps [-a [--before INVOCATION]]
 skifflet compose [-f FILE] up [-d] [--request KEY] | down [--request KEY]
-skifflet compose [-f FILE] ps | logs [db|web]
+skifflet compose [-f FILE] ps | logs [db|web|redis|nginx]
 skifflet compose [-p PROJECT] -f FILE config [--format json | --volumes]
 skifflet compose [-p PROJECT] -f FILE plan [--local]
 skifflet compose [-p PROJECT] -f FILE impact TARGET [--from CONSUMER]
