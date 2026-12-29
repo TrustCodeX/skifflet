@@ -5,6 +5,7 @@ compile_error!("both cgroup limits and startup arbitration are mandatory");
 mod engine;
 #[path = "../../../experiments/stage9/src/host.rs"]
 mod host;
+mod hub;
 #[path = "../../../experiments/stage1/src/main.rs"]
 mod launcher;
 mod network;
@@ -32,9 +33,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v080/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v080";
-const CONTROLLER: &str = "/system.slice/skifflet-v080.service";
+const BIN: &str = "/opt/skifflet-v090/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v090";
+const CONTROLLER: &str = "/system.slice/skifflet-v090.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 fn token(s: &str) -> bool {
@@ -76,7 +77,7 @@ fn session() -> Result<api::Session> {
     }
     let engine = fs::read_to_string(identity)?;
     ensure!(token(&engine));
-    Ok(api::Session {
+    let mut session = api::Session {
         version: api::VERSION,
         engine,
         boot: boot()?,
@@ -110,7 +111,18 @@ fn session() -> Result<api::Session> {
         .to_vec(),
         max_request: api::MAX_REQUEST,
         max_reply: api::MAX_REPLY,
-    })
+    };
+    if let Some(p) = hub::policy() {
+        session.scope = "root:public-hub".into();
+        session.capabilities.retain(|c| {
+            !matches!(
+                c.as_str(),
+                "compose" | "storagejobs" | "labnetwork" | "volumecreate" | "volumeremove"
+            ) && (p.allow_terminal || c != "terminal")
+        });
+        session.capabilities.push("public-hub".into());
+    }
+    Ok(session)
 }
 
 fn dispatch(
@@ -120,10 +132,22 @@ fn dispatch(
     op: Operation,
 ) -> Result<Value> {
     use Operation::*;
+    if hub::policy().is_some()
+        && matches!(
+            &op,
+            Compose { .. } | VolumeCreate { .. } | VolumeRemove { .. }
+        )
+    {
+        return Ok(
+            json!({"outcome":"rejected","reason":"operation unavailable in public image deployment"}),
+        );
+    }
     let args = match op {
         Compose { project, action } => return e.compose(project, action),
         Info {} => {
-            return Ok(json!({"outcome":"ok","session":hello,"build":env!("CARGO_PKG_VERSION")}))
+            return Ok(
+                json!({"outcome":"ok","session":hello,"build":env!("CARGO_PKG_VERSION"),"hub_policy":hub::policy()}),
+            )
         }
         Volumes {} => return volume::list(e),
         VolumeCreate { name } => return volume::create(e, &name),
@@ -292,6 +316,7 @@ fn main() -> Result<()> {
     unsafe {
         libc::umask(0o077);
     }
+    hub::load()?;
     oci::load()?;
     let mut args = env::args().skip(1);
     let role = args.next().unwrap_or_default();

@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const SOCKET: &str = "/run/skifflet-v080/api.sock";
+pub const SOCKET: &str = "/run/skifflet-v090/api.sock";
 pub const VERSION: [u16; 2] = [0, 2];
 pub const MAX_REQUEST: usize = 2048;
 pub const MAX_REPLY: usize = 65536;
