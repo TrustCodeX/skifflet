@@ -14,6 +14,7 @@ pub struct Volume {
     pub id: String,
     pub device: u64,
     pub inode: u64,
+    pub uid: u32,
 }
 
 fn root() -> PathBuf {
@@ -34,7 +35,7 @@ fn rejected() -> Value {
 
 pub fn init(engine: &Engine) -> Result<()> {
     engine.db.execute_batch("CREATE TABLE IF NOT EXISTS volumes(
-        name TEXT PRIMARY KEY NOT NULL, id TEXT UNIQUE NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL
+        name TEXT PRIMARY KEY NOT NULL, id TEXT UNIQUE NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL,uid INTEGER NOT NULL
     )")?;
     if !root().try_exists()? {
         ensure!(
@@ -61,8 +62,9 @@ impl Volume {
             m.is_dir()
                 && m.dev() == self.device
                 && m.ino() == self.inode
-                && m.uid() == OWNER
-                && m.gid() == OWNER
+                && matches!(self.uid, OWNER | 70)
+                && m.uid() == self.uid
+                && m.gid() == self.uid
                 && m.mode() & 0o7777 == 0o700,
             "volume identity changed"
         );
@@ -149,13 +151,14 @@ fn objects(engine: &Engine) -> Result<Vec<Volume>> {
     private(&root())?;
     let mut q = engine
         .db
-        .prepare("SELECT name,id,device,inode FROM volumes ORDER BY name LIMIT ?")?;
+        .prepare("SELECT name,id,device,inode,uid FROM volumes ORDER BY name LIMIT ?")?;
     let rows = q.query_map([MAX_VOLUMES + 1], |row| {
         Ok(Volume {
             name: row.get(0)?,
             id: row.get(1)?,
             device: row.get(2)?,
             inode: row.get(3)?,
+            uid: row.get(4)?,
         })
     })?;
     let mut objects = vec![];
@@ -188,6 +191,10 @@ pub fn inspect(engine: &Engine, name: &str) -> Result<Value> {
 }
 
 pub fn create(engine: &Engine, name: &str) -> Result<Value> {
+    create_owned(engine, name, OWNER)
+}
+fn create_owned(engine: &Engine, name: &str, uid: u32) -> Result<Value> {
+    ensure!(matches!(uid, OWNER | 70));
     if !valid(name) {
         return Ok(rejected());
     }
@@ -205,7 +212,7 @@ pub fn create(engine: &Engine, name: &str) -> Result<Value> {
     ensure!(token(&id));
     let path = root().join(&id);
     fs::create_dir(&path)?;
-    chown(&path, Some(OWNER), Some(OWNER))?;
+    chown(&path, Some(uid), Some(uid))?;
     let dir = fs::File::open(&path)?;
     dir.sync_all()?;
     fs::File::open(root())?.sync_all()?;
@@ -215,28 +222,65 @@ pub fn create(engine: &Engine, name: &str) -> Result<Value> {
         id,
         device: m.dev(),
         inode: m.ino(),
+        uid,
     };
     v.verify()?;
     engine.db.execute(
-        "INSERT INTO volumes(name,id,device,inode) VALUES(?,?,?,?)",
-        params![v.name, v.id, v.device, v.inode],
+        "INSERT INTO volumes(name,id,device,inode,uid) VALUES(?,?,?,?,?)",
+        params![v.name, v.id, v.device, v.inode, v.uid],
     )?;
     Ok(v.view())
 }
 
 pub fn for_service(engine: &Engine, project: &str, service: &str, name: &str) -> Result<Volume> {
+    provision(engine, project, service, name, "sqlite", OWNER)
+}
+pub fn preflight(engine: &Engine, model: &api::OciProject) -> Result<()> {
+    let current = objects(engine)?;
+    let mut total = current.len();
+    for job in &model.jobs {
+        for (target, name) in &job.mounts {
+            if let Some(v) = current.iter().find(|v| v.name == *name) {
+                ensure!(
+                    v.uid == job.uid && owned(engine, v, &model.name, &job.name, target)?,
+                    "foreign volume"
+                );
+            } else {
+                total += 1;
+            }
+        }
+    }
+    ensure!(total <= MAX_VOLUMES, "volume quota");
+    Ok(())
+}
+fn owned(engine: &Engine, v: &Volume, project: &str, service: &str, target: &str) -> Result<bool> {
+    Ok(engine.db.query_row("SELECT EXISTS(SELECT 1 FROM oci_volumes WHERE id=? AND name=? AND project=? AND service=? AND target=?)",params![v.id,v.name,project,service,target],|r|r.get(0))?)
+}
+pub fn provision(
+    engine: &Engine,
+    project: &str,
+    service: &str,
+    name: &str,
+    target: &str,
+    uid: u32,
+) -> Result<Volume> {
     let tx = engine.db.unchecked_transaction()?;
     if lookup(engine, name)?.is_none() {
-        let created = create(engine, name)?;
+        let created = create_owned(engine, name, uid)?;
         let id = created["id"].as_str().context("cannot provision volume")?;
         tx.execute(
-            "INSERT INTO oci_volumes VALUES(?,?,?,?)",
-            params![id, name, project, service],
+            "INSERT INTO oci_volumes VALUES(?,?,?,?,?)",
+            params![id, name, project, service, target],
         )?;
     }
     let v = lookup(engine, name)?.context("missing volume")?;
-    ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM oci_volumes WHERE id=? AND name=? AND project=? AND service=?)",params![v.id,v.name,project,service],|r|r.get::<_,bool>(0))?,"foreign volume");
-    v.database()?;
+    ensure!(
+        v.uid == uid && owned(engine, &v, project, service, target)?,
+        "foreign volume"
+    );
+    if target == "sqlite" {
+        v.database()?;
+    }
     tx.commit()?;
     Ok(v)
 }
@@ -248,7 +292,10 @@ pub fn remove(engine: &Engine, name: &str, id: &str) -> Result<Value> {
     if id != v.id {
         return Ok(json!({"outcome":"conflict","reason":"volume identity changed"}));
     }
-    if engine.referenced(|i| i.storage.as_ref().is_some_and(|a| a.references(&v)))? {
+    if engine.referenced(|i| {
+        i.storage.as_ref().is_some_and(|a| a.references(&v))
+            || i.mounts.as_ref().is_some_and(|a| a.references(&v))
+    })? {
         return Ok(json!({"outcome":"conflict","reason":"volume in use"}));
     }
     v.verify()?;
@@ -264,10 +311,25 @@ pub fn remove(engine: &Engine, name: &str, id: &str) -> Result<Value> {
         )? {
             return Ok(rejected());
         }
-        let Ok(file) = v.database() else {
-            return Ok(rejected());
-        };
-        file
+        let target: String =
+            engine
+                .db
+                .query_row("SELECT target FROM oci_volumes WHERE id=?", [id], |r| {
+                    r.get(0)
+                })?;
+        if target == "sqlite" {
+            let Ok(file) = v.database() else {
+                return Ok(rejected());
+            };
+            file
+        } else {
+            if fs::read_dir(v.path())?.next().is_some() {
+                return Ok(
+                    json!({"outcome":"conflict","reason":"retire application data before removing the volume"}),
+                );
+            }
+            None
+        }
     } else if engine.owns_volume(&v.id)? {
         ensure!(engine.project_down()?, "project owns volume");
         v.has_count()?.then_some("count".into())

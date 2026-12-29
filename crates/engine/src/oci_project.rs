@@ -4,7 +4,7 @@ use super::*;
 use api::OciProject;
 
 pub(super) const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS oci_volumes(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,project TEXT NOT NULL,service TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS oci_volumes(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,project TEXT NOT NULL,service TEXT NOT NULL,target TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS oci_projects(
  generation TEXT PRIMARY KEY, project TEXT NOT NULL, revision TEXT NOT NULL,
  network TEXT NOT NULL, phase TEXT NOT NULL, deadline INTEGER NOT NULL);
@@ -98,24 +98,25 @@ fn prepare(model: &OciProject) -> Result<Vec<Intent>> {
                     .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
             "private resolver unavailable"
         );
-        if job.writable || job.volume.is_some() {
-            let target = root
-                .parent()
-                .unwrap()
-                .join(if job.writable { "work" } else { "data" });
+        let root = root.parent().unwrap();
+        for target in job
+            .mounts
+            .keys()
+            .map(|s| &s[1..])
+            .chain(job.writable.then_some("work"))
+            .chain(job.bind.then_some("input"))
+        {
             ensure!(
-                target
+                root.join(target)
                     .symlink_metadata()
                     .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
-                "reserved storage target"
+                "reserved mount target"
             );
         }
-        let mut intent = Intent::new(key, key, None)?;
+        let mut intent = Intent::new(&format!("compose-{}-{}", model.name, job.name), key, None)?;
         if job.probe.is_some() {
             ensure!(
-                root.parent()
-                    .unwrap()
-                    .join("skifflet-init")
+                root.join("skifflet-init")
                     .symlink_metadata()
                     .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
                 "reserved health supervisor"
@@ -188,7 +189,7 @@ impl Engine {
                 let mut view = p.view(&i);
                 self.network.inspect(&i, &mut view);
                 let mut row = json!({"service":m.name,"health":health,"restarts":m.restarts,"max_restarts":m.budget,"image":m.image,"phase":p.phase,"instance":view["instance"],
-                    "storage":i.storage.as_ref().map(storage::Attachment::view),"invocation":i.id,"network":g.network,"address":view["network"]["address"],
+                    "storage":view["storage"],"invocation":i.id,"network":g.network,"address":view["network"]["address"],
                     "published":view["network"]["published"],"requested":i.options.publish,"exit":view["result"]["code"]});
                 if logs {
                     let evidence = if p.events.contains_key("launcher") {
@@ -227,7 +228,9 @@ impl Engine {
             Ok(m) => m,
             Err(e) => return Ok(reject(&e.to_string())),
         };
-        if model.extended() {
+        if model.jobs.iter().any(|j| j.shell_entry)
+            || (model.extended() && !hub::policy().is_some_and(|p| p.allow_compose_mounts))
+        {
             return Ok(reject("extended mounts unavailable"));
         }
         if model.stateful() && !hub::policy().is_some_and(|p| p.allow_stateful_compose) {
@@ -284,8 +287,23 @@ impl Engine {
                     };
                     leases.commit(m);
                 }
+                let mounted = hub::policy().is_some_and(|p| p.allow_compose_mounts);
+                if mounted && volume::preflight(self, &model).is_err() {
+                    return Ok(reject("volume owner or capacity mismatch"));
+                }
+                let input = if model.jobs.iter().any(|j| j.bind) {
+                    let Ok(pin) = mounts::Input::pin() else {
+                        return Ok(reject("operator input unavailable"));
+                    };
+                    Some(pin)
+                } else {
+                    None
+                };
                 for (job, i) in model.jobs.iter().zip(&mut intents) {
-                    if let Some(label) = &job.volume {
+                    if mounted {
+                        i.mounts =
+                            Some(mounts::Mounts::new(self, name, job, &i.id, input.as_ref())?);
+                    } else if let Some(label) = &job.volume {
                         let Ok(v) = volume::for_service(self, name, &job.name, label) else {
                             return Ok(reject("volume unavailable or foreign"));
                         };
@@ -391,6 +409,10 @@ impl Engine {
         let old = &m.intent;
         let mut next = Intent::new(&old.workload, &old.profile, old.storage.clone())?;
         ensure!(next.revision == old.revision && next.fixture == old.fixture);
+        next.mounts = old.mounts.clone();
+        if let Some(m) = &next.mounts {
+            m.verify_sources()?;
+        }
         next.options = old.options.clone();
         next.probe = old.probe;
         let process = old.process.as_ref().context("missing process")?;
@@ -448,6 +470,11 @@ impl Engine {
                     p.stop = true;
                 }
                 return self.save(&i, &p);
+            }
+            for m in self.members(&g)? {
+                if let Some(plan) = m.intent.mounts {
+                    plan.retire()?;
+                }
             }
             self.network.install_project(Default::default());
             return self.advance(

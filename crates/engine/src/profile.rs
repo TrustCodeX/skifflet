@@ -317,6 +317,7 @@ fn immutable(path: &Path) -> Result<fs::Metadata> {
 struct Tree {
     extension: Option<&'static str>,
     extra: Option<&'static str>,
+    targets: Vec<String>,
     resolver: bool,
     copy_files: bool,
     entries: Vec<String>,
@@ -337,7 +338,8 @@ impl Tree {
                 let name = entry?.file_name();
                 if rel.as_os_str().is_empty()
                     && ((self.extension.is_some_and(|t| name == t))
-                        || self.extra.is_some_and(|t| name == t))
+                        || self.extra.is_some_and(|t| name == t)
+                        || self.targets.iter().any(|t| name == t.as_str()))
                 {
                     continue;
                 }
@@ -459,7 +461,15 @@ fn verify_tree(
             (bundle && extension(name)).then(|| program(name))
         },
         extra: storage.filter(|_| bundle).map(Attachment::target),
-        copy_files: storage.is_some_and(Attachment::scratch),
+        targets: intent
+            .filter(|_| bundle)
+            .and_then(|i| i.mounts.as_ref())
+            .map(mounts::Mounts::targets)
+            .unwrap_or_default(),
+        copy_files: storage.is_some_and(Attachment::scratch)
+            || intent
+                .and_then(|i| i.mounts.as_ref())
+                .is_some_and(mounts::Mounts::writable),
         ..Tree::default()
     };
     tree.walk(src, Path::new(""), dest)?;
@@ -508,6 +518,9 @@ impl Intent {
         if let Some(storage) = &self.storage {
             view["storage"] = storage.view();
         }
+        if let Some(m) = &self.mounts {
+            view["storage"] = m.view();
+        }
         view["main_process"] = json!(if self.probe.is_some()
             || matches!(self.profile.as_str(), "alpine-sleep" | "redis" | "nginx")
         {
@@ -536,6 +549,9 @@ impl Intent {
         }
         if let Some(storage) = &self.storage {
             storage.prepare(root)?;
+        }
+        if let Some(m) = &self.mounts {
+            m.verify(root, true)?;
         }
         if self.probe.is_some() || extension(&self.profile) {
             // systemd may give StateDirectory its own mount even on the same device.
@@ -617,6 +633,9 @@ impl Intent {
             if let Some(a) = &self.storage {
                 a.configure(&mut spec);
             }
+            if let Some(m) = &self.mounts {
+                m.configure(&mut spec);
+            }
             return spec.to_string();
         }
         config(
@@ -681,6 +700,10 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
         ensure!(intent.process.is_none() && intent.terminal.is_none());
     }
     let root = bundle.join("rootfs");
+    if let Some(m) = &intent.mounts {
+        ensure!(intent.storage.is_none() && intent.process.is_some() && intent.network.is_some());
+        m.verify(&root, false)?;
+    }
     let tree = verify_tree(&root, name, None, Some(&intent))?;
     if let Some(a) = intent.storage.as_ref() {
         a.verify(&root)?;

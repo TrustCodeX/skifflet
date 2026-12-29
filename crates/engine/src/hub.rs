@@ -21,6 +21,12 @@ pub struct Policy {
     #[serde(default)]
     pub allow_stateful_compose: bool,
     #[serde(default)]
+    pub allow_compose_mounts: bool,
+    #[serde(default)]
+    pub input_digest: Option<String>,
+    #[serde(default)]
+    pub ipc_image: Option<String>,
+    #[serde(default)]
     pub allow_loopback_publish: bool,
     pub allow_defaults: bool,
     pub allow_commands: bool,
@@ -76,6 +82,20 @@ impl Policy {
                 .all(|key| self.environment.iter().any(|allowed| allowed == key))
     }
     fn checked(self) -> Result<Self> {
+        ensure!(
+            !self.allow_compose_mounts || self.allow_stateful_compose,
+            "mounts require stateful Compose"
+        );
+        for digest in [&self.input_digest, &self.ipc_image].into_iter().flatten() {
+            ensure!(
+                self.allow_compose_mounts
+                    && digest.len() == 64
+                    && digest
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+                "invalid mount grant"
+            );
+        }
         ensure!(
             !self.allow_stateful_compose || self.allow_oci_compose,
             "stateful Compose requires OCI Compose"
@@ -331,6 +351,9 @@ mod tests {
             allow_private_network: false,
             allow_oci_compose: false,
             allow_stateful_compose: false,
+            allow_compose_mounts: false,
+            input_digest: None,
+            ipc_image: None,
             allow_loopback_publish: false,
             allow_defaults: false,
             allow_commands: false,
