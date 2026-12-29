@@ -34,9 +34,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v0110/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v0110";
-const CONTROLLER: &str = "/system.slice/skifflet-v0110.service";
+const BIN: &str = "/opt/skifflet-v0120/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v0120";
+const CONTROLLER: &str = "/system.slice/skifflet-v0120.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 fn token(s: &str) -> bool {

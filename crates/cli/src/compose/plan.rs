@@ -96,6 +96,40 @@ impl Project {
         let servers = skifflet_client::settings(&model).is_some();
         let supported = servers || model == skifflet_client::counter();
         let order = self.order()?;
+        if !supported {
+            if let Ok(project) = skifflet_client::OciProject::parse(&model) {
+                let mut blocked = Vec::new();
+                let mut services = Vec::new();
+                for job in project.jobs {
+                    let digest = job.image.split_once('@').unwrap().1;
+                    let mut blockers = vec![];
+                    let local = match inventory {
+                        None => "unchecked",
+                        Some(images)
+                            if images.iter().any(|image| {
+                                image["digest"] == digest && image["platform"] == "linux/amd64"
+                            }) =>
+                        {
+                            "verified"
+                        }
+                        Some(_) => {
+                            blocked.push(job.name.clone());
+                            blockers.push(json!({"field":format!("services.{}.image",job.name),"reason":"missing platform digest"}));
+                            "missing"
+                        }
+                    };
+                    services.push(json!({"service":job.name,"image":job.image,"expected_digest":digest,"local":local,
+                        "depends_on":self.services[&job.name].depends_on,"blockers":blockers,
+                        "publish":job.options.publish,"memory_mib":job.options.memory_mib,"tasks":job.options.pids,"cpu_millis":job.options.cpu_millis}));
+                }
+                return Ok(
+                    json!({"project":self.name,"mode":"review","execution_supported":blocked.is_empty(),
+                    "inventory_checked":inventory.is_some(),"admission":"requires controller policy and port reservation",
+                    "start_order":order,"shutdown_order":order.iter().rev().collect::<Vec<_>>(),"services":services,
+                    "blocked_services":blocked,"volumes":[],"runtime_policy":{"uid":65532,"read_only":true,"network":project.network,"max_active":2}}),
+                );
+            }
+        }
         let mut rows = vec![];
         let mut blocked = BTreeSet::new();
         for name in &order {

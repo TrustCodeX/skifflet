@@ -120,6 +120,10 @@ fn service(name: &str, v: &Value) -> Result<Service> {
         &[
             "image",
             "network_mode",
+            "networks",
+            "mem_limit",
+            "cpus",
+            "pids_limit",
             "pull_policy",
             "read_only",
             "entrypoint",
@@ -138,10 +142,11 @@ fn service(name: &str, v: &Value) -> Result<Service> {
             vars.as_object().is_some_and(|items| !items.is_empty()
                 && items.iter().all(|(key, v)| matches!(
                     key.as_str(),
-                    "CACHE_LIMIT" | "SITE_NAME"
+                    "CACHE_LIMIT" | "SITE_NAME" | "REPORT" | "LANG"
                 ) && v.as_str().is_some_and(|s| !s.is_empty()
                     && s.len() <= 32
-                    && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')))),
+                    && s.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_'))))),
             "{path}.environment requires reviewed literal variables"
         );
     }
@@ -241,7 +246,11 @@ fn parse_named(text: &str, project_name: Option<&str>) -> Result<Project> {
     options.with_snippet = false;
     let doc: Value = serde_saphyr::from_str_with_options(text, options)
         .map_err(|_| anyhow::anyhow!("invalid or unsupported Compose YAML"))?;
-    fields(&doc, &["name", "services", "volumes"], "project")?;
+    fields(
+        &doc,
+        &["name", "services", "volumes", "networks"],
+        "project",
+    )?;
     let name = project_name
         .or_else(|| doc["name"].as_str())
         .filter(|s| name_ok(s))
