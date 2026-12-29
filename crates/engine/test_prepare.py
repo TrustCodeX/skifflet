@@ -14,6 +14,27 @@ import prepare as p
 
 
 class Preparation(unittest.TestCase):
+    def test_read_only_aliases_stay_in_the_final_layer(self):
+        def archive(target):
+            data = io.BytesIO()
+            with tarfile.open(fileobj=data, mode="w") as tar:
+                info = tarfile.TarInfo("file")
+                tar.addfile(info)
+                link = tarfile.TarInfo("alias")
+                link.type = tarfile.LNKTYPE
+                link.linkname = target
+                tar.addfile(link)
+            return data.getvalue()
+
+        entries = {}
+        p.apply_layer(entries, archive("file"), 10, final_aliases=True)
+        self.assertEqual(entries[PurePosixPath("alias")][1], "file")
+        for target in ("../file", "/file", "missing"):
+            with self.assertRaises(ValueError):
+                p.apply_layer({}, archive(target), 10, final_aliases=True)
+        with self.assertRaises(ValueError):
+            p.apply_layer({}, archive("file"), 10)
+
     def test_server_projection_requires_exact_diff_and_complete_files(self):
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w"):
@@ -29,7 +50,6 @@ class Preparation(unittest.TestCase):
         fs["diff_ids"] = ["sha256:" + p.digest(raw)]
         with self.assertRaisesRegex(ValueError, "incomplete runtime"):
             p.server_files("redis", [{"size": 1}], fs, read)
-
 
     def test_corrupt_blobs_and_wrong_length(self):
         with tempfile.TemporaryDirectory() as tmp:

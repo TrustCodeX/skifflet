@@ -138,6 +138,10 @@ def source(name, cache, resolve=False):
     return read
 
 
+def generic(name):
+    return name.startswith("oci@sha256:")
+
+
 def image(name, pin, read):
     manifest = json.loads(
         read(
@@ -168,7 +172,14 @@ def image(name, pin, read):
         defaults["Env"].extend(
             ["_BASH_VERSION=5.3.20", "_BASH_BASELINE=5.3", "_BASH_LATEST_PATCH=20"]
         )
-    require(config["config"] == defaults, "image defaults")
+    if generic(name):
+        require(
+            name == "oci@sha256:" + pin["manifest"]
+            and isinstance(config["config"], dict),
+            "OCI config",
+        )
+    else:
+        require(config["config"] == defaults, "image defaults")
     layers = manifest["layers"]
     require(
         1 <= len(layers) <= 4 and sum(d["size"] for d in layers) <= 10 << 20,
@@ -204,7 +215,7 @@ def link_target(path, target):
     return os.path.relpath("/" + "/".join(parts), "/" + str(path.parent))
 
 
-def apply_layer(entries, data, remaining):
+def apply_layer(entries, data, remaining, *, final_aliases=False):
     # Work entirely in the virtual tree. No path from a tar is followed on disk.
     updates = {}
     seen = set()
@@ -212,6 +223,22 @@ def apply_layer(entries, data, remaining):
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
         for member in archive:
             path = PurePosixPath(member.name)
+            if final_aliases and member.name in (".", "./") and member.isdir():
+                continue
+            # Some static multicall archives use hundreds of hard links.
+            # Normalize only final-layer aliases of an earlier regular file
+            # in the same layer. Never ask the host to resolve a tar link.
+            if final_aliases and member.islnk():
+                target = PurePosixPath(member.linkname)
+                require(
+                    target in updates
+                    and updates[target][0].isfile()
+                    and member.size == 0
+                    and not member.mode & 0o6000,
+                    "unsupported hard link",
+                )
+                member.type = tarfile.SYMTYPE
+                member.linkname = "/" + str(target)
             require(
                 0 < len(path.parts) <= 32
                 and not path.is_absolute()
@@ -329,7 +356,7 @@ def server_files(name, layers, filesystem, read):
     return files
 
 
-def unpack(archives, root):
+def unpack(archives, root, *, oci=False):
     if isinstance(archives, dict):
         for mount in ("dev", "proc", "tmp"):
             (root / mount).mkdir()
@@ -345,8 +372,10 @@ def unpack(archives, root):
         return
     entries = {}
     remaining = 1024
-    for data in archives:
-        remaining = apply_layer(entries, data, remaining)
+    for index, data in enumerate(archives):
+        remaining = apply_layer(
+            entries, data, remaining, final_aliases=oci and index + 1 == len(archives)
+        )
     for mount in ("dev", "proc", "tmp"):
         key = PurePosixPath(mount)
         require(key not in entries or entries[key][0].isdir(), "mountpoint")
@@ -392,7 +421,12 @@ def worker(name, offline, mode):
         and not os.getgroups(),
         "worker credentials",
     )
-    pin = PINS[name]
+    if generic(name):
+        require(offline is not None and mode == "pin", "offline digest required")
+        policy = json.loads(Path(__file__).with_name("oci.json").read_bytes())
+        pin = policy[name]
+    else:
+        pin = PINS[name]
     read = source(name, offline, mode in ("tag", "refresh"))
     if mode == "refresh":
         return
@@ -406,14 +440,14 @@ def worker(name, offline, mode):
     archive = image(name, pin, save)
     root = Path("rootfs")
     root.mkdir()
-    unpack(archive, root)
+    unpack(archive, root, oci=generic(name))
     require(tree(root) == pin["tree"], "normalized root mismatch")
 
 
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("output", nargs="?", type=Path)
-    args.add_argument("--worker", choices=PINS)
+    args.add_argument("--worker")
     args.add_argument("--mode", choices=("pin", "tag", "refresh"), default="pin")
     args.add_argument("--offline", type=Path, help="read blobs named by bare SHA-256")
     options = args.parse_args()

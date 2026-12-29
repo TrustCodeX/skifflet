@@ -5,14 +5,21 @@ use std::os::unix::fs::{lchown, PermissionsExt};
 use std::process::{Child, Command, Stdio};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v060/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v060/blobs";
+const WORKER: &str = "/opt/skifflet-v070/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v070/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
     Ok(format!("{name}:{}", profile::pin(name, "tag")?))
 }
 
+pub fn is_tag(name: &str, reference: &str) -> bool {
+    oci::find(name).is_none() && tag(name).is_ok_and(|t| t == reference)
+}
+
 pub fn resolve(reference: &str) -> Option<&'static str> {
+    if let Some(name) = oci::reference(reference) {
+        return Some(name);
+    }
     profile::NAMES.into_iter().find(|name| {
         reference == *name
             || tag(name).is_ok_and(|t| t == reference)
@@ -24,7 +31,12 @@ fn store() -> PathBuf {
     Path::new(BASE).join("images")
 }
 pub fn location(name: &str) -> Result<PathBuf> {
-    Ok(store().join(profile::pin(name, "manifest")?))
+    let hash = profile::pin(name, "manifest")?;
+    Ok(store().join(if oci::find(name).is_some() {
+        format!("oci-{hash}")
+    } else {
+        hash
+    }))
 }
 
 fn blob(path: &Path, key: &str, size: u64) -> Result<Vec<u8>> {
@@ -88,11 +100,11 @@ fn verified_manifest(path: &Path, name: &str) -> Result<Value> {
     private(path)?;
     let pin = profile::pin(name, "manifest")?;
     let pins: Value = serde_json::from_str(include_str!("../images.json"))?;
-    let manifest: Value = serde_json::from_slice(&blob(
-        path,
-        &pin,
-        pins[name]["size"].as_u64().context("size")?,
-    )?)?;
+    let size = match oci::find(name) {
+        Some(a) => a.size,
+        None => pins[name]["size"].as_u64().context("size")?,
+    };
+    let manifest: Value = serde_json::from_slice(&blob(path, &pin, size)?)?;
     // The exact pinned manifest authenticates the complete descriptor chain. The unprivileged
     // worker checks the diff ID. The controller independently checks the final tree.
     let layers = manifest["layers"].as_array().context("layers")?;
@@ -124,7 +136,7 @@ pub fn inspect(reference: &str, engine: &engine::Engine) -> Result<Value> {
     }
     let manifest = verified_manifest(&dir, name)?;
     let binding = bound_tag(name)?;
-    if reference == tag(name)? && binding.is_none() {
+    if is_tag(name, reference) && binding.is_none() {
         return Ok(missing());
     }
     let tree = profile::verify(&dir.join("rootfs"), name)?;
@@ -267,7 +279,7 @@ impl Pulls {
                 json!({"outcome":"conflict","reason":"pull or container still references this image"}),
             );
         }
-        if cached(name)?.is_none() || (tag(name)? == reference && bound_tag(name)?.is_none()) {
+        if cached(name)?.is_none() || (is_tag(name, reference) && bound_tag(name)?.is_none()) {
             return Ok(json!({"outcome":"rejected","reason":"image not found"}));
         }
         // Only this single controller publishes, admits and retires roots.
@@ -286,15 +298,15 @@ impl Pulls {
             return Ok(json!({"outcome":"rejected","reason":"unreviewed reference"}));
         };
         let digest = profile::revision(name)?;
-        if matches!(name, "redis" | "nginx")
-            && (reference == tag(name)?
+        if (oci::find(name).is_some() || matches!(name, "redis" | "nginx"))
+            && (is_tag(name, reference)
                 || env::var_os("SKIFFLET_OFFLINE").as_deref() != Some(std::ffi::OsStr::new("1")))
         {
             return Ok(
-                json!({"outcome":"rejected","reason":"server profiles require offline pinned imports"}),
+                json!({"outcome":"rejected","reason":"this profile requires offline pinned imports"}),
             );
         }
-        let tagged = tag(name)? == reference;
+        let tagged = is_tag(name, reference);
         if poll.is_some() && !self.jobs.contains_key(name) {
             return Ok(json!({"outcome":"unknown","reason":"pull session lost, inspect images"}));
         }

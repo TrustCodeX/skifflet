@@ -5,8 +5,8 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 pub use storage::{attachment, Attachment};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v060/skifflet-init";
-const NET: &str = "/opt/skifflet-v060/skifflet-net";
+const INIT: &str = "/opt/skifflet-v070/skifflet-init";
+const NET: &str = "/opt/skifflet-v070/skifflet-net";
 fn extension(mode: &str) -> bool {
     mode == "alpine-sleep" || network::enabled(mode)
 }
@@ -41,6 +41,9 @@ pub fn resolve(name: &str, command: &[&str]) -> Option<&'static str> {
     }
 }
 pub fn image(mode: &str) -> Result<&'static str> {
+    if let Some(name) = oci::reference(mode) {
+        return Ok(name);
+    }
     match mode {
         "bash" => Ok("bash"),
         "nginx" => Ok("nginx"),
@@ -52,6 +55,13 @@ pub fn image(mode: &str) -> Result<&'static str> {
     }
 }
 pub fn pin(name: &str, field: &str) -> Result<String> {
+    if let Some(a) = oci::find(name) {
+        return match field {
+            "tree" => Ok(a.tree.clone()),
+            "manifest" => Ok(a.manifest.clone()),
+            _ => anyhow::bail!("digest-only image"),
+        };
+    }
     let pins: Value = serde_json::from_str(PINS)?;
     Ok(pins[name][field]
         .as_str()
@@ -73,7 +83,7 @@ pub fn log_line(line: &str) -> bool {
 pub fn deployment() -> Result<String> {
     Ok(serde_json::to_string(&json!({
         "identity":fs::read_to_string(Path::new(BASE).join("identity"))?,
-        "init":init_digest(Path::new(INIT))?,"network":init_digest(Path::new(NET))?,"schema":3, "policy":digest(TEMPLATE), "images":digest(PINS),
+        "init":init_digest(Path::new(INIT))?,"network":init_digest(Path::new(NET))?,"schema":4,"oci":oci::identity()?, "policy":digest(TEMPLATE), "images":digest(PINS),
         "lock":digest(include_str!("../../../Cargo.lock")),
         "binary":digest(fs::read("/proc/self/exe")?)
     }))?)
@@ -394,13 +404,13 @@ fn verify_tree(
 
 pub fn inventory() -> Result<Value> {
     let mut items = vec![];
-    for name in NAMES {
+    for name in NAMES.into_iter().chain(oci::names()) {
         let Some(tree) = store::cached(name)? else {
             continue;
         };
         items.push(
             json!({"image":name,"digest":revision(name)?,"tree":tree,"tag":store::bound_tag(name)?,"platform":"linux/amd64",
-            "args":serde_json::from_str::<Value>(&config("preview",name,None,None,None))?["process"]["args"]}),
+            "args":if oci::find(name).is_some(){Value::Null}else{serde_json::from_str::<Value>(&config("preview",name,None,None,None))?["process"]["args"].clone()}}),
         );
     }
     Ok(json!({"outcome":"ok","items":items}))
@@ -540,7 +550,7 @@ mod tests {
 
     #[test]
     fn commands_are_fixed_and_offline() {
-        for name in NAMES {
+        for name in NAMES.into_iter().chain(oci::names()) {
             let spec: Value = serde_json::from_str(&config("abc", name, None, None, None)).unwrap();
             assert_eq!(spec["process"]["user"]["uid"], 65532);
             assert_eq!(spec["root"]["readonly"], true);

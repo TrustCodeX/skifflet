@@ -8,6 +8,7 @@ mod host;
 #[path = "../../../experiments/stage1/src/main.rs"]
 mod launcher;
 mod network;
+mod oci;
 mod profile;
 #[cfg(not(feature = "network"))]
 compile_error!("the preview requires network ownership hooks");
@@ -30,9 +31,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v060/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v060";
-const CONTROLLER: &str = "/system.slice/skifflet-v060.service";
+const BIN: &str = "/opt/skifflet-v070/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v070";
+const CONTROLLER: &str = "/system.slice/skifflet-v070.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 fn token(s: &str) -> bool {
@@ -140,7 +141,7 @@ fn dispatch(
             let Some(name) = store::resolve(&image) else {
                 return Ok(json!({"outcome":"rejected","reason":"unreviewed image"}));
             };
-            let tagged = store::tag(name)? == image;
+            let tagged = store::is_tag(name, &image);
             let image = name.to_owned();
             if profile::resolve(
                 &image,
@@ -265,6 +266,7 @@ fn main() -> Result<()> {
     unsafe {
         libc::umask(0o077);
     }
+    oci::load()?;
     let mut args = env::args().skip(1);
     let role = args.next().unwrap_or_default();
     ensure!(args.next().is_none());
