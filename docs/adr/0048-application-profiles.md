@@ -77,6 +77,8 @@ Reject partial publication, host environment inheritance, ambiguous script
 resolution, resource drift, false claims of a running application or any
 workload left behind.
 
+[ADR 0049](0049-application-network.md) proposes opt-in private networking for these jobs.
+
 ## Outcome
 
 Open for review. This is a Linux developer experiment.
