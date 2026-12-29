@@ -201,6 +201,8 @@ mod tests {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Process {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scratch_volume: Option<String>,
     pub args: Vec<String>,
     pub env: Vec<String>,
     pub cwd: String,
@@ -333,6 +335,56 @@ fn strings(v: &Value) -> Result<Vec<String>> {
         .collect()
 }
 
+// An explicit shell override is available only to a digest authorized
+// for the private IPC profile. Never run image entrypoint setup as root.
+pub fn overridden(root: &Path, mut metadata: Value, cmd: &[String]) -> Result<Process> {
+    ensure!(cmd.len() == 2 && cmd[0] == "-ec");
+    let cfg = &mut metadata["config"];
+    ensure!(
+        cfg["StopSignal"] == "SIGINT",
+        "expected reviewed interrupt policy"
+    );
+    let volumes = cfg["Volumes"]
+        .as_object()
+        .context("expected image volume")?;
+    ensure!(volumes.len() == 1);
+    let (target, options) = volumes.iter().next().unwrap();
+    ensure!(
+        target.starts_with("/var/lib/")
+            && options == &json!({})
+            && lookup(root, target, true)?.as_deref() == Some(&target[1..])
+    );
+    let mut path = root.to_owned();
+    for component in target[1..].split('/') {
+        path.push(component);
+        ensure!(path.symlink_metadata()?.is_dir());
+    }
+    ensure!(
+        fs::read_dir(path)?.next().is_none(),
+        "nonempty image volume"
+    );
+    let target = target.clone();
+    cfg["Volumes"] = Value::Null;
+    cfg["StopSignal"] = Value::Null;
+    cfg["Entrypoint"] = json!(["/bin/sh"]);
+    // Permit horizontal whitespace in this pinned image's build flags.
+    let env = cfg["Env"].as_array_mut().context("missing environment")?;
+    let original = env
+        .iter()
+        .map(|v| {
+            v.as_str()
+                .map(String::from)
+                .context("invalid image environment")
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for (v, s) in env.iter_mut().zip(&original) {
+        *v = json!(s.replace('\t', " "));
+    }
+    let mut process = derive(root, &metadata, cmd, false)?;
+    process.env = original;
+    process.scratch_volume = Some(target);
+    Ok(process)
+}
 pub fn process(root: &Path, metadata: &Value, cmd: &[String]) -> Result<Process> {
     derive(root, metadata, cmd, hub::policy().is_some())
 }
@@ -436,6 +488,7 @@ fn derive(root: &Path, metadata: &Value, cmd: &[String], scripts: bool) -> Resul
         }
     }
     Ok(Process {
+        scratch_volume: None,
         args,
         env,
         cwd: cwd.into(),

@@ -88,7 +88,8 @@ fn prepare(model: &OciProject) -> Result<Vec<Intent>> {
         ensure!(job
             .image
             .ends_with(&format!("@{}", profile::revision(key)?)));
-        let process = store::process(key, &job.command, false, &job.options)?;
+        let process =
+            store::service_process(key, &job.command, false, &job.options, job.shell_entry)?;
         let root = store::location(key)?.join("rootfs/etc");
         ensure!(
             root.symlink_metadata()?.is_dir()
@@ -114,7 +115,7 @@ fn prepare(model: &OciProject) -> Result<Vec<Intent>> {
             );
         }
         let mut intent = Intent::new(&format!("compose-{}-{}", model.name, job.name), key, None)?;
-        if job.probe.is_some() {
+        if job.probe.is_some() || job.shell_entry {
             ensure!(
                 root.join("skifflet-init")
                     .symlink_metadata()
@@ -228,9 +229,7 @@ impl Engine {
             Ok(m) => m,
             Err(e) => return Ok(reject(&e.to_string())),
         };
-        if model.jobs.iter().any(|j| j.shell_entry)
-            || (model.extended() && !hub::policy().is_some_and(|p| p.allow_compose_mounts))
-        {
+        if model.extended() && !hub::policy().is_some_and(|p| p.allow_compose_mounts) {
             return Ok(reject("extended mounts unavailable"));
         }
         if model.stateful() && !hub::policy().is_some_and(|p| p.allow_stateful_compose) {
@@ -275,8 +274,12 @@ impl Engine {
                 if !self.project_down()? || !self.active()?.is_empty() {
                     return Ok(conflict("another workload is active"));
                 }
-                let Ok(mut intents) = prepare(&model) else {
-                    return Ok(reject("image, command, resolver or policy unavailable"));
+                let mut intents = match prepare(&model) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        eprintln!("project admission: {err:#}");
+                        return Ok(reject("image, command, resolver or policy unavailable"));
+                    }
                 };
                 // Reserve every endpoint, including a deferred publisher. On
                 // error the temporary LAN drops without touching live state.
@@ -416,11 +419,12 @@ impl Engine {
         next.options = old.options.clone();
         next.probe = old.probe;
         let process = old.process.as_ref().context("missing process")?;
-        next.process = Some(store::process(
+        next.process = Some(store::service_process(
             &old.profile,
             &process.replacement,
             false,
             &old.options,
+            old.ipc(),
         )?);
         ensure!(next.process == old.process);
         let lease = self.network.reserve(&mut next)?;

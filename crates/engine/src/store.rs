@@ -190,6 +190,15 @@ pub fn process(
     terminal: bool,
     options: &api::Launch,
 ) -> Result<oci::Process> {
+    service_process(name, cmd, terminal, options, false)
+}
+pub fn service_process(
+    name: &str,
+    cmd: &[String],
+    terminal: bool,
+    options: &api::Launch,
+    ipc: bool,
+) -> Result<oci::Process> {
     let policy = oci::find(name).context("missing admission")?;
     if terminal {
         ensure!(policy.shell() && cmd == ["sh"]);
@@ -200,7 +209,19 @@ pub fn process(
     let manifest = verified_manifest(&path, name)?;
     let root = path.join("rootfs");
     profile::verify(&root, name)?;
-    let mut process = oci::process(&root, &metadata(&path, &manifest)?, cmd)?;
+    let cfg = metadata(&path, &manifest)?;
+    let mut process = if ipc {
+        ensure!(
+            !terminal
+                && options.network.is_some()
+                && options.publish.is_none()
+                && hub::policy().and_then(|p| p.ipc_image.as_ref()) == Some(&policy.manifest),
+            "IPC grant requires the pinned image and private network"
+        );
+        oci::overridden(&root, cfg, cmd)?
+    } else {
+        oci::process(&root, &cfg, cmd)?
+    };
     if options != &api::Launch::default() {
         ensure!(
             hub::policy().is_some_and(|p| p.grants(options)),
