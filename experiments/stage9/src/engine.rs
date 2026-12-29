@@ -188,7 +188,7 @@ impl Progress {
 }
 
 pub struct Engine {
-    db: Connection,
+    pub(super) db: Connection,
     boot: String,
 }
 

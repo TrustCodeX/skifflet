@@ -1,0 +1,197 @@
+//! Local, controller-owned storage. Names are labels, never host paths.
+use super::*;
+use engine::Engine;
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use std::os::unix::fs::chown;
+
+const MAX_VOLUMES: usize = 16;
+pub const OWNER: u32 = 65532;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Volume {
+    pub name: String,
+    pub id: String,
+    pub device: u64,
+    pub inode: u64,
+}
+
+fn root() -> PathBuf {
+    Path::new(BASE).join("volumes")
+}
+
+fn valid(name: &str) -> bool {
+    (1..=63).contains(&name.len())
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b))
+}
+
+fn rejected() -> Value {
+    json!({"outcome":"rejected","reason":"unknown or invalid volume"})
+}
+
+pub fn init(engine: &Engine) -> Result<()> {
+    engine.db.execute_batch("CREATE TABLE IF NOT EXISTS volumes(
+        name TEXT PRIMARY KEY NOT NULL, id TEXT UNIQUE NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL
+    )")?;
+    if !root().try_exists()? {
+        ensure!(
+            engine
+                .db
+                .query_row("SELECT count(*) FROM volumes", [], |r| r.get::<_, usize>(0))?
+                == 0
+        );
+        fs::create_dir(root())?;
+        fs::File::open(BASE)?.sync_all()?;
+    }
+    private(&root())
+}
+
+impl Volume {
+    pub fn path(&self) -> PathBuf {
+        root().join(&self.id)
+    }
+    pub fn verify(&self) -> Result<()> {
+        ensure!(valid(&self.name) && token(&self.id));
+        private(&root())?;
+        let m = self.path().symlink_metadata()?;
+        ensure!(
+            m.is_dir()
+                && m.dev() == self.device
+                && m.ino() == self.inode
+                && m.uid() == OWNER
+                && m.gid() == OWNER
+                && m.mode() & 0o7777 == 0o700,
+            "volume identity changed"
+        );
+        Ok(())
+    }
+    fn view(&self) -> Value {
+        json!({"outcome":"ok","name":self.name,"driver":"local","id":self.id})
+    }
+}
+
+fn objects(engine: &Engine) -> Result<Vec<Volume>> {
+    private(&root())?;
+    let mut q = engine
+        .db
+        .prepare("SELECT name,id,device,inode FROM volumes ORDER BY name LIMIT ?")?;
+    let rows = q.query_map([MAX_VOLUMES + 1], |row| {
+        Ok(Volume {
+            name: row.get(0)?,
+            id: row.get(1)?,
+            device: row.get(2)?,
+            inode: row.get(3)?,
+        })
+    })?;
+    let mut objects = vec![];
+    for row in rows {
+        let vol = row?;
+        vol.verify()?;
+        objects.push(vol);
+    }
+    // An interrupted change or a foreign entry must never be adopted.
+    ensure!(
+        objects.len() <= MAX_VOLUMES && fs::read_dir(root())?.count() == objects.len(),
+        "incomplete volume registry"
+    );
+    Ok(objects)
+}
+pub fn lookup(engine: &Engine, name: &str) -> Result<Option<Volume>> {
+    Ok(objects(engine)?.into_iter().find(|v| v.name == name))
+}
+pub fn list(engine: &Engine) -> Result<Value> {
+    let items = objects(engine)?
+        .iter()
+        .map(Volume::view)
+        .collect::<Vec<_>>();
+    Ok(json!({"outcome":"ok","items":items}))
+}
+pub fn inspect(engine: &Engine, name: &str) -> Result<Value> {
+    Ok(lookup(engine, name)?
+        .map(|v| v.view())
+        .unwrap_or_else(rejected))
+}
+
+pub fn create(engine: &Engine, name: &str) -> Result<Value> {
+    if !valid(name) {
+        return Ok(rejected());
+    }
+    let existing = objects(engine)?;
+    if let Some(v) = existing.iter().find(|v| v.name == name) {
+        return Ok(v.view());
+    }
+    if existing.len() == MAX_VOLUMES {
+        return Ok(json!({"outcome":"conflict","reason":"volume limit"}));
+    }
+    ensure!(engine::fs2_available()? > 1 << 30, "low disk space");
+    let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?
+        .trim()
+        .replace('-', "");
+    ensure!(token(&id));
+    let path = root().join(&id);
+    fs::create_dir(&path)?;
+    chown(&path, Some(OWNER), Some(OWNER))?;
+    let dir = fs::File::open(&path)?;
+    dir.sync_all()?;
+    fs::File::open(root())?.sync_all()?;
+    let m = dir.metadata()?;
+    let v = Volume {
+        name: name.into(),
+        id,
+        device: m.dev(),
+        inode: m.ino(),
+    };
+    v.verify()?;
+    engine.db.execute(
+        "INSERT INTO volumes(name,id,device,inode) VALUES(?,?,?,?)",
+        params![v.name, v.id, v.device, v.inode],
+    )?;
+    Ok(v.view())
+}
+
+pub fn remove(engine: &Engine, name: &str, id: &str) -> Result<Value> {
+    let Some(v) = lookup(engine, name)? else {
+        return Ok(rejected());
+    };
+    if id != v.id {
+        return Ok(json!({"outcome":"conflict","reason":"volume identity changed"}));
+    }
+    v.verify()?;
+    // Never recursively remove unknown contents.
+    fs::remove_dir(v.path())?;
+    fs::File::open(root())?.sync_all()?;
+    ensure!(
+        engine.db.execute(
+            "DELETE FROM volumes WHERE name=? AND id=?",
+            params![name, id]
+        )? == 1
+    );
+    Ok(json!({"outcome":"ok","name":name,"id":id,"removed":true}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scoped_labels_only() {
+        for name in ["counter_data", "v1", "a-b", &"z".repeat(63)] {
+            assert!(valid(name));
+        }
+        for name in [
+            "",
+            "..",
+            "../etc",
+            "_bad",
+            "a/b",
+            "a:b",
+            "A",
+            "a\n",
+            &"x".repeat(64),
+        ] {
+            assert!(!valid(name));
+        }
+    }
+}
