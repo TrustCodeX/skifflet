@@ -1,7 +1,9 @@
 //! Attachment identities live in the intent. Only the controller allocates
 //! resources. A retry clones the plan and revalidates the original sources.
 use super::*;
+mod secret;
 use engine::Engine;
+pub use secret::Secret;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -58,6 +60,9 @@ impl Input {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
         );
+        if hub::policy().is_some_and(|p| p.secret_application_digest.is_some()) {
+            ensure!(name == "init.sh");
+        }
         let m = file.symlink_metadata()?;
         ensure!(
             m.is_file()
@@ -124,6 +129,7 @@ pub struct Mounts {
     named: BTreeMap<String, Volume>,
     input: Option<Input>,
     work: Option<Work>,
+    secret: Option<Secret>,
 }
 impl Mounts {
     pub fn new(
@@ -132,6 +138,7 @@ impl Mounts {
         job: &api::ComposeJob,
         id: &str,
         input: Option<&Input>,
+        secret: Option<Secret>,
     ) -> Result<Self> {
         let mut named = BTreeMap::new();
         for (target, name) in &job.mounts {
@@ -144,6 +151,7 @@ impl Mounts {
             .transpose()?;
         Ok(Self {
             uid: job.uid,
+            secret,
             named,
             input: if job.bind {
                 Some(input.context("input unavailable")?.clone())
@@ -174,6 +182,13 @@ impl Mounts {
             .keys()
             .map(|s| s[1..].to_string())
             .chain(self.input.as_ref().map(|_| "input".into()))
+            .chain(self.secret.as_ref().map(|_| "run/secrets".into()))
+            .chain(
+                self.secret
+                    .as_ref()
+                    .filter(|s| s.client())
+                    .map(|_| "skifflet-app".into()),
+            )
             .chain(self.work.as_ref().map(|_| "work".into()))
             .collect()
     }
@@ -188,6 +203,12 @@ impl Mounts {
         if let Some(input) = &self.input {
             ensure!(input == &Input::pin()?, "bind source replaced");
         }
+        if let Some(s) = &self.secret {
+            ensure!(
+                s == &Secret::pin(&s.name, self.uid)?,
+                "credential source changed"
+            );
+        }
         if let Some(work) = &self.work {
             work.verify(self.uid)?;
         }
@@ -195,7 +216,14 @@ impl Mounts {
     }
     pub fn verify(&self, root: &Path, create: bool) -> Result<()> {
         self.verify_sources()?;
+        if let Some(s) = &self.secret {
+            ensure!(root.join("run").symlink_metadata()?.is_dir());
+            s.verify_app(root, create)?;
+        }
         for target in self.targets() {
+            if target == "skifflet-app" {
+                continue;
+            }
             let path = root.join(target);
             if create {
                 fs::create_dir(&path)?;
@@ -224,6 +252,9 @@ impl Mounts {
         };
         for (target, v) in &self.named {
             mount(target, v.path(), "rw")
+        }
+        if let Some(s) = &self.secret {
+            mount("/run/secrets", s.source(), "ro");
         }
         if self.input.is_some() {
             mount("/input", INPUT.into(), "ro")
@@ -261,6 +292,7 @@ mod tests {
         };
         let mut mounts = Mounts {
             uid: 70,
+            secret: None,
             named: BTreeMap::new(),
             input: Some(Input {
                 dir: identity.clone(),

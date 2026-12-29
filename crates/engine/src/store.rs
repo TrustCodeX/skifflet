@@ -214,7 +214,10 @@ pub fn service_process(
         ensure!(
             !terminal
                 && options.network.is_some()
-                && options.publish.is_none()
+                && (options.publish.is_none()
+                    || (options.target()? == Some(8080)
+                        && cmd == ["-ec", "exec /skifflet-app"]
+                        && hub::policy().is_some_and(|p| p.secret_application_digest.is_some())))
                 && hub::policy().and_then(|p| p.ipc_image.as_ref()) == Some(&policy.manifest),
             "IPC grant requires the pinned image and private network"
         );

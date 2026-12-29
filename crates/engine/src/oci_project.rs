@@ -79,7 +79,7 @@ impl Member {
     }
 }
 
-fn prepare(model: &OciProject) -> Result<Vec<Intent>> {
+fn prepare(model: &OciProject) -> Result<Vec<(Intent, Option<mounts::Secret>)>> {
     ensure!(fs2_available()? > 1 << 30, "low disk space");
     let mut jobs = vec![];
     for job in &model.jobs {
@@ -126,7 +126,12 @@ fn prepare(model: &OciProject) -> Result<Vec<Intent>> {
         intent.probe = job.probe;
         intent.process = Some(process);
         intent.options = job.options.clone();
-        jobs.push(intent);
+        let secret = job
+            .secret
+            .as_ref()
+            .map(|s| mounts::Secret::preflight(root, s, job.uid))
+            .transpose()?;
+        jobs.push((intent, secret));
     }
     Ok(jobs)
 }
@@ -229,6 +234,11 @@ impl Engine {
             Ok(m) => m,
             Err(e) => return Ok(reject(&e.to_string())),
         };
+        if model.jobs.iter().any(|j| j.secret.is_some())
+            != hub::policy().is_some_and(|p| p.secret_application_digest.is_some())
+        {
+            return Ok(reject("credential profile mismatch"));
+        }
         if model.extended() && !hub::policy().is_some_and(|p| p.allow_compose_mounts) {
             return Ok(reject("extended mounts unavailable"));
         }
@@ -274,7 +284,7 @@ impl Engine {
                 if !self.project_down()? || !self.active()?.is_empty() {
                     return Ok(conflict("another workload is active"));
                 }
-                let mut intents = match prepare(&model) {
+                let mut prepared = match prepare(&model) {
                     Ok(v) => v,
                     Err(err) => {
                         eprintln!("project admission: {err:#}");
@@ -284,7 +294,7 @@ impl Engine {
                 // Reserve every endpoint, including a deferred publisher. On
                 // error the temporary LAN drops without touching live state.
                 let mut leases = lan::Lan::default();
-                for i in &mut intents {
+                for (i, _) in &mut prepared {
                     let Ok(m) = leases.reserve(i) else {
                         return Ok(conflict("network or port unavailable"));
                     };
@@ -302,10 +312,17 @@ impl Engine {
                 } else {
                     None
                 };
-                for (job, i) in model.jobs.iter().zip(&mut intents) {
+                let mut intents = Vec::new();
+                for (job, (mut i, secret)) in model.jobs.iter().zip(prepared) {
                     if mounted {
-                        i.mounts =
-                            Some(mounts::Mounts::new(self, name, job, &i.id, input.as_ref())?);
+                        i.mounts = Some(mounts::Mounts::new(
+                            self,
+                            name,
+                            job,
+                            &i.id,
+                            input.as_ref(),
+                            secret,
+                        )?);
                     } else if let Some(label) = &job.volume {
                         let Ok(v) = volume::for_service(self, name, &job.name, label) else {
                             return Ok(reject("volume unavailable or foreign"));
@@ -315,6 +332,7 @@ impl Engine {
                         i.storage = Some(storage::Attachment::application(None));
                     }
                     i.config_digest = digest(i.config());
+                    intents.push(i);
                 }
                 generation = Some(intents[0].id.clone());
                 leases.project = generation.clone();

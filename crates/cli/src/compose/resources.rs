@@ -232,6 +232,13 @@ pub(super) fn service_fields(v: &Value) -> Result<Map<String, Value>> {
             out.insert(key.into(), Value::Array(entries));
         }
     }
+    if let Some(secrets) = v.get("secrets") {
+        ensure!(
+            secrets == &json!(["password"]) || secrets == &json!(["pgpass"]),
+            "expected one external credential reference"
+        );
+        out.insert("secrets".into(), secrets.clone());
+    }
     if let Some(env) = v.get("environment") {
         out.insert("environment".into(), env.clone());
     }
@@ -316,6 +323,20 @@ pub(super) fn project_fields(
         );
     }
     let mut declared = BTreeMap::new();
+    if let Some(secrets) = doc.get("secrets") {
+        ensure!(
+            secrets == &json!({"password":{"external":true},"pgpass":{"external":true}}),
+            "expected external credentials"
+        );
+        out.insert("secrets".into(), secrets.clone());
+    }
+    ensure!(
+        services
+            .values()
+            .any(|s| s.resources.contains_key("secrets"))
+            == doc.get("secrets").is_some(),
+        "missing or unused secret declarations"
+    );
     if let Some(volumes) = doc.get("volumes") {
         for (key, opts) in volumes.as_object().context("volumes must be a map")? {
             ensure!(name_ok(key), "invalid volume key");

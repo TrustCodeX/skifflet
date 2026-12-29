@@ -27,6 +27,8 @@ pub struct Policy {
     #[serde(default)]
     pub ipc_image: Option<String>,
     #[serde(default)]
+    pub secret_application_digest: Option<String>,
+    #[serde(default)]
     pub allow_loopback_publish: bool,
     pub allow_defaults: bool,
     pub allow_commands: bool,
@@ -86,7 +88,21 @@ impl Policy {
             !self.allow_compose_mounts || self.allow_stateful_compose,
             "mounts require stateful Compose"
         );
-        for digest in [&self.input_digest, &self.ipc_image].into_iter().flatten() {
+        ensure!(
+            self.secret_application_digest.is_none()
+                || (self.input_digest.is_some()
+                    && self.ipc_image.is_some()
+                    && self.allow_loopback_publish),
+            "incomplete credential policy"
+        );
+        for digest in [
+            &self.input_digest,
+            &self.ipc_image,
+            &self.secret_application_digest,
+        ]
+        .into_iter()
+        .flatten()
+        {
             ensure!(
                 self.allow_compose_mounts
                     && digest.len() == 64
@@ -354,6 +370,7 @@ mod tests {
             allow_compose_mounts: false,
             input_digest: None,
             ipc_image: None,
+            secret_application_digest: None,
             allow_loopback_publish: false,
             allow_defaults: false,
             allow_commands: false,
