@@ -77,6 +77,8 @@ routes, firewall, namespaces, listeners, ledger and helpers after cleanup.
 Reject any unexpected exposure, stale answer, leaked resource or false
 claim of an active binding.
 
+[ADR 0050](0050-oci-compose.md) proposes project ownership of these attachments for Compose services.
+
 ## Outcome
 
 Open for review. No release, reboot or change to the Mac client is proposed.
