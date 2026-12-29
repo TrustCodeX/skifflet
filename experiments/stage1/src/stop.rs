@@ -12,7 +12,13 @@ fn field<'a>(s: &'a str, key: &str) -> Result<&'a str> {
         .ok_or("missing identity field".into())
 }
 
-pub fn observe(id: &str, manager: &str, cg: &str, executable: &str) -> Result<()> {
+pub fn observe(
+    id: &str,
+    manager: &str,
+    cg: &str,
+    executable: &str,
+    handoff: Option<&str>,
+) -> Result<()> {
     // systemd also runs ExecStop after natural exits. There is no target then.
     if value("MAINPID").is_empty() || !Path::new("handoff").exists() {
         return Ok(());
@@ -29,6 +35,9 @@ pub fn observe(id: &str, manager: &str, cg: &str, executable: &str) -> Result<()
     };
     let proc = Path::new("/proc").join(pid.to_string());
     let expected = fs::metadata(Path::new("bundle/rootfs").join(executable))?;
+    let next = handoff
+        .map(|p| fs::metadata(Path::new("bundle/rootfs").join(p)))
+        .transpose()?;
     let deadline = Instant::now() + Duration::from_secs(1);
     let mut samples = 0;
     let outcome = loop {
@@ -51,7 +60,11 @@ pub fn observe(id: &str, manager: &str, cg: &str, executable: &str) -> Result<()
             format!("0::{cg}/workload")
         );
         let exe = fs::metadata(proc.join("exe"))?;
-        if (exe.dev(), exe.ino()) == (expected.dev(), expected.ino()) {
+        if (exe.dev(), exe.ino()) == (expected.dev(), expected.ino())
+            || next
+                .as_ref()
+                .is_some_and(|m| (exe.dev(), exe.ino()) == (m.dev(), m.ino()))
+        {
             let status = fs::read_to_string(proc.join("status"))?;
             let term = 1u64 << (libc::SIGTERM - 1);
             if u64::from_str_radix(field(&status, "SigCgt:")?, 16)? & term != 0 {

@@ -470,8 +470,7 @@ pub fn refusal(mode: &str) -> Result<Option<Value>> {
 impl Intent {
     pub fn describe_main(&self, view: &mut Value) {
         if let Some(process) = &self.process {
-            view["oci"] =
-                json!({"args":process.args,"cwd":process.cwd,"executable":process.executable});
+            view["oci"] = json!({"args":process.args,"cwd":process.cwd,"executable":process.executable,"script":process.script,"handoff":process.handoff});
         }
         if let Some(storage) = &self.storage {
             view["storage"] = storage.view();
@@ -510,6 +509,9 @@ impl Intent {
         }
         ensure!(self.fixture == binding(&self.profile, tree, extra_path(&self.profile))?);
         Ok(())
+    }
+    pub fn handoff(&self) -> Option<&str> {
+        self.process.as_ref()?.handoff.as_deref()
     }
     pub fn executable(&self) -> &str {
         self.process

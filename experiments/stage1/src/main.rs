@@ -244,7 +244,7 @@ pub fn run_profile(
     verify: fn(&str, &str) -> Result<PathBuf>,
     executable: &str,
 ) -> Result<()> {
-    run_profile_console(base, verify, executable, None)
+    run_profile_console(base, verify, executable, None, None)
 }
 
 pub fn run_profile_console(
@@ -252,6 +252,7 @@ pub fn run_profile_console(
     verify: fn(&str, &str) -> Result<PathBuf>,
     executable: &str,
     console: Option<PathBuf>,
+    handoff: Option<&str>,
 ) -> Result<()> {
     let action = env::args().nth(1).unwrap_or_default();
     if action.is_empty() {
@@ -275,7 +276,7 @@ pub fn run_profile_console(
         return cleanup(&id, &cg);
     }
     if action == "stop" {
-        return stop::observe(&id, &manager, &cg, executable);
+        return stop::observe(&id, &manager, &cg, executable, handoff);
     }
     let own = fs::read_to_string("/proc/self/cgroup")?;
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;

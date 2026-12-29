@@ -205,6 +205,10 @@ pub struct Process {
     pub env: Vec<String>,
     pub cwd: String,
     pub executable: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
     pub replacement: Vec<String>,
 }
 
@@ -306,14 +310,6 @@ fn lookup(root: &Path, path: &str, dir: bool) -> Result<Option<String>> {
             ensure!(m.is_dir() && m.mode() & 1 != 0, "inaccessible directory");
         } else {
             ensure!(m.is_file() && m.mode() & 1 != 0, "non-executable program");
-            // Interpreter scripts have a different observable executable.
-            let mut header = [0u8; 20];
-            use std::io::Read;
-            fs::File::open(&current)?.read_exact(&mut header)?;
-            ensure!(
-                &header[..6] == b"\x7fELF\x02\x01" && header[18..] == [62, 0],
-                "expected amd64 ELF"
-            );
             return Ok(Some(parts.join("/")));
         }
     }
@@ -338,6 +334,9 @@ fn strings(v: &Value) -> Result<Vec<String>> {
 }
 
 pub fn process(root: &Path, metadata: &Value, cmd: &[String]) -> Result<Process> {
+    derive(root, metadata, cmd, hub::policy().is_some())
+}
+fn derive(root: &Path, metadata: &Value, cmd: &[String], scripts: bool) -> Result<Process> {
     ensure!(metadata["os"] == "linux" && metadata["architecture"] == "amd64");
     let config = &metadata["config"];
     ensure!(config.is_object());
@@ -374,6 +373,7 @@ pub fn process(root: &Path, metadata: &Value, cmd: &[String]) -> Result<Process>
     }
     let mut args = strings(&config["Entrypoint"])?;
     let defaults = strings(&config["Cmd"])?;
+    let default_program = defaults.first().cloned();
     args.extend(if cmd.is_empty() {
         defaults
     } else {
@@ -383,32 +383,94 @@ pub fn process(root: &Path, metadata: &Value, cmd: &[String]) -> Result<Process>
         !args.is_empty() && args.len() <= 32 && !args[0].is_empty(),
         "missing process"
     );
-    let candidates = if args[0].contains('/') {
-        vec![args[0].clone()]
-    } else {
-        entries
-            .get("PATH")
-            .context("missing image PATH")?
-            .split(':')
-            .map(|dir| {
-                ensure!(absolute(dir), "unsafe PATH");
-                Ok(format!("{}/{}", dir.trim_end_matches('/'), args[0]))
-            })
-            .collect::<Result<Vec<_>>>()?
+    let resolve = |program: &str| -> Result<Option<(String, String)>> {
+        let candidates = if program.contains('/') {
+            vec![program.to_owned()]
+        } else {
+            entries
+                .get("PATH")
+                .context("missing image PATH")?
+                .split(':')
+                .map(|dir| {
+                    ensure!(absolute(dir), "unsafe PATH");
+                    Ok(format!("{}/{}", dir.trim_end_matches('/'), program))
+                })
+                .collect::<Result<Vec<_>>>()?
+        };
+        for path in candidates {
+            if let Some(exe) = lookup(root, &path, false)? {
+                return Ok(Some((path, exe)));
+            }
+        }
+        Ok(None)
     };
-    for path in candidates {
-        if let Some(executable) = lookup(root, &path, false)? {
-            args[0] = path;
-            return Ok(Process {
-                args,
-                env,
-                cwd: cwd.into(),
-                executable,
-                replacement: cmd.to_vec(),
-            });
+    let (path, target) = resolve(&args[0])?.context("no executable in image")?;
+    args[0] = path;
+    let mut executable = target.clone();
+    let mut script = None;
+    let mut handoff = None;
+    if let Some(interpreter) = header(root, &target)? {
+        ensure!(
+            scripts
+                && !config["Entrypoint"].is_null()
+                && !strings(&config["Entrypoint"])?.is_empty(),
+            "script entrypoint required"
+        );
+        executable = lookup(root, &interpreter, false)?.context("missing interpreter")?;
+        ensure!(header(root, &executable)?.is_none(), "nested interpreter");
+        script = Some(target);
+        // A wrapper can exec the literal command or prepend the default
+        // command to options. Track only a verified in-image ELF candidate.
+        if let Some(program) = args.get(1) {
+            let candidate = if program.starts_with('-') {
+                default_program.as_ref()
+            } else {
+                Some(program)
+            };
+            if let Some(program) = candidate.filter(|p| !p.is_empty() && !p.starts_with('-')) {
+                if let Some((_, next)) = resolve(program)? {
+                    ensure!(header(root, &next)?.is_none(), "script handoff");
+                    handoff = Some(next);
+                }
+            }
         }
     }
-    anyhow::bail!("no executable in image")
+    Ok(Process {
+        args,
+        env,
+        cwd: cwd.into(),
+        executable,
+        script,
+        handoff,
+        replacement: cmd.to_vec(),
+    })
+}
+
+// Only inspect a component-resolved path in the sealed image, never a
+// shebang pathname on the host. Linux performs the exec inside the root.
+fn header(root: &Path, program: &str) -> Result<Option<String>> {
+    use std::io::Read;
+    let mut data = Vec::new();
+    fs::File::open(root.join(program))?
+        .take(256)
+        .read_to_end(&mut data)?;
+    if data.starts_with(b"#!") {
+        let end = data
+            .iter()
+            .position(|&c| c == b'\n')
+            .context("unterminated shebang")?;
+        let value = std::str::from_utf8(&data[2..end])?;
+        ensure!(
+            absolute(value) && value.bytes().all(|b| b.is_ascii_graphic()),
+            "expected absolute interpreter without arguments"
+        );
+        return Ok(Some(value.into()));
+    }
+    ensure!(
+        data.len() >= 20 && &data[..6] == b"\x7fELF\x02\x01" && data[18..20] == [62, 0],
+        "expected amd64 ELF"
+    );
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -458,6 +520,28 @@ mod process_tests {
             let mut bad = m.clone();
             bad["config"][field] = value;
             assert!(process(&root, &bad, &[]).is_err(), "{field}");
+        }
+        let wrapper = bin.join("entry");
+        let config = json!({"os":"linux","architecture":"amd64","config":{"Entrypoint":["entry"],"Cmd":["program"],"Env":["PATH=/bin"]}});
+        fs::write(&wrapper, b"#!/bin/alias\nexec \"$@\"\n")?;
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+        let script = derive(&root, &config, &[], true)?;
+        assert_eq!(script.args, ["/bin/entry", "program"]);
+        assert_eq!(script.script.as_deref(), Some("bin/entry"));
+        assert_eq!(script.executable, "bin/program");
+        assert_eq!(script.handoff.as_deref(), Some("bin/program"));
+        assert!(derive(&root, &config, &[], false).is_err());
+        for bad in [
+            "#!relative\n",
+            "#!/bin/entry\n",
+            "#!/bin/escape\n",
+            "#!/bin/program -c\n",
+            "#!/bin/program",
+            "#!/bin/missing\n",
+            "#!/tmp/program\n",
+        ] {
+            fs::write(&wrapper, bad)?;
+            assert!(derive(&root, &config, &[], true).is_err(), "{bad}");
         }
         fs::remove_dir_all(root)?;
         Ok(())
