@@ -10,7 +10,11 @@ fn qualification() -> bool {
         && env::var_os("SKIFFLET_QUALIFICATION").as_deref() == Some(std::ffi::OsStr::new("1"))
 }
 
+pub fn refusal(_: &str) -> Result<Option<Value>> {
+    Ok(None)
+}
 impl Intent {
+    pub fn describe_main(&self, _: &mut Value) {}
     pub fn source(&self) -> PathBuf {
         Path::new(BIN).with_file_name(if self.profile == "term" {
             "counter"
@@ -86,7 +90,7 @@ pub fn resolve(name: &str, command: &[&str]) -> Option<&'static str> {
     };
     Some(mode)
 }
-pub const TRIAL_FAULTS:bool=true;
+pub const TRIAL_FAULTS: bool = true;
 
 pub fn capacity() -> usize {
     if cfg!(feature = "catalog") && !qualification() {

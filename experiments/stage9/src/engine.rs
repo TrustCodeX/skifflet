@@ -4,7 +4,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-fn fs2_available() -> Result<u64> {
+pub(crate) fn fs2_available() -> Result<u64> {
     let path = std::ffi::CString::new(BASE)?;
     let mut info = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // statvfs initializes the entire output on success.
@@ -75,9 +75,11 @@ struct Progress {
 impl Progress {
     fn view(&self, i: &Intent) -> Value {
         let instance = self.events.contains_key("created").then_some(&i.instance);
-        json!({"invocation":i.id,"workload":i.workload,"revision":i.revision,"instance":instance,
+        let mut view = json!({"invocation":i.id,"workload":i.workload,"revision":i.revision,"instance":instance,
         "phase":self.phase,"stop_requested":self.stop,"cleanup_requested":self.remove,"clean":self.clean,
-        "result":self.result,"evidence":self.events.keys().collect::<Vec<_>>()})
+        "result":self.result,"evidence":self.events.keys().collect::<Vec<_>>()});
+        i.describe_main(&mut view);
+        view
     }
     fn manager(&self) -> Result<String> {
         let f = fields(
@@ -509,6 +511,9 @@ impl Engine {
             if profile::TRIAL_FAULTS && Path::new(BASE).join("quota").try_exists()? {
                 self.exercise_quota()?;
                 anyhow::bail!("quota test did not exhaust storage")
+            }
+            if let Some(refusal) = profile::refusal(mode)? {
+                return Ok(refusal);
             }
             let i = Intent::new(&name, mode)?;
             (

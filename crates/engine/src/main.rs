@@ -8,6 +8,7 @@ mod host;
 #[path = "../../../experiments/stage1/src/main.rs"]
 mod launcher;
 mod profile;
+mod store;
 
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
@@ -24,9 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v020/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v020";
-const CONTROLLER: &str = "/system.slice/skifflet-v020.service";
+const BIN: &str = "/opt/skifflet-v020d2/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v020d2";
+const CONTROLLER: &str = "/system.slice/skifflet-v020d2.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 fn token(s: &str) -> bool {
@@ -74,7 +75,17 @@ fn session() -> Result<api::Session> {
         boot: boot()?,
         scope: "root:reviewed-images".into(),
         capabilities: [
-            "info", "images", "ps", "run", "inspect", "wait", "logs", "stop", "rm",
+            "info",
+            "images",
+            "pull",
+            "pullstatus",
+            "ps",
+            "run",
+            "inspect",
+            "wait",
+            "logs",
+            "stop",
+            "rm",
         ]
         .map(String::from)
         .to_vec(),
@@ -83,19 +94,30 @@ fn session() -> Result<api::Session> {
     })
 }
 
-fn dispatch(e: &engine::Engine, hello: &api::Session, op: Operation) -> Result<Value> {
+fn dispatch(
+    e: &engine::Engine,
+    hello: &api::Session,
+    pulls: &mut store::Pulls,
+    op: Operation,
+) -> Result<Value> {
     use Operation::*;
     let args = match op {
         Info {} => {
             return Ok(json!({"outcome":"ok","session":hello,"build":env!("CARGO_PKG_VERSION")}))
         }
         Images {} => return profile::inventory(),
+        Pull { image } => return pulls.request(&image, None),
+        Pullstatus { image, pull } => return pulls.request(&image, Some(&pull)),
         Ps {} => vec!["ps".into()],
         Run {
             image,
             request,
             command,
         } => {
+            let Some(name) = store::resolve(&image) else {
+                return Ok(json!({"outcome":"rejected","reason":"unreviewed image"}));
+            };
+            let image = name.to_owned();
             if profile::resolve(
                 &image,
                 &command.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -143,7 +165,12 @@ fn negotiate(sock: &mut UnixStream, session: &api::Session) -> Result<Option<Ope
     Ok(Some(request.operation))
 }
 
-fn exchange(sock: &mut UnixStream, session: &api::Session, e: &engine::Engine) -> Result<()> {
+fn exchange(
+    sock: &mut UnixStream,
+    session: &api::Session,
+    e: &engine::Engine,
+    pulls: &mut store::Pulls,
+) -> Result<()> {
     api::authenticate(sock)?;
     let op = match negotiate(sock, session) {
         Ok(Some(op)) => op,
@@ -163,7 +190,7 @@ fn exchange(sock: &mut UnixStream, session: &api::Session, e: &engine::Engine) -
         }
     };
     // Once admission may have committed, a lost reply can never imply rejection.
-    let mut reply = dispatch(e, session, op).unwrap_or_else(|e| {
+    let mut reply = dispatch(e, session, pulls, op).unwrap_or_else(|e| {
         eprintln!("operation unavailable: {e:#}");
         json!({"outcome":"unavailable","reason":"storage or observation unavailable"})
     });
@@ -176,6 +203,7 @@ fn serve() -> Result<()> {
     private(Path::new(api::SOCKET).parent().unwrap())?;
     let lock = fs::File::create(Path::new(BASE).join("controller.lock"))?;
     lock.try_lock()?;
+    let mut pulls = store::Pulls::new()?;
     let session = session()?;
     let engine = engine::Engine::open()?;
     if Path::new(api::SOCKET).try_exists()? {
@@ -184,12 +212,13 @@ fn serve() -> Result<()> {
     let socket = UnixListener::bind(api::SOCKET)?;
     socket.set_nonblocking(true)?;
     loop {
+        pulls.tick();
         if let Err(err) = engine.tick() {
             eprintln!("reconciliation: {err:#}");
         }
         match socket.accept() {
             Ok((mut sock, _)) => {
-                let _ = exchange(&mut sock, &session, &engine);
+                let _ = exchange(&mut sock, &session, &engine, &mut pulls);
             }
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(15))

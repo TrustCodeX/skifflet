@@ -218,11 +218,38 @@ def tree(root):
     return digest("".join(sorted(records)).encode())
 
 
+def worker(name, offline):
+    require(
+        os.getuid() == os.geteuid() == 65531
+        and os.getgid() == 65531
+        and not os.getgroups(),
+        "worker credentials",
+    )
+    pin = PINS[name]
+    read = source(name, offline)
+
+    def save(desc, kind):
+        data = read(desc, kind)
+        with Path(desc["digest"][7:]).open("xb") as blob:
+            blob.write(data)
+        return data
+
+    archive = image(name, pin, save)
+    root = Path("rootfs")
+    root.mkdir()
+    unpack(archive, root)
+    require(tree(root) == pin["tree"], "normalized root mismatch")
+
+
 def main():
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("output", type=Path)
+    args.add_argument("output", nargs="?", type=Path)
+    args.add_argument("--worker", choices=PINS)
     args.add_argument("--offline", type=Path, help="read blobs named by bare SHA-256")
     options = args.parse_args()
+    if options.worker:
+        return worker(options.worker, options.offline)
+    require(options.output is not None, "missing output")
     require(
         os.geteuid() != 0 and not options.output.exists(),
         "use an unprivileged fresh destination",

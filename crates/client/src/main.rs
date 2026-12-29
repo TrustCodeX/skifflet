@@ -6,6 +6,7 @@ use std::{
 };
 
 const HELP: &str = "skifflet info | images | ps
+skifflet pull IMAGE
 skifflet run (hello-world|alpine) --request KEY
 skifflet run alpine --request KEY -- (id -u | sleep 8)
 skifflet (inspect|logs|wait) INVOCATION
@@ -31,6 +32,9 @@ fn main() -> Result<()> {
         ["info"] => Info {},
         ["ps"] => Ps {},
         ["images"] => Images {},
+        ["pull", image] => Pull {
+            image: image.to_string(),
+        },
         ["run", image, "--request", key] => Run {
             image: image.to_string(),
             command: vec![],
@@ -61,15 +65,26 @@ fn main() -> Result<()> {
         _ => bail!("{HELP}"),
     };
     let mut client = Client::local();
-    let end = Instant::now() + Duration::from_secs(12);
+    let end =
+        Instant::now() + Duration::from_secs(if matches!(op, Pull { .. }) { 100 } else { 12 });
     let mut reply = client.call(&op)?;
-    while matches!(op, Wait { .. }) && reply["outcome"] == "pending" {
+    let poll = match &op {
+        Pull { image } if reply["outcome"] == "pending" => Some(Pullstatus {
+            image: image.clone(),
+            pull: reply["pull"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("missing pull identity"))?
+                .to_owned(),
+        }),
+        _ => None,
+    };
+    while (matches!(op, Wait { .. }) || poll.is_some()) && reply["outcome"] == "pending" {
         if Instant::now() >= end {
             reply["outcome"] = "deadline".into();
             break;
         }
         thread::sleep(Duration::from_millis(100));
-        reply = client.call(&op)?;
+        reply = client.call(poll.as_ref().unwrap_or(&op))?;
     }
     if json {
         println!("{reply}");

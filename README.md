@@ -5,11 +5,11 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Linux 0.2.0-dev.1** · The [development workspace](validation/v020/README.md)
-runs two pinned amd64 images through a private API and separate Rust CLI.
-The [trial results](validation/v020/RESULTS.md) cover controller recovery,
-a lost reply and two forced stops. The [published alpha](packaging/deb/NOTES.md)
-keeps its original fixed workload profile.
+**Linux 0.2.0-dev.2** · The [development workspace](validation/v020/README.md)
+pulls two pinned Docker Hub images into a private store and runs them offline.
+In the [Linux trial](validation/v020/RESULTS-dev2.md), a Rust init forwarded
+SIGTERM and reaped the Alpine sleep process on all three explicit stops.
+The [published alpha](packaging/deb/NOTES.md) keeps its original fixed workload profile.
 
 **Stage 11** · [Live caller impact](experiments/stage11/results/README.md) · [Integrated service catalog](experiments/stage10/results/README.md) · [Local Rust engine and CLI](experiments/stage9/results/README.md) · [Startup cancellation and deadlines](experiments/stage8/results/README.md) · [Impact by caller](experiments/stage7/results/README.md) · [Local catalog](experiments/stage6/results/README.md) · [Host cost comparison](experiments/stage5/results/README.md) · [Architecture decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 

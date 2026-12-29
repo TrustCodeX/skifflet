@@ -1,10 +1,10 @@
 [workspace]
-members = ["crates/client", "crates/engine"]
+members = ["crates/client", "crates/engine", "crates/init"]
 exclude = ["experiments"]
 resolver = "2"
 
 [workspace.package]
-version = "0.2.0-dev.1"
+version = "0.2.0-dev.2"
 edition = "2021"
 license = "Apache-2.0"
 

@@ -5,13 +5,14 @@ import os
 import socket
 import sqlite3
 import subprocess
+import sys
 import time
 from pathlib import Path
 
-BIN = Path("/opt/skifflet-v020")
-STATE = Path("/var/lib/skifflet-v020")
-UNIT = "skifflet-v020.service"
-SOCK = Path("/run/skifflet-v020/api.sock")
+BIN = Path("/opt/skifflet-v020d2")
+STATE = Path("/var/lib/skifflet-v020d2")
+UNIT = "skifflet-v020d2.service"
+SOCK = Path("/run/skifflet-v020d2/api.sock")
 VERSION = [0, 2]
 
 
@@ -25,7 +26,7 @@ def cli(*args, outcome="ok"):
         text=True,
         capture_output=True,
         check=False,
-        timeout=20,
+        timeout=105 if args[0] == "pull" else 20,
     )
     assert p.stdout, (args, p.stderr)
     reply = json.loads(p.stdout)
@@ -46,9 +47,9 @@ def until(check, timeout=5):
 def start():
     settings = [
         "Type=exec",
-        "RuntimeDirectory=skifflet-v020",
+        "RuntimeDirectory=skifflet-v020d2",
         "RuntimeDirectoryMode=0700",
-        "StateDirectory=skifflet-v020",
+        "StateDirectory=skifflet-v020d2",
         "StateDirectoryMode=0700",
         "UMask=0077",
         "LimitCORE=0",
@@ -82,6 +83,73 @@ def frame(conn, obj):
         length = int.from_bytes(stream.read(4), "big")
         assert 0 < length <= 65536
         return json.loads(stream.read(length))
+
+
+def operation(**op):
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(3)
+        sock.connect(str(SOCK))
+        assert frame(sock, {"versions": [VERSION]})["version"] == VERSION
+        return frame(sock, {"version": VERSION, "operation": op})
+
+
+def pulls():
+    assert not cli("images")["items"] and not cli("ps")["items"]
+    assert "pull" in run("alpine", "missing", outcome="rejected")["reason"]
+    cli("pull", "alpine:latest", outcome="rejected")
+    cli("pull", "alpine@sha256:" + "0" * 64, outcome="rejected")
+    assert not cli("images")["items"]
+    assert cli("pull", "hello-world")["cached"] is False
+    first = operation(op="pull", image="alpine")
+    assert first["outcome"] == "pending"
+    assert operation(op="pull", image="alpine") == first
+    assert not cli("ps")["items"]
+    assert (
+        operation(op="pullstatus", image="alpine", pull="wrong")["outcome"] == "unknown"
+    )
+    assert cli("pull", "alpine")["digest"] == first["digest"]
+    assert (
+        operation(op="pullstatus", image="alpine", pull=first["pull"])["cached"]
+        is False
+    )
+    pins = json.loads((BIN / "images.json").read_text())
+    assert {i["image"]: i["digest"] for i in cli("images")["items"]} == {
+        k: "sha256:" + v["manifest"] for k, v in pins.items()
+    }
+    assert not list((STATE / "images").glob(".pull-*"))
+    print(
+        "Empty store, refusal, two cold pulls, duplicate coalescing and inventory passed",
+        flush=True,
+    )
+
+
+def cache_checks(pins):
+    for name, digest in pins.items():
+        assert cli("pull", f"{name}@{digest}")["cached"] is True
+    images = STATE / "images"
+    partial = images / ".pull-incomplete"
+    partial.mkdir()
+    try:
+        assert len(cli("images")["items"]) == 2
+    finally:
+        partial.rmdir()
+    key = pins["alpine"].removeprefix("sha256:")
+    manifest = images / key / key
+    saved = STATE / "saved-manifest"
+    assert not saved.exists()
+    manifest.rename(saved)
+    try:
+        manifest.write_bytes(b"x" * saved.stat().st_size)
+        manifest.chmod(0o400)
+        cli("pull", "alpine", outcome="unavailable")
+        cli("images", outcome="unavailable")
+        run("alpine", "drift", outcome="unavailable")
+    finally:
+        saved.replace(manifest)
+    assert cli("pull", "alpine")["cached"] is True
+    print(
+        "Offline reuse, incomplete staging and manifest drift checks passed", flush=True
+    )
 
 
 def negative_cases():
@@ -123,7 +191,7 @@ def run(image, key, *args, outcome="accepted"):
     return cli("run", image, "--request", key, *args, outcome=outcome)
 
 
-def finish(receipt, pin, expected):
+def finish(receipt, pin, expected, main_process="application"):
     token = receipt["invocation"]
     result = cli("wait", token, outcome="complete")
     assert result["result"]["code"] == 0 and result["result"]["source"] == "main", (
@@ -136,8 +204,8 @@ def finish(receipt, pin, expected):
         "memory.max": "67108864",
         "pids.max": "32",
     }
-    if expected:
-        until(lambda: expected in cli("logs", token)["lines"])
+    assert result["main_process"] == main_process
+    until(lambda: expected in cli("logs", token)["lines"])
     cli("rm", token, "--request", "rm-" + receipt["key"], outcome="accepted")
     until(lambda: cli("inspect", token, outcome="complete")["clean"])
     assert not list((STATE / token / "runtime").iterdir())
@@ -181,7 +249,28 @@ def live(receipt):
         if line.split()[4] == "/"
     )
     assert "ro" in root[5].split(",")
-    return pid, info["instance"]
+    assert (
+        info["main_process"] == "namespace-init" and status["NSpid"].split()[-1] == "1"
+    )
+    assert Path(os.readlink(proc / "exe")).name == "skifflet-init"
+    children = proc / "task" / pid / "children"
+    until(lambda: children.read_text().strip())
+    (child,) = children.read_text().split()
+    sub = Path("/proc") / child
+    until(
+        lambda: (
+            (sub / "cmdline").read_bytes().split(b"\0")[:3]
+            == [b"busybox", b"sleep", b"8"]
+        )
+    )
+    fields = dict(
+        line.split(":", 1) for line in (sub / "status").read_text().splitlines()
+    )
+    assert fields["NSpid"].split()[-1] == "2" and fields["Uid"] == status["Uid"]
+    for k in ("NoNewPrivs", "Seccomp", "CapEff"):
+        assert fields[k] == status[k]
+    assert (proc / "cgroup").read_bytes() == (sub / "cgroup").read_bytes()
+    return pid, info["instance"], child
 
 
 def disconnect():
@@ -204,24 +293,30 @@ def disconnect():
         return db.execute(sql).fetchone()[0]
 
 
-def stop_workload():
-    receipt = run("alpine", "last", "--", "sleep", "8")
-    live(receipt)
+def stop_workload(number, pin):
+    key = f"early-{number}"
+    receipt = run("alpine", key, "--", "sleep", "8")
+    parent, _, child = live(receipt)
     invocation = receipt["invocation"]
-    cli("stop", invocation, "--request", "stop-last", outcome="accepted")
+    cli("stop", invocation, "--request", "stop-" + key, outcome="accepted")
     result = cli("wait", invocation, outcome="complete")
-    assert result["stop_requested"] and result["result"]["source"] == "main"
-    assert result["result"]["kind"] == "killed" and result["result"]["code"] is None, (
-        result
-    )
-    if result["result"]["status"] == "KILL":
-        assert result["result"]["service"] == "timeout"
-    print("Observed stop", result["result"]["status"], flush=True)
-    cli("rm", invocation, "--request", "rm-last", outcome="accepted")
-    until(lambda: cli("inspect", invocation, outcome="complete")["clean"])
+    assert result["stop_requested"] and result["main_process"] == "namespace-init"
+    assert result["result"] == {
+        "kind": "exited",
+        "code": 0,
+        "status": "0",
+        "service": "success",
+        "source": "main",
+    }, result
+    assert "disposition=caught" in (STATE / invocation / "stop").read_text()
+    markers = ["skifflet-init forwarded signal=15", "skifflet-init reaped signal=15"]
+    until(lambda: cli("logs", invocation)["lines"] == markers)
+    assert not any((Path("/proc") / p).exists() for p in (parent, child))
+    print(key, "forwarded TERM, reaped signal 15, init exited 0", flush=True)
+    finish(receipt, pin, markers[-1], "namespace-init")
 
 
-def main():
+def preflight():
     assert __debug__ and os.getuid() == 0
     assert command("systemd-detect-virt", "--vm")
     assert (
@@ -230,8 +325,15 @@ def main():
     )
     assert command("stat", "-fc", "%T", "/sys/fs/cgroup") == "cgroup2fs"
     assert len(Path("/proc/swaps").read_text().splitlines()) == 1
-    assert BIN.stat().st_dev == STATE.parent.stat().st_dev
-    assert not STATE.exists() and not SOCK.exists(), "use fresh preview state"
+    db = sqlite3.connect(f"file:{STATE}/ledger.db?mode=ro", uri=True)
+    assert db.execute("select count(*) from attempts").fetchone() == (0,), (
+        "use fresh preview state"
+    )
+    db.close()
+
+
+def main():
+    assert not SOCK.exists()
     assert not command(
         "systemctl", "list-units", "--no-legend", "skifflet*.service", "s8d*.timer"
     )
@@ -241,6 +343,7 @@ def main():
         assert set(pins) == {"hello-world", "alpine"}
         assert (SOCK.parent.stat().st_mode & 0o777) == 0o700
         assert SOCK.stat().st_mode & 0o077 == 0
+        cache_checks(pins)
         negative_cases()
         print("Negotiation and seven rejection cases passed", flush=True)
         sleeping = run("alpine", "sleep", "--", "sleep", "8")
@@ -254,13 +357,16 @@ def main():
         assert live(sleeping) == before
         assert run("alpine", "sleep", "--", "sleep", "8") == sleeping
         print("Same live PID and Instance after controller restart", flush=True)
-        finish(sleeping, pins["alpine"], None)
+        finish(
+            sleeping, pins["alpine"], "skifflet-init reaped exit=0", "namespace-init"
+        )
         finish(run("alpine", "uid", "--", "id", "-u"), pins["alpine"], "65532")
         original = disconnect()
         release = run("alpine", "release")
         assert release["invocation"] == original
         finish(release, pins["alpine"], "3.23.8")
-        stop_workload()
+        for n in range(3):
+            stop_workload(n, pins["alpine"])
         assert run("hello-world", "hello") == hello
         assert run("alpine", "release") == release
         assert not cli("ps")["items"]
@@ -270,14 +376,14 @@ def main():
     db = sqlite3.connect(f"file:{STATE}/ledger.db?mode=ro", uri=True)
     assert db.execute("pragma integrity_check").fetchone() == ("ok",)
     assert db.execute("select count(*),sum(resolved) from attempts").fetchone() == (
-        5,
-        5,
+        7,
+        7,
     )
     assert all(
         json.loads(row[0])["clean"]
         for row in db.execute("select progress from attempts")
     )
-    assert db.execute("select count(*) from receipts").fetchone() == (11,)
+    assert db.execute("select count(*) from receipts").fetchone() == (17,)
     until(
         lambda: (
             not command(
@@ -290,10 +396,16 @@ def main():
             )
         )
     )
-    print("Five attempts, eleven receipts, no remaining units")
+    print("Seven attempts, seventeen receipts, no remaining units")
 
 
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Assertions required")
-    main()
+    preflight()
+    if sys.argv[1:] == ["--pull"]:
+        pulls()
+    elif len(sys.argv) == 1:
+        main()
+    else:
+        raise SystemExit("Expected --pull or no arguments")
