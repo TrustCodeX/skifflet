@@ -44,6 +44,7 @@ would change the decision. The first record establishes the process.
 | [0036](0036-native-desktop.md) | How can an optional Rust desktop client observe and configure the engine? | Proposed |
 | [0037](0037-cross-platform-packaging.md) | How should Linux and Mac components install and update independently? | Proposed |
 | [0038](0038-docker-conformance.md) | Which comparisons justify a Docker compatibility claim? | Proposed |
+| [0039](0039-reviewed-pulls-and-namespace-init.md) | How can the Linux preview pull reviewed roots and stop Alpine sleep without a forced kill? | Proposed |
 
 ## Product architecture after the limited alpha
 
