@@ -7,6 +7,9 @@ use std::collections::BTreeSet;
 #[serde(default, deny_unknown_fields)]
 pub struct Launch {
     pub env: Vec<String>,
+    pub network: Option<String>,
+    pub name: Option<String>,
+    pub publish: Option<String>,
     pub memory_mib: u16,
     pub cpu_millis: u16,
     pub pids: u16,
@@ -15,6 +18,9 @@ impl Default for Launch {
     fn default() -> Self {
         Self {
             env: vec![],
+            network: None,
+            name: None,
+            publish: None,
             memory_mib: 64,
             cpu_millis: 500,
             pids: 32,
@@ -30,7 +36,41 @@ pub fn valid_name(s: &str) -> bool {
         && !s.starts_with("LD_")
 }
 impl Launch {
+    pub fn target(&self) -> Result<Option<u16>> {
+        let Some(mapping) = &self.publish else {
+            return Ok(None);
+        };
+        let Some(value) = mapping.strip_prefix("127.0.0.1:18080:") else {
+            anyhow::bail!("expected 127.0.0.1:18080:PORT")
+        };
+        let port: u16 = value.parse()?;
+        ensure!(
+            port >= 1024 && value == port.to_string(),
+            "expected unprivileged TCP target"
+        );
+        Ok(Some(port))
+    }
     pub fn validate(&self) -> Result<()> {
+        match (self.network.as_deref(), self.name.as_deref()) {
+            (None, None) => ensure!(
+                self.publish.is_none(),
+                "publication requires a private network"
+            ),
+            (Some("private"), Some(name)) => {
+                ensure!(
+                    (1..=63).contains(&name.len())
+                        && name.as_bytes()[0].is_ascii_lowercase()
+                        && !name.ends_with('-')
+                        && name != "localhost"
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+                    "invalid private DNS label"
+                );
+                self.target()?;
+            }
+            _ => anyhow::bail!("expected --network private --name LABEL"),
+        }
         ensure!(
             (16..=256).contains(&self.memory_mib),
             "expected 16 to 256 MiB"

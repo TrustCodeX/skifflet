@@ -5,8 +5,8 @@ use std::os::unix::fs::{lchown, PermissionsExt};
 use std::process::{Child, Command, Stdio};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v0100/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v0100/blobs";
+const WORKER: &str = "/opt/skifflet-v0110/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v0110/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
     if let Some(e) = hub::by_key(name) {

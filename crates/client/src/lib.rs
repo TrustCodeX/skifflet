@@ -10,7 +10,7 @@ use std::{
 
 mod launch;
 pub use launch::{valid_name, Launch};
-pub const SOCKET: &str = "/run/skifflet-v0100/api.sock";
+pub const SOCKET: &str = "/run/skifflet-v0110/api.sock";
 pub const VERSION: [u16; 2] = [0, 2];
 pub const MAX_REQUEST: usize = 2048;
 pub const MAX_REPLY: usize = 65536;

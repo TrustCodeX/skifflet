@@ -642,13 +642,14 @@ impl Engine {
         let canonical = serde_json::to_string(a)?;
         #[cfg(feature = "network")]
         let canonical = {
+            if options.network.is_some() {
+                return Ok(rejected());
+            }
             if options != api::Launch::default()
                 && !(oci::find(mode).is_some()
                     && hub::policy().is_some_and(|policy| policy.grants(&options)))
             {
-                return Ok(
-                    json!({"outcome":"rejected","reason":"denied environment or resources"}),
-                );
+                return Ok(json!({"outcome":"rejected","reason":"denied launch options"}));
             }
             options.env.sort();
             serde_json::to_string(&(a, &options))?

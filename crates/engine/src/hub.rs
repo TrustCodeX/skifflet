@@ -4,7 +4,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-const FILE: &str = "/opt/skifflet-v0100/hub.json";
+const FILE: &str = "/opt/skifflet-v0110/hub.json";
 static POLICY: OnceLock<Policy> = OnceLock::new();
 
 #[derive(Serialize, Deserialize)]
@@ -14,6 +14,10 @@ pub struct Policy {
     require_digest: bool,
     #[serde(default)]
     environment: Vec<String>,
+    #[serde(default)]
+    pub allow_private_network: bool,
+    #[serde(default)]
+    pub allow_loopback_publish: bool,
     pub allow_defaults: bool,
     pub allow_commands: bool,
     pub allow_terminal: bool,
@@ -61,11 +65,17 @@ impl Policy {
     }
     pub fn grants(&self, options: &api::Launch) -> bool {
         options.validate().is_ok()
+            && (options.network.is_none() || self.allow_private_network)
+            && (options.publish.is_none() || self.allow_loopback_publish)
             && options
                 .keys()
                 .all(|key| self.environment.iter().any(|allowed| allowed == key))
     }
     fn checked(self) -> Result<Self> {
+        ensure!(
+            !self.allow_loopback_publish || self.allow_private_network,
+            "publication requires private networking"
+        );
         ensure!(
             self.environment.len() <= 32 && self.environment.iter().all(|k| api::valid_name(k)),
             "invalid environment policy"
@@ -306,10 +316,30 @@ mod tests {
             environment: vec![],
             repositories: vec!["*".into()],
             require_digest: false,
+            allow_private_network: false,
+            allow_loopback_publish: false,
             allow_defaults: false,
             allow_commands: false,
             allow_terminal: false,
         }
+    }
+    #[test]
+    fn publication_requires_two_grants() {
+        let mut policy = sample();
+        let mut o = api::Launch {
+            network: Some("private".into()),
+            name: Some("api".into()),
+            ..Default::default()
+        };
+        assert!(!policy.grants(&o));
+        policy.allow_private_network = true;
+        assert!(policy.grants(&o));
+        o.publish = Some("127.0.0.1:18080:8080".into());
+        assert!(!policy.grants(&o));
+        policy.allow_loopback_publish = true;
+        assert!(policy.grants(&o));
+        o.network = None;
+        assert!(!policy.grants(&o));
     }
     #[test]
     fn names_are_confined_to_the_public_registry() {
