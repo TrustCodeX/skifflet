@@ -68,6 +68,8 @@ image defaults, explicit shell behavior, restart recovery and cleanup.
 Exercise unsupported or altered descriptors offline. Reject stale refresh
 success, policy bypass, partial publications or leaked workload resources.
 
+[ADR 0048](0048-application-profiles.md) proposes a larger application profile with explicit execution inputs.
+
 ## Outcome
 
 Open for review. The experiment does not authorize a release.
