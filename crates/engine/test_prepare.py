@@ -199,6 +199,61 @@ class Layers(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.apply_layer({}, layer(("a", b"1"), ("b", b"2")), 1)
 
+    def test_public_namespace_and_direct_manifest(self):
+        raw = json.dumps(
+            {"schemaVersion": 2, "mediaType": p.DOCKER["manifest.v1+json"]}
+        ).encode()
+        pin = {}
+        with patch.object(p, "get", side_effect=[b'{"token":"demo"}', raw]) as get:
+            p.source("sample/demo:edge", None, public=pin)
+            self.assertTrue(
+                get.call_args_list[0].args[0].endswith("repository:sample/demo:pull")
+            )
+            self.assertEqual(
+                get.call_args.args[0],
+                "https://registry-1.docker.io/v2/sample/demo/manifests/edge",
+            )
+            self.assertEqual(pin["manifest"], p.digest(raw))
+            with self.assertRaises(ValueError):
+                p.select(raw, "sha256:" + "0" * 64)
+
+    def test_public_index_is_unambiguous(self):
+        desc = {
+            "mediaType": p.MANIFEST,
+            "platform": {"os": "linux", "architecture": "amd64"},
+            "digest": "sha256:" + "a" * 64,
+            "size": 612,
+        }
+
+        def index(*items):
+            return json.dumps(
+                {"schemaVersion": 2, "mediaType": p.INDEX, "manifests": items}
+            ).encode()
+
+        self.assertEqual(p.select(index(desc))["size"], 612)
+        for raw in (
+            index(),
+            index(desc, desc),
+            index({**desc, "size": 999999}),
+            index({**desc, "mediaType": "other"}),
+        ):
+            with self.assertRaises(ValueError):
+                p.select(raw)
+        with self.assertRaises(ValueError):
+            p.select(index(desc), "sha256:" + p.digest(index(desc)))
+
+    def test_public_rejects_paths_before_traffic(self):
+        with patch.object(p, "get") as get:
+            for name in (
+                "other.example/a:tag",
+                "org/name:tag?x",
+                "org/../x:1",
+                "team/tool@sha256:bad",
+            ):
+                with self.assertRaises(ValueError):
+                    p.source(name, None, public={})
+            get.assert_not_called()
+
     def test_hub_tag_drift_fails_before_publication(self):
         pin = {
             "manifest": "a" * 64,
