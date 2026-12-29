@@ -125,6 +125,11 @@ fn session() -> Result<api::Session> {
         session.capabilities.push("launch-options".into());
         if p.allow_private_network && lan::offline() {
             session.capabilities.push("private-network".into());
+            if p.allow_oci_compose {
+                session
+                    .capabilities
+                    .extend(["compose".into(), "oci-compose".into()]);
+            }
             if p.allow_loopback_publish {
                 session.capabilities.push("loopback-tcp".into());
             }
@@ -140,18 +145,21 @@ fn dispatch(
     op: Operation,
 ) -> Result<Value> {
     use Operation::*;
-    if hub::policy().is_some()
-        && matches!(
-            &op,
-            Compose { .. } | VolumeCreate { .. } | VolumeRemove { .. }
-        )
-    {
+    if hub::policy().is_some() && matches!(&op, VolumeCreate { .. } | VolumeRemove { .. }) {
         return Ok(
             json!({"outcome":"rejected","reason":"operation unavailable in public image deployment"}),
         );
     }
     let args = match op {
+        Compose { project, action } if hub::policy().is_some() => {
+            return e.oci_compose(project, action)
+        }
         Compose { project, action } => return e.compose(project, action),
+        Stop { .. } | Rm { .. } if !e.oci_down()? => {
+            return Ok(
+                json!({"outcome":"conflict","reason":"use compose down while the project owns workloads"}),
+            )
+        }
         Info {} => {
             return Ok(
                 json!({"outcome":"ok","session":hello,"build":env!("CARGO_PKG_VERSION"),"hub_policy":hub::policy()}),

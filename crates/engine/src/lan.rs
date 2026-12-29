@@ -99,6 +99,11 @@ impl Lan {
             helper: None,
         })
     }
+    pub fn owns(&self, i: &Intent) -> bool {
+        self.members
+            .iter()
+            .any(|m| m.id == i.id && Some(&m.generation) == i.network.as_ref())
+    }
     pub fn commit(&mut self, m: Endpoint) {
         self.members.push(m)
     }

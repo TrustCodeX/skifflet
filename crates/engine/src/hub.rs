@@ -17,6 +17,8 @@ pub struct Policy {
     #[serde(default)]
     pub allow_private_network: bool,
     #[serde(default)]
+    pub allow_oci_compose: bool,
+    #[serde(default)]
     pub allow_loopback_publish: bool,
     pub allow_defaults: bool,
     pub allow_commands: bool,
@@ -72,6 +74,10 @@ impl Policy {
                 .all(|key| self.environment.iter().any(|allowed| allowed == key))
     }
     fn checked(self) -> Result<Self> {
+        ensure!(
+            !self.allow_oci_compose || self.allow_private_network,
+            "Compose requires private networking"
+        );
         ensure!(
             !self.allow_loopback_publish || self.allow_private_network,
             "publication requires private networking"
@@ -317,6 +323,7 @@ mod tests {
             repositories: vec!["*".into()],
             require_digest: false,
             allow_private_network: false,
+            allow_oci_compose: false,
             allow_loopback_publish: false,
             allow_defaults: false,
             allow_commands: false,

@@ -163,6 +163,12 @@ pub(super) fn record(i: &Intent, fields: &host::Fields, inode: u64) -> Result<()
     Ok(())
 }
 impl Network {
+    pub fn install_project(&self, leases: lan::Lan) {
+        *self.1.borrow_mut() = leases;
+    }
+    pub fn reserved(&self, i: &Intent) -> bool {
+        self.1.borrow().owns(i)
+    }
     // Called after exact receipt replay, before the transaction. On rollback
     // the reservation drops without a helper ever seeing the descriptor.
     pub fn reserve(&self, i: &mut Intent) -> Result<Option<Pending>> {

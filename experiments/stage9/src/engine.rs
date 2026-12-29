@@ -348,8 +348,16 @@ impl Engine {
         let Some((i, mut p)) = self.load(id)? else {
             return Ok(());
         };
-        if p.phase == "quarantine" {
+        if p.phase == "quarantine" || p.phase == "held" {
             return Ok(());
+        }
+        #[cfg(feature = "network")]
+        if p.phase == "requested" && i.options.network.is_some() && !self.network.reserved(&i) {
+            // No manager call was made. A lost reservation must not launch on recovery.
+            p.clean = true;
+            p.result = Some(json!({"source":"controller","kind":"cancelled"}));
+            p.phase = "exited".into();
+            return self.save(&i, &p);
         }
         let old = serde_json::to_string(&p)?;
         let d = i.dir();

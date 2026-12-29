@@ -2,6 +2,8 @@
 //! request loop. No transaction spans a process launch or a readiness wait.
 use super::*;
 use api::ComposeAction;
+#[path = "oci_project.rs"]
+mod oci_project;
 
 const DATA: &str = "counter_data";
 const PROJECT_SQL: &str = "
@@ -104,6 +106,7 @@ fn queue(db: &Connection, i: &Intent) -> Result<()> {
 impl Engine {
     pub fn init_projects(&self) -> Result<()> {
         self.db.execute_batch(PROJECT_SQL)?;
+        self.db.execute_batch(oci_project::SCHEMA)?;
         Ok(())
     }
     fn latest(&self, project: Option<&str>) -> Result<Option<Run>> {
@@ -140,7 +143,7 @@ impl Engine {
         )?)
     }
     pub fn project_down(&self) -> Result<bool> {
-        Ok(self.latest(None)?.is_none_or(|r| r.phase == "down"))
+        Ok(self.oci_down()? && self.latest(None)?.is_none_or(|r| r.phase == "down"))
     }
     fn owned(&self, r: &Run, web: bool) -> Result<(Intent, Progress)> {
         let id = if web {
@@ -429,6 +432,9 @@ impl Engine {
     }
 
     pub(super) fn project_tick(&self) -> Result<()> {
+        if hub::policy().is_some() {
+            return self.oci_tick();
+        }
         let Some(r) = self.latest(None)? else {
             return Ok(());
         };
