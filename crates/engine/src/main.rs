@@ -7,7 +7,10 @@ mod engine;
 mod host;
 #[path = "../../../experiments/stage1/src/main.rs"]
 mod launcher;
+mod network;
 mod profile;
+#[cfg(not(feature = "network"))]
+compile_error!("the preview requires network ownership hooks");
 mod storage;
 mod store;
 mod volume;
@@ -27,9 +30,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v030/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v030";
-const CONTROLLER: &str = "/system.slice/skifflet-v030.service";
+const BIN: &str = "/opt/skifflet-v040/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v040";
+const CONTROLLER: &str = "/system.slice/skifflet-v040.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 fn token(s: &str) -> bool {
@@ -81,6 +84,7 @@ fn session() -> Result<api::Session> {
             "images",
             "volumes",
             "storagejobs",
+            "labnetwork",
             "volumecreate",
             "volumeinspect",
             "volumeremove",

@@ -5,7 +5,14 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 pub use storage::{attachment, Attachment};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v030/skifflet-init";
+const INIT: &str = "/opt/skifflet-v040/skifflet-init";
+const NET: &str = "/opt/skifflet-v040/skifflet-net";
+fn extension(mode: &str) -> bool {
+    mode == "alpine-sleep" || network::enabled(mode)
+}
+fn extra_path(mode: &str) -> &'static Path {
+    Path::new(if network::enabled(mode) { NET } else { INIT })
+}
 fn init_digest(path: &Path) -> Result<String> {
     let m = immutable(path)?;
     ensure!(
@@ -15,7 +22,7 @@ fn init_digest(path: &Path) -> Result<String> {
     Ok(digest(fs::read(path)?))
 }
 fn binding(name: &str, tree: String, path: &Path) -> Result<String> {
-    if name != "alpine-sleep" {
+    if !extension(name) {
         return Ok(tree);
     }
     Ok(digest(format!("{tree}:{}", init_digest(path)?)))
@@ -29,7 +36,7 @@ pub fn resolve(name: &str, command: &[&str]) -> Option<&'static str> {
         ("alpine", []) => Some("alpine"),
         ("alpine", ["id", "-u"]) => Some("alpine-id"),
         ("alpine", ["sleep", "8"]) => Some("alpine-sleep"),
-        ("alpine", cmd) => storage::mode(cmd),
+        ("alpine", cmd) => storage::mode(cmd).or_else(|| network::mode(cmd)),
         _ => None,
     }
 }
@@ -38,6 +45,7 @@ pub fn image(mode: &str) -> Result<&'static str> {
         "bash" => Ok("bash"),
         "hello-world" => Ok("hello-world"),
         "alpine" | "alpine-id" | "alpine-sleep" | "alpine-storage" => Ok("alpine"),
+        n if network::enabled(n) => Ok("alpine"),
         _ => anyhow::bail!("unreviewed profile"),
     }
 }
@@ -63,13 +71,15 @@ pub fn log_line(line: &str) -> bool {
 pub fn deployment() -> Result<String> {
     Ok(serde_json::to_string(&json!({
         "identity":fs::read_to_string(Path::new(BASE).join("identity"))?,
-        "init":init_digest(Path::new(INIT))?,"schema":2, "policy":digest(TEMPLATE), "images":digest(PINS),
+        "init":init_digest(Path::new(INIT))?,"network":init_digest(Path::new(NET))?,"schema":3, "policy":digest(TEMPLATE), "images":digest(PINS),
         "lock":digest(include_str!("../../../Cargo.lock")),
         "binary":digest(fs::read("/proc/self/exe")?)
     }))?)
 }
 fn program(name: &str) -> &'static str {
-    if name == "alpine-sleep" {
+    if network::enabled(name) {
+        "skifflet-net"
+    } else if name == "alpine-sleep" {
         "skifflet-init"
     } else if name.starts_with("alpine") || name == "bash" {
         "bin/busybox"
@@ -78,7 +88,7 @@ fn program(name: &str) -> &'static str {
     }
 }
 
-fn config(id: &str, name: &str, storage: Option<&Attachment>) -> String {
+fn config(id: &str, name: &str, storage: Option<&Attachment>, generation: Option<&str>) -> String {
     let mut spec: Value =
         serde_json::from_str(&TEMPLATE.replace("@ID@", id)).expect("static OCI policy");
     spec["process"]["args"] = if name.starts_with("alpine") || name == "bash" {
@@ -128,6 +138,30 @@ fn config(id: &str, name: &str, storage: Option<&Attachment>) -> String {
         "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         "HOME=/tmp"
     ]);
+    if network::enabled(name) {
+        let client = name == network::CLIENT;
+        spec["process"]["args"] = json!([
+            "/skifflet-net",
+            if client { "client" } else { "web" },
+            generation.unwrap_or(id)
+        ]);
+        let rules = spec["linux"]["seccomp"]["syscalls"].as_array_mut().unwrap();
+        let calls = rules[0]["names"].as_array_mut().unwrap();
+        calls.extend(["bind", "setsockopt", "getsockopt", "getsockname"].map(|s| json!(s)));
+        if client {
+            calls.push(json!("connect"));
+        } else {
+            calls.extend(["listen", "clock_nanosleep", "nanosleep"].map(|s| json!(s)));
+        }
+        for kind in [libc::SOCK_STREAM, libc::SOCK_DGRAM] {
+            if client || kind == libc::SOCK_STREAM {
+                rules.push(json!({"names":["socket"],"action":"SCMP_ACT_ALLOW","args":[
+                    {"index":0,"value":libc::AF_INET,"op":"SCMP_CMP_EQ"},
+                    {"index":1,"value":kind|libc::SOCK_CLOEXEC,"op":"SCMP_CMP_EQ"},
+                    {"index":2,"value":0,"op":"SCMP_CMP_EQ"}]}));
+            }
+        }
+    }
     if let Some(a) = storage {
         a.configure(&mut spec);
     }
@@ -145,7 +179,7 @@ fn immutable(path: &Path) -> Result<fs::Metadata> {
 
 #[derive(Default)]
 struct Tree {
-    bundle_init: bool,
+    extension: Option<&'static str>,
     extra: Option<&'static str>,
     copy_files: bool,
     entries: Vec<String>,
@@ -165,7 +199,7 @@ impl Tree {
             for entry in fs::read_dir(&path)? {
                 let name = entry?.file_name();
                 if rel.as_os_str().is_empty()
-                    && ((self.bundle_init && name == "skifflet-init")
+                    && ((self.extension.is_some_and(|t| name == t))
                         || self.extra.is_some_and(|t| name == t))
                 {
                     continue;
@@ -225,7 +259,7 @@ fn verify_tree(
     let expected = pin(image(name)?, "tree")?;
     ensure!(immutable(src)?.is_dir());
     let mut tree = Tree {
-        bundle_init: bundle && name == "alpine-sleep",
+        extension: (bundle && extension(name)).then(|| program(name)),
         extra: storage.filter(|_| bundle).map(Attachment::target),
         copy_files: storage.is_some_and(Attachment::scratch),
         ..Tree::default()
@@ -247,7 +281,7 @@ pub fn inventory() -> Result<Value> {
         };
         items.push(
             json!({"image":name,"digest":revision(name)?,"tree":tree,"tag":store::bound_tag(name)?,"platform":"linux/amd64",
-            "args":serde_json::from_str::<Value>(&config("preview",name,None))?["process"]["args"]}),
+            "args":serde_json::from_str::<Value>(&config("preview",name,None,None))?["process"]["args"]}),
         );
     }
     Ok(json!({"outcome":"ok","items":items}))
@@ -278,7 +312,7 @@ impl Intent {
     }
     pub fn verify_source(&self) -> Result<String> {
         let tree = store::cached(image(&self.profile)?)?.context("image missing")?;
-        binding(&self.profile, tree, Path::new(INIT))
+        binding(&self.profile, tree, extra_path(&self.profile))
     }
     pub fn prepare_root(&self, root: &Path) -> Result<()> {
         fs::create_dir(root.parent().context("bundle path")?)?;
@@ -286,24 +320,29 @@ impl Intent {
         if let Some(storage) = &self.storage {
             storage.prepare(root)?;
         }
-        if self.profile == "alpine-sleep" {
+        if extension(&self.profile) {
             // systemd may give StateDirectory its own mount even on the same device.
-            let target = root.join("skifflet-init");
+            let target = root.join(program(&self.profile));
             let mut output = fs::File::create_new(&target)?;
-            std::io::copy(&mut fs::File::open(INIT)?, &mut output)?;
+            std::io::copy(&mut fs::File::open(extra_path(&self.profile))?, &mut output)?;
             output.set_permissions(fs::Permissions::from_mode(0o555))?;
             output.sync_all()?;
             fs::File::open(root)?.sync_all()?;
             ensure!(binding(&self.profile, tree.clone(), &target)? == self.fixture);
         }
-        ensure!(self.fixture == binding(&self.profile, tree, Path::new(INIT))?);
+        ensure!(self.fixture == binding(&self.profile, tree, extra_path(&self.profile))?);
         Ok(())
     }
     pub fn executable(&self) -> &'static str {
         program(&self.profile)
     }
     pub fn config(&self) -> String {
-        config(&self.id, &self.profile, self.storage.as_ref())
+        config(
+            &self.id,
+            &self.profile,
+            self.storage.as_ref(),
+            self.network.as_deref(),
+        )
     }
 }
 
@@ -327,7 +366,7 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
     if let Some(a) = intent.storage.as_ref() {
         a.verify(&root)?;
     }
-    ensure!(binding(name, tree, &root.join("skifflet-init"))? == env::var("STAGE1_FIXTURE")?);
+    ensure!(binding(name, tree, &root.join(program(name)))? == env::var("STAGE1_FIXTURE")?);
     Ok(bundle)
 }
 
@@ -335,9 +374,27 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
 mod tests {
     use super::*;
     #[test]
+    fn network_profiles_require_separate_namespaces_and_fixed_roles() {
+        for mode in [network::CLIENT, network::WEB, network::PUBLISHED] {
+            let spec: Value =
+                serde_json::from_str(&config("invocation", mode, None, Some("generation")))
+                    .unwrap();
+            assert_eq!(spec["process"]["args"][2], "generation");
+            assert_eq!(spec["root"]["readonly"], true);
+            assert!(spec["linux"]["namespaces"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"type":"network"})));
+            let rules = spec["linux"]["seccomp"]["syscalls"].as_array().unwrap();
+            assert_eq!(rules.len(), if mode == network::CLIENT { 3 } else { 2 });
+            assert_eq!(rules[1]["args"][0]["value"], libc::AF_INET);
+        }
+        assert!(resolve("bash", &["--network", "lab", "--", "web"]).is_none());
+    }
+    #[test]
     fn only_init_can_signal_the_child() {
         for name in ["alpine", "hello-world", "alpine-id", "alpine-sleep"] {
-            let spec: Value = serde_json::from_str(&config("abc", name, None)).unwrap();
+            let spec: Value = serde_json::from_str(&config("abc", name, None, None)).unwrap();
             let rules = spec["linux"]["seccomp"]["syscalls"].as_array().unwrap();
             let init = name == "alpine-sleep";
             assert_eq!(
@@ -361,7 +418,7 @@ mod tests {
     #[test]
     fn commands_are_fixed_and_offline() {
         for name in NAMES {
-            let spec: Value = serde_json::from_str(&config("abc", name, None)).unwrap();
+            let spec: Value = serde_json::from_str(&config("abc", name, None, None)).unwrap();
             assert_eq!(spec["process"]["user"]["uid"], 65532);
             assert_eq!(spec["root"]["readonly"], true);
             assert_eq!(spec["process"]["args"][0], format!("/{}", program(name)));

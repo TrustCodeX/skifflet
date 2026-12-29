@@ -5,6 +5,11 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
+**Linux 0.4.0-dev.1** · [Run two isolated Alpine jobs](validation/v040/README.md)
+with private DNS and optional HTTP publication on guest loopback.
+The [network trial](validation/v040/RESULTS.md) checks collisions,
+service replacement and controller loss. The preview uses a fresh ledger.
+
 **Linux 0.3.0-dev.2** · [Run reviewed Alpine storage jobs](validation/v030/README.md)
 with a persistent local volume, a disposable writable root or a read-only
 synthetic bind. The [Linux trial](validation/v030/RESULTS.md) checks

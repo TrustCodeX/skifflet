@@ -15,6 +15,8 @@ skifflet image inspect IMAGE
 skifflet pull IMAGE | rmi IMAGE
 skifflet run IMAGE --request KEY
 skifflet run alpine --request KEY -- (id -u | sleep 8)
+skifflet run alpine --request KEY --network lab [--publish 127.0.0.1:18080:8080] -- web
+skifflet run alpine --request KEY --network lab -- client
 skifflet run alpine --request KEY --volume NAME:/data[:ro] -- COMMAND
 skifflet run alpine --request KEY --bind input:/input:ro -- COMMAND
 skifflet run alpine --request KEY --writable-root -- COMMAND
@@ -106,7 +108,10 @@ fn main() -> Result<()> {
             let command = match args {
                 [] => args,
                 ["--", first, ..] if !first.starts_with("--") => &args[1..],
-                ["--volume" | "--bind", _, "--", _, ..] | ["--writable-root", "--", _, ..] => args,
+                ["--network", _, "--", _]
+                | ["--network", _, "--publish", _, "--", _]
+                | ["--volume" | "--bind", _, "--", _, ..]
+                | ["--writable-root", "--", _, ..] => args,
                 _ => bail!("{HELP}"),
             };
             Run {
