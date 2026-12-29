@@ -81,6 +81,7 @@ fn session() -> Result<api::Session> {
         boot: boot()?,
         scope: "root:reviewed-images".into(),
         capabilities: [
+            "oci-digest",
             "compose",
             "info",
             "images",
@@ -287,6 +288,7 @@ fn main() -> Result<()> {
             && spec.fixture == env::var("STAGE1_FIXTURE")?
     );
     profile::image(&spec.profile)?;
+    ensure!(spec.process.is_some() == oci::find(&spec.profile).is_some());
     ensure!(role == "cleanup" || spec.boot == boot()?);
     let unit = format!("/skifflet.slice/{}", spec.unit());
     let expected = match role.as_str() {
