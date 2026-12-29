@@ -61,6 +61,13 @@ fn port(v: &Value) -> Result<Value> {
 }
 
 fn mount(v: &Value) -> Result<Value> {
+    if v.get("type").cloned().unwrap_or_default() == "bind" {
+        ensure!(
+            *v == skifflet_client::compose_bind(),
+            "expected operator input bind with create_host_path disabled"
+        );
+        return Ok(v.clone());
+    }
     let (src, dest, ro, options) = if let Some(s) = v.as_str() {
         let mut parts = s.split(':');
         let src = parts.next().context("missing volume name")?;
@@ -187,6 +194,13 @@ pub(super) fn service_fields(v: &Value) -> Result<Map<String, Value>> {
             "only explicit pull_policy never is supported"
         );
         out.insert("pull_policy".into(), policy.clone());
+    }
+    if let Some(uid) = v.get("user") {
+        ensure!(
+            uid == "70:70" || uid == "65532:65532",
+            "unsupported service identity"
+        );
+        out.insert("user".into(), uid.clone());
     }
     if let Some(readonly) = v.get("read_only") {
         out.insert(
@@ -344,6 +358,9 @@ pub(super) fn project_fields(
     for (service, s) in services {
         if let Some(Value::Array(mounts)) = s.resources.get("volumes") {
             for m in mounts {
+                if m["type"] == "bind" {
+                    continue;
+                }
                 let key = m["source"].as_str().context("missing volume name")?;
                 let declaration = declared.get(key).with_context(|| {
                     format!("services.{service}.volumes references undefined volume {key}")

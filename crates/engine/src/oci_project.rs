@@ -227,6 +227,9 @@ impl Engine {
             Ok(m) => m,
             Err(e) => return Ok(reject(&e.to_string())),
         };
+        if model.extended() {
+            return Ok(reject("extended mounts unavailable"));
+        }
         if model.stateful() && !hub::policy().is_some_and(|p| p.allow_stateful_compose) {
             return Ok(reject("stateful Compose requires operator permission"));
         }
