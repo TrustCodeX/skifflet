@@ -1,0 +1,67 @@
+{
+  "name": "counter",
+  "networks": {
+    "default": {
+      "ipam": {},
+      "name": "counter_default"
+    }
+  },
+  "services": {
+    "db": {
+      "command": [
+        "/skifflet-net",
+        "counter-db"
+      ],
+      "entrypoint": null,
+      "image": "alpine@sha256:644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332",
+      "networks": {
+        "default": null
+      },
+      "pull_policy": "never",
+      "read_only": true,
+      "volumes": [
+        {
+          "source": "data",
+          "target": "/data",
+          "type": "volume",
+          "volume": {
+            "nocopy": true
+          }
+        }
+      ]
+    },
+    "web": {
+      "command": [
+        "/skifflet-net",
+        "counter-web"
+      ],
+      "depends_on": {
+        "db": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "entrypoint": null,
+      "image": "alpine@sha256:644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "host_ip": "127.0.0.1",
+          "mode": "ingress",
+          "protocol": "tcp",
+          "published": "18080",
+          "target": 8080
+        }
+      ],
+      "pull_policy": "never",
+      "read_only": true
+    }
+  },
+  "volumes": {
+    "data": {
+      "name": "counter_data"
+    }
+  }
+}
