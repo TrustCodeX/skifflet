@@ -51,6 +51,7 @@ would change the decision. The first record establishes the process.
 | [0043](0043-compose-counter.md) | Can Compose preserve the counter while replacing a pair of isolated services? | Proposed |
 | [0044](0044-compose-services.md) | Can Nginx wait for a healthy Redis and recover within a bounded retry budget? | Proposed |
 | [0045](0045-generic-oci-execution.md) | Can one engine run new OCI images from verified configuration without application-specific code? | Proposed |
+| [0046](0046-linux-tags-and-terminal.md) | Can reviewed Hub names and a foreground terminal use the same Linux controller? | Proposed |
 
 ## Product architecture after the limited alpha
 

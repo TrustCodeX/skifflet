@@ -84,3 +84,6 @@ unbounded resources or mutation before admission.
 Proposed. General registry discovery, arbitrary commands, Docker API
 compatibility, general Compose execution and writable image roots remain
 separate decisions.
+
+[ADR 0046](0046-linux-tags-and-terminal.md) proposes a separate Linux
+trial for named registry pulls and foreground terminal attachment.
