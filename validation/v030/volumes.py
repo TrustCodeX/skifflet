@@ -89,7 +89,12 @@ def check_guest():
     subprocess.run(["systemd-detect-virt", "--vm", "--quiet"], check=True)
     assert not SOCK.exists()
     assert len(Path("/proc/swaps").read_text().splitlines()) == 1
-    assert not subprocess.check_output(
+    # Startup watchdogs expire independently after the workload exits.
+    until(no_units)
+
+
+def no_units():
+    return not subprocess.check_output(
         [
             "systemctl",
             "list-units",

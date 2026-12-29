@@ -15,6 +15,10 @@ skifflet image inspect IMAGE
 skifflet pull IMAGE | rmi IMAGE
 skifflet run IMAGE --request KEY
 skifflet run alpine --request KEY -- (id -u | sleep 8)
+skifflet run alpine --request KEY --volume NAME:/data[:ro] -- COMMAND
+skifflet run alpine --request KEY --bind input:/input:ro -- COMMAND
+skifflet run alpine --request KEY --writable-root -- COMMAND
+Storage jobs accept only the fixed commands documented in validation/v030.
 skifflet (inspect|logs|wait) INVOCATION
 skifflet (stop|rm) INVOCATION --request KEY
 Append --json for machine output. Linux amd64 lab only.";
@@ -97,16 +101,20 @@ fn main() -> Result<()> {
         ["pull", image] => Pull {
             image: image.to_string(),
         },
-        ["run", image, "--request", key] => Run {
-            image: image.to_string(),
-            command: vec![],
-            request: key.to_string(),
-        },
-        ["run", image, "--request", key, "--", rest @ ..] if !rest.is_empty() => Run {
-            image: image.to_string(),
-            request: key.to_string(),
-            command: rest.iter().map(|s| s.to_string()).collect(),
-        },
+        ["run", image, "--request", key, args @ ..] => {
+            // Keep storage selection in the canonical run request for exact replay.
+            let command = match args {
+                [] => args,
+                ["--", first, ..] if !first.starts_with("--") => &args[1..],
+                ["--volume" | "--bind", _, "--", _, ..] | ["--writable-root", "--", _, ..] => args,
+                _ => bail!("{HELP}"),
+            };
+            Run {
+                image: image.to_string(),
+                request: key.to_string(),
+                command: command.iter().map(|s| s.to_string()).collect(),
+            }
+        }
         ["inspect", id] => Inspect {
             invocation: id.to_string(),
         },

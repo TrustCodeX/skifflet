@@ -5,7 +5,13 @@ systemd could supervise OCI workloads without a resident shim per container
 and how operators could trace a service across restarts, replicas and hosts.
 The name comes from *skiff*, a small, light boat.
 
-**Linux 0.2.0-dev.4** · The [development workspace](validation/v020/README.md)
+**Linux 0.3.0-dev.2** · [Run reviewed Alpine storage jobs](validation/v030/README.md)
+with a persistent local volume, a disposable writable root or a read-only
+synthetic bind. The [Linux trial](validation/v030/RESULTS.md) checks
+what survives controller restart and what disappears after cleanup.
+This preview requires fresh state. The published package is unchanged.
+
+**Linux 0.2.0-dev.4** · The [previous workspace](validation/v020/README.md)
 resolves three reviewed Docker Hub tags, applies OCI layers and runs jobs
 offline. [Inspect](validation/v020/RESULTS-dev4.md) image layers and native
 invocation history with `skifflet image inspect` and `skifflet ps -a`.

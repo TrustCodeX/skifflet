@@ -20,7 +20,7 @@ fn root() -> PathBuf {
     Path::new(BASE).join("volumes")
 }
 
-fn valid(name: &str) -> bool {
+pub fn valid(name: &str) -> bool {
     (1..=63).contains(&name.len())
         && name.as_bytes()[0].is_ascii_alphanumeric()
         && name
@@ -67,6 +67,26 @@ impl Volume {
             "volume identity changed"
         );
         Ok(())
+    }
+    // Only the reviewed Alpine copy job can populate the volume.
+    pub fn has_release(&self) -> Result<bool> {
+        let mut found = false;
+        for entry in fs::read_dir(self.path())? {
+            let entry = entry?;
+            ensure!(!found && entry.file_name() == "release");
+            let m = entry.metadata()?;
+            ensure!(
+                m.is_file()
+                    && m.mode() & 0o7022 == 0
+                    && m.nlink() == 1
+                    && m.uid() == OWNER
+                    && m.gid() == OWNER
+                    && m.len() == 7
+                    && fs::read(entry.path())? == b"3.23.8\n"
+            );
+            found = true;
+        }
+        Ok(found)
     }
     fn view(&self) -> Value {
         json!({"outcome":"ok","name":self.name,"driver":"local","id":self.id})
@@ -159,7 +179,14 @@ pub fn remove(engine: &Engine, name: &str, id: &str) -> Result<Value> {
     if id != v.id {
         return Ok(json!({"outcome":"conflict","reason":"volume identity changed"}));
     }
+    if engine.referenced(|i| i.storage.as_ref().is_some_and(|a| a.references(&v)))? {
+        return Ok(json!({"outcome":"conflict","reason":"volume in use"}));
+    }
     v.verify()?;
+    if v.has_release()? {
+        fs::remove_file(v.path().join("release"))?;
+        fs::File::open(v.path())?.sync_all()?;
+    }
     // Never recursively remove unknown contents.
     fs::remove_dir(v.path())?;
     fs::File::open(root())?.sync_all()?;
