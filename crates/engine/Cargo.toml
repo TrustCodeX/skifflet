@@ -6,7 +6,8 @@ license.workspace = true
 publish = false
 
 [features]
-default = ["stage4", "stage8"]
+default = ["stage4", "stage8", "network"]
+network = []
 stage4 = []
 stage8 = []
 

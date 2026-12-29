@@ -29,6 +29,9 @@ pub struct Intent {
     pub fixture: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage: Option<profile::Attachment>,
+    #[cfg(feature = "network")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
     config_digest: String,
     revision: String,
     schema: u8,
@@ -56,6 +59,8 @@ impl Intent {
             profile: mode.into(),
             fixture: String::new(),
             storage,
+            #[cfg(feature = "network")]
+            network: None,
             config_digest: String::new(),
             revision: profile::revision(mode)?,
             schema: 1,
@@ -192,6 +197,8 @@ impl Progress {
 
 pub struct Engine {
     pub(super) db: Connection,
+    #[cfg(feature = "network")]
+    network: network::Network,
     boot: String,
 }
 
@@ -253,7 +260,12 @@ impl Engine {
             db.query_row("SELECT profile FROM meta", [], |r| r.get::<_, String>(0))? == profile,
             "profile changed"
         );
-        Ok(Self { db, boot: boot()? })
+        Ok(Self {
+            db,
+            boot: boot()?,
+            #[cfg(feature = "network")]
+            network: Default::default(),
+        })
     }
     fn load(&self, id: &str) -> Result<Option<(Intent, Progress)>> {
         let row = self
@@ -300,6 +312,8 @@ impl Engine {
     pub fn tick(&self) -> Result<()> {
         for id in self.active()? {
             if let Err(e) = self.reconcile(&id) {
+                #[cfg(feature = "network")]
+                self.network.withdraw(&id);
                 eprintln!("attempt {id} {e:#}");
             }
         }
@@ -318,12 +332,16 @@ impl Engine {
             let mut next: Progress = serde_json::from_str(&old)?;
             if let Err(e) = next.import(&i) {
                 eprintln!("untrusted evidence {id} {e:#}");
+                #[cfg(feature = "network")]
+                self.network.withdraw(id);
                 p.phase = "quarantine".into();
                 return self.save(&i, &p);
             }
             p = next;
         }
         if p.result.is_some() {
+            #[cfg(feature = "network")]
+            self.network.withdraw(id);
             p.phase = "exited".into();
             if p.remove && !p.clean && host::absent(&i)? {
                 if d.join("runtime").join(id).try_exists()? {
@@ -343,6 +361,8 @@ impl Engine {
             host::launch(&i)?;
             return Ok(());
         } else if host::absent(&i)? {
+            #[cfg(feature = "network")]
+            self.network.withdraw(id);
             p.phase = "unknown".into();
         } else if let Some(created) = p.events.get("created") {
             if old != serde_json::to_string(&p)? {
@@ -355,9 +375,22 @@ impl Engine {
             } else if p.events.contains_key("handoff") {
                 let waiting = !p.events.contains_key("start");
                 let current = host::live(&i, &f, waiting).is_ok();
+                #[cfg(feature = "network")]
+                if !waiting && self.network.lost(&i) {
+                    // A restarted controller must never recreate an old publication.
+                    p.stop = true;
+                }
                 if current && waiting && !d.join("observed").try_exists()? {
                     if profile::TRIAL_FAULTS && d.join("hold").try_exists()? && !p.stop {
                         return Ok(());
+                    }
+                    #[cfg(feature = "network")]
+                    if !p.stop {
+                        if let Err(err) = self.network.attach(&i, &f) {
+                            eprintln!("attachment {id}: {err:#}");
+                            self.network.withdraw(id);
+                            p.stop = true;
+                        }
                     }
                     if p.stop && !p.events.contains_key("decision") {
                         host::helper(&i, &p.manager()?, "cancel")?;
@@ -488,7 +521,14 @@ impl Engine {
                 let mut rows = Vec::new();
                 for id in self.active()? {
                     if let Some((i, p)) = self.load(&id)? {
-                        rows.push(p.view(&i));
+                        let view = p.view(&i);
+                        #[cfg(feature = "network")]
+                        let view = {
+                            let mut view = view;
+                            self.network.inspect(&i, &mut view);
+                            view
+                        };
+                        rows.push(view);
                     }
                 }
                 return Ok(json!({"outcome":"ok","items":rows}));
@@ -504,6 +544,8 @@ impl Engine {
                     return host::logs(&i, &p.manager()?);
                 }
                 let mut view = p.view(&i);
+                #[cfg(feature = "network")]
+                self.network.inspect(&i, &mut view);
                 view["outcome"] = json!(match p.phase.as_str() {
                     "quarantine" => "quarantine",
                     "interrupted" | "unknown" => "unknown",
@@ -517,6 +559,8 @@ impl Engine {
                 let Some(mode) = profile::resolve(name, command) else {
                     return Ok(rejected());
                 };
+                #[cfg(feature = "network")]
+                let name = network::workload(name, mode);
                 (name.to_string(), mode, *key, None)
             }
             ["stop" | "rm", id, "--request", key] if token(id) => {
@@ -555,6 +599,8 @@ impl Engine {
                 conflict()
             });
         }
+        #[cfg(feature = "network")]
+        let mut lease = None;
         let (i, p, new) = if let Some((i, mut p)) = prev {
             if p.phase == "quarantine" || (a[0] == "rm" && p.result.is_none()) {
                 return Ok(conflict());
@@ -589,6 +635,21 @@ impl Engine {
             }
             let storage = profile::attachment(self, &args[6..])?;
             let i = Intent::new(&name, mode, storage)?;
+            #[cfg(feature = "network")]
+            let i = {
+                let mut i = i;
+                lease = match self.network.reserve(&mut i) {
+                    Ok(lease) => lease,
+                    Err(e) => {
+                        eprintln!("network admission: {e:#}");
+                        return Ok(
+                            json!({"outcome":"conflict","reason":"network or publication unavailable"}),
+                        );
+                    }
+                };
+                i.config_digest = digest(i.config());
+                i
+            };
             (
                 i,
                 Progress {
@@ -617,6 +678,8 @@ impl Engine {
         )?;
         checkpoint("commit")?;
         tx.commit()?;
+        #[cfg(feature = "network")]
+        self.network.commit(lease);
         checkpoint("reply")?;
         Ok(receipt(&i.id))
     }
@@ -650,6 +713,8 @@ mod tests {
         let e = Engine {
             db,
             boot: String::new(),
+            #[cfg(feature = "network")]
+            network: Default::default(),
         };
         assert_eq!(e.exercise_quota().unwrap_err().to_string(), "SQLITE_FULL");
         assert_eq!(
@@ -665,6 +730,8 @@ mod tests {
         let e = Engine {
             db: Connection::open_in_memory()?,
             boot: String::new(),
+            #[cfg(feature = "network")]
+            network: Default::default(),
         };
         e.db.execute_batch(SQL)?;
         for bad in [

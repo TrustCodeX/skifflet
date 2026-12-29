@@ -28,3 +28,7 @@ sha2 = "0.10"
 [profile.release]
 panic = "abort"
 strip = true
+
+# The shared controller also builds in the Linux networking preview.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("network"))'] }
