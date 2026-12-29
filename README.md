@@ -1,5 +1,10 @@
 # Skifflet
 
+**Linux 0.14.0-dev.1** · [Run PostgreSQL with multiple Compose volumes](validation/v0140/README.md).
+The [guest trial](validation/v0140/RESULTS.md) runs a database and a billing
+client from one digest. It verifies read-only SQL input, persistent exports
+and a private /work directory that survives retries and resets on recreation.
+
 **Linux 0.13.0-dev.1** · [Run a stateful Compose application](validation/v0130/README.md).
 The [guest trial](validation/v0130/RESULTS.md) stores invoices in SQLite,
 gates the Node.js API on provider health and exercises bounded retries

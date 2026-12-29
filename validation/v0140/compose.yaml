@@ -1,0 +1,56 @@
+name: billing
+services:
+  db:
+    image: "postgres@sha256:a21b89cba8b1d2fde2c32d6bf5b50d540ab370ac05e93dfc63ad36a8893341ae"
+    pull_policy: never
+    user: "70:70"
+    entrypoint: ["/bin/sh"]
+    command:
+      - -ec
+      - >-
+        if ! test -s /data/pg/PG_VERSION; then
+        initdb -D /data/pg -A trust --no-locale;
+        echo 'host all all 10.42.0.3/32 trust' >> /data/pg/pg_hba.conf;
+        fi;
+        exec postgres -D /data/pg -h 0.0.0.0 -k /tmp -B 1024 -N 10 -c dynamic_shared_memory_type=mmap
+    read_only: true
+    volumes: ["database:/data", "exports:/reports"]
+    mem_limit: 256m
+    cpus: "1"
+    pids_limit: 64
+    restart: "no"
+    networks: [private]
+  billing:
+    image: "postgres@sha256:a21b89cba8b1d2fde2c32d6bf5b50d540ab370ac05e93dfc63ad36a8893341ae"
+    pull_policy: never
+    user: "70:70"
+    entrypoint: ["/bin/sh"]
+    command:
+      - -ec
+      - >-
+        if touch /input/denied; then exit 9; fi;
+        echo start >> /work/history;
+        until pg_isready -h db -q; do sleep 1; done;
+        psql -h db -XAt -f /input/billing.sql;
+        exec sleep 180
+    read_only: false
+    volumes:
+      - type: bind
+        source: /srv/skifflet-v0140/input
+        target: /input
+        read_only: true
+        bind:
+          create_host_path: false
+    mem_limit: 96m
+    cpus: "0.5"
+    pids_limit: 16
+    depends_on: [db]
+    restart: "on-failure:2"
+    networks: [private]
+networks:
+  private:
+    driver: bridge
+    internal: true
+volumes:
+  database: {}
+  exports: {}
