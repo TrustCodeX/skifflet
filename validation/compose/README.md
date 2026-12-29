@@ -13,12 +13,19 @@ cargo test --locked --release -p skifflet-cli
 
 ## Profile
 
-The project must have a lowercase name and 1 to 32 named services. Each
-service must declare a literal image, read-only root, no network and
-`pull_policy: never`. Command and entrypoint use argument arrays.
-Both forms of `depends_on` support required services, explicit optional
-edges to existing services and started or successfully completed conditions.
+Use an explicit lowercase project name or the `-p PROJECT` override before
+`-f`. A project contains 1 to 32 named services with literal images. Command
+and entrypoint use argument arrays. Both forms of `depends_on` support
+existing services with started, healthy or successfully completed conditions.
 Dependencies must exist and the graph must be acyclic.
+
+The reader normalizes the implicit project network or `network_mode: none`,
+named local volumes with default options, short and long mount syntax,
+and single TCP or UDP port declarations with optional IPv4 host addresses.
+Healthchecks accept a literal `CMD` array. None of those declarations
+authorizes creation of a resource or execution of a probe. Bind mounts,
+external volumes, explicit network definitions, port ranges, shell probes
+and custom healthcheck timers remain unsupported.
 
 There is no implicit file search, interpolation, include, YAML merge,
 anchor expansion, shell string splitting or secret loading. Unsupported
@@ -36,13 +43,17 @@ and recorded [the reference JSON](expected.json) with this command.
 docker compose --env-file /dev/null -f validation/compose/compose.yaml config --format json
 ```
 
-On Debian 13 amd64 the Linux CLI returned a structurally equal JSON object
-for all three services with the engine stopped. Three tests covered the
-reference, rejected inputs and redaction. Negative cases included a cycle,
-an unknown dependency, duplicate keys, multiple documents, host network,
-an include, interpolation and oversized input. Workspace Clippy passed.
-The engine dependency tree excludes the YAML parser.
+On Debian 13 amd64 the CLI produced structurally equal JSON with the engine
+stopped for these four Docker Compose v5.7.0 comparisons.
 
-This comparison covers a single file and command. The general project
-lifecycle, networking, volume persistence and Docker client adapter are
-outside the result. See the [conformance criteria](../../docs/adr/0038-docker-conformance.md).
+| Input | Checks |
+| --- | --- |
+| [Three jobs](compose.yaml) | Argument lists and both dependency forms |
+| [ADR 0025 counter](counter.yaml) | Loopback port, default network, volume, healthcheck and healthy dependency |
+| Same counter with `-p counter2` | Project, volume and network names follow the override |
+| [Resource forms](declarations.yaml) | Short and long syntax, TCP, UDP, read-only mount and unused volume omission |
+
+The six guest tests include invalid keys, cycles, undefined volumes,
+unsupported ports and bind paths. The YAML dependency belongs to the
+CLI only. The engine remains offline and does not implement the declared
+resource behavior. See the [conformance criteria](../../docs/adr/0038-docker-conformance.md).

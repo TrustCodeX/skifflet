@@ -1,0 +1,61 @@
+{
+  "name": "counter",
+  "networks": {
+    "default": {
+      "name": "counter_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "image": "example.invalid/db:1",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "data",
+          "target": "/var/lib/counter",
+          "volume": {}
+        }
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "/ready"
+        ]
+      }
+    },
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "image": "example.invalid/web:1",
+      "networks": {
+        "default": null
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "host_ip": "127.0.0.1",
+          "target": 8080,
+          "published": "18080",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "data": {
+      "name": "counter_data"
+    }
+  }
+}

@@ -1,0 +1,20 @@
+name: declarations
+services:
+  example:
+    image: alpine:3.23
+    ports:
+      - "80"
+      - "8080:81"
+      - target: 8020
+        published: "8082"
+        host_ip: 127.0.0.1
+        protocol: udp
+    volumes:
+      - cache:/path:ro
+      - type: volume
+        source: data
+        target: /path/to
+volumes:
+  cache:
+  data:
+  unused:
