@@ -244,7 +244,18 @@ pub fn run_profile(
     verify: fn(&str, &str) -> Result<PathBuf>,
     executable: &str,
 ) -> Result<()> {
-    run_profile_console(base, verify, executable, None, None)
+    run_profile_console(
+        base,
+        verify,
+        executable,
+        None,
+        None,
+        [
+            ("pids.max", "32".into()),
+            ("memory.max", "67108864".into()),
+            ("cpu.max", "50000 100000".into()),
+        ],
+    )
 }
 
 pub fn run_profile_console(
@@ -253,6 +264,7 @@ pub fn run_profile_console(
     executable: &str,
     console: Option<PathBuf>,
     handoff: Option<&str>,
+    controls: [(&str, String); 3],
 ) -> Result<()> {
     let action = env::args().nth(1).unwrap_or_default();
     if action.is_empty() {
@@ -330,12 +342,8 @@ pub fn run_profile_console(
     fs::create_dir(&leaf)?;
     #[cfg(feature = "stage4")]
     limits::admit(&case, &leaf, &header)?;
-    for (name, limit) in [
-        ("pids.max", "32"),
-        ("memory.max", "67108864"),
-        ("cpu.max", "50000 100000"),
-    ] {
-        fs::write(leaf.join(name), limit)?;
+    for (name, limit) in controls {
+        fs::write(leaf.join(name), &limit)?;
         assert_eq!(fs::read_to_string(leaf.join(name))?.trim(), limit);
     }
     #[cfg(feature = "stage4")]

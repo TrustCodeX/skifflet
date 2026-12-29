@@ -12,6 +12,8 @@ static POLICY: OnceLock<Policy> = OnceLock::new();
 pub struct Policy {
     repositories: Vec<String>,
     require_digest: bool,
+    #[serde(default)]
+    environment: Vec<String>,
     pub allow_defaults: bool,
     pub allow_commands: bool,
     pub allow_terminal: bool,
@@ -57,7 +59,17 @@ impl Policy {
             && cmd.iter().all(|s| oci::literal(s))
             && serde_json::to_vec(cmd).is_ok_and(|v| v.len() <= 1024)
     }
+    pub fn grants(&self, options: &api::Launch) -> bool {
+        options.validate().is_ok()
+            && options
+                .keys()
+                .all(|key| self.environment.iter().any(|allowed| allowed == key))
+    }
     fn checked(self) -> Result<Self> {
+        ensure!(
+            self.environment.len() <= 32 && self.environment.iter().all(|k| api::valid_name(k)),
+            "invalid environment policy"
+        );
         ensure!(
             (1..=32).contains(&self.repositories.len())
                 && (self.repositories == ["*"] || self.repositories.iter().all(|s| repository(s))),
@@ -291,6 +303,7 @@ mod tests {
     }
     fn sample() -> Policy {
         Policy {
+            environment: vec![],
             repositories: vec!["*".into()],
             require_digest: false,
             allow_defaults: false,

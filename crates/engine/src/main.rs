@@ -121,6 +121,7 @@ fn session() -> Result<api::Session> {
             ) && (p.allow_terminal || c != "terminal")
         });
         session.capabilities.push("public-hub".into());
+        session.capabilities.push("launch-options".into());
     }
     Ok(session)
 }
@@ -160,7 +161,11 @@ fn dispatch(
         Pull { image } => return pulls.request(&image, None),
         Pullstatus { image, pull } => return pulls.request(&image, Some(&pull)),
         Ps {} => vec!["ps".into()],
-        Terminal { image, request } => {
+        Terminal {
+            image,
+            request,
+            options,
+        } => {
             let Some(name) = oci::tagged(&image) else {
                 return Ok(json!({"outcome":"rejected","reason":"reviewed tag required"}));
             };
@@ -179,7 +184,7 @@ fn dispatch(
                 request,
                 "sh".into(),
             ];
-            return e.handle_checked(&args, || {
+            return e.handle_checked(&args, options, || {
                 Ok(e.project_down()? && store::bound_tag(name)?.is_some())
             });
         }
@@ -187,6 +192,7 @@ fn dispatch(
             image,
             request,
             command,
+            options,
         } => {
             let Some(name) = store::resolve(&image) else {
                 return Ok(json!({"outcome":"rejected","reason":"unreviewed image"}));
@@ -212,7 +218,7 @@ fn dispatch(
             ];
             args.extend(command);
             // A committed receipt is replayable even after the image has been retired.
-            return e.handle_checked(&args, || {
+            return e.handle_checked(&args, options, || {
                 let command = args[6..].iter().map(String::as_str).collect::<Vec<_>>();
                 Ok(e.project_down()?
                     && (!tagged || store::bound_tag(name)?.is_some())
@@ -356,6 +362,7 @@ fn main() -> Result<()> {
         spec.executable(),
         socket,
         spec.handoff(),
+        spec.options.controls(),
     )
     .map_err(|e| anyhow::anyhow!("{e}"))
 }

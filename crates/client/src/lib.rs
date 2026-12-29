@@ -8,6 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod launch;
+pub use launch::{valid_name, Launch};
 pub const SOCKET: &str = "/run/skifflet-v0100/api.sock";
 pub const VERSION: [u16; 2] = [0, 2];
 pub const MAX_REQUEST: usize = 2048;
@@ -129,10 +131,14 @@ pub enum Operation {
     },
     Ps {},
     Terminal {
+        #[serde(default)]
+        options: Launch,
         image: String,
         request: String,
     },
     Run {
+        #[serde(default)]
+        options: Launch,
         image: String,
         request: String,
         #[serde(default)]
@@ -231,7 +237,7 @@ impl Client {
     pub fn call(&mut self, operation: &Operation) -> Result<Value> {
         let mut socket = UnixStream::connect(SOCKET)?;
         authenticate(&socket)?;
-        let deadline = Instant::now() + Duration::from_secs(6);
+        let deadline = Instant::now() + Duration::from_secs(20);
         send(
             &mut socket,
             &Hello {

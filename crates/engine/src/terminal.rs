@@ -57,6 +57,14 @@ pub fn command_syscalls(spec: &mut Value) {
         "mkdir","mkdirat","unlink","unlinkat","ftruncate","rename","renameat","statfs","fstatfs"],
         "action":"SCMP_ACT_ALLOW"}));
     if hub::policy().is_some() {
+        // Runtime stream detection needs the type and family of the inherited
+        // journal descriptors. Keep socket creation and connection denied.
+        for fd in [1, 2] {
+            rules.push(
+                json!({"names":["getsockopt","getsockname"],"action":"SCMP_ACT_ALLOW",
+                "args":[{"index":0,"op":"SCMP_CMP_EQ","value":fd}]}),
+            );
+        }
         // Event loops and thread creation for application runtimes.
         // Do not allow socket creation or namespace flags.
         rules.push(

@@ -1,5 +1,6 @@
 mod compose;
 mod foreground;
+mod launch;
 mod terminal;
 use anyhow::{bail, Result};
 use skifflet_client::{Client, Operation::*};
@@ -18,7 +19,7 @@ skifflet volume ls | volume (create|inspect) NAME | volume rm NAME --id ID
 skifflet image inspect IMAGE
 skifflet pull IMAGE | rmi IMAGE
 skifflet run -it IMAGE sh (Ctrl-] aborts)
-skifflet run IMAGE [COMMAND [ARG ...]]
+skifflet run [-e KEY=VALUE] [--memory 128m] [--cpus 0.5] [--pids-limit 32] IMAGE [COMMAND [ARG ...]]
 skifflet run IMAGE --request KEY
 skifflet run oci@sha256:DIGEST --request KEY [-- ARG ...]
 skifflet run alpine --request KEY -- (id -u | sleep 8)
@@ -34,14 +35,15 @@ Append --json for machine output. Linux amd64 lab only.";
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
+    let options = launch::parse(&mut args)?;
     if let [op, flag, image, shell] = args.as_slice() {
         if op == "run" && flag == "-it" && shell == "sh" {
-            std::process::exit(foreground::run(image, &[], true)?);
+            std::process::exit(foreground::run(image, &[], true, options)?);
         }
     }
     if let [op, image] = args.as_slice() {
         if op == "run" && !image.starts_with('-') {
-            std::process::exit(foreground::run(image, &[], false)?);
+            std::process::exit(foreground::run(image, &[], false, options)?);
         }
     }
     // Everything after the foreground image is literal argv, including --json.
@@ -51,7 +53,7 @@ fn main() -> Result<()> {
             && !image.starts_with('-')
             && !first.starts_with("--")
         {
-            std::process::exit(foreground::run(image, &args[2..], false)?);
+            std::process::exit(foreground::run(image, &args[2..], false, options)?);
         }
     }
     let json = args.last().is_some_and(|a| a == "--json");
@@ -146,6 +148,7 @@ fn main() -> Result<()> {
                 _ => bail!("{HELP}"),
             };
             Run {
+                options,
                 image: image.to_string(),
                 request: key.to_string(),
                 command: command.iter().map(|s| s.to_string()).collect(),

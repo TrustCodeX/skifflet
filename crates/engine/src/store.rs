@@ -184,7 +184,12 @@ fn validate(path: &Path, name: &str) -> Result<String> {
     Ok(tree)
 }
 
-pub fn process(name: &str, cmd: &[String], terminal: bool) -> Result<oci::Process> {
+pub fn process(
+    name: &str,
+    cmd: &[String],
+    terminal: bool,
+    options: &api::Launch,
+) -> Result<oci::Process> {
     let policy = oci::find(name).context("missing admission")?;
     if terminal {
         ensure!(policy.shell() && cmd == ["sh"]);
@@ -195,7 +200,20 @@ pub fn process(name: &str, cmd: &[String], terminal: bool) -> Result<oci::Proces
     let manifest = verified_manifest(&path, name)?;
     let root = path.join("rootfs");
     profile::verify(&root, name)?;
-    oci::process(&root, &metadata(&path, &manifest)?, cmd)
+    let mut process = oci::process(&root, &metadata(&path, &manifest)?, cmd)?;
+    if options != &api::Launch::default() {
+        ensure!(
+            hub::policy().is_some_and(|p| p.grants(options)),
+            "launch options unavailable"
+        );
+        process.env.retain(|s| {
+            !options
+                .keys()
+                .any(|k| s.split_once('=').is_some_and(|(name, _)| name == k))
+        });
+        process.env.extend(options.env.iter().cloned());
+    }
+    Ok(process)
 }
 
 pub fn inspect(reference: &str, engine: &engine::Engine) -> Result<Value> {

@@ -127,14 +127,18 @@ pub fn arm(i: &Intent, created: &str) -> Result<()> {
         .join(i.unit())
         .join("workload");
     let mut readings = Fields::new();
-    for (name, want) in [
-        ("pids.max", "32"),
-        ("memory.max", "67108864"),
-        ("cpu.max", "50000 100000"),
-    ] {
+    #[cfg(feature = "network")]
+    let controls = i.options.controls();
+    #[cfg(not(feature = "network"))]
+    let controls = [
+        ("pids.max", "32".to_owned()),
+        ("memory.max", "67108864".to_owned()),
+        ("cpu.max", "50000 100000".to_owned()),
+    ];
+    for (name, want) in controls {
         let value = fs::read_to_string(leaf.join(name))?;
         ensure!(value.trim() == want);
-        readings.insert(name.into(), want.into());
+        readings.insert(name.into(), want);
     }
     publish(&d, "verified-limits", &serde_json::to_string(&readings)?)?;
     let name = format!("s8d{}", i.id);

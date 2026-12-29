@@ -40,7 +40,12 @@ fn wait(client: &mut Client, id: &str, clean: bool) -> Result<Value> {
     }
 }
 
-pub fn run(image: &str, args: &[String], terminal: bool) -> Result<i32> {
+pub fn run(
+    image: &str,
+    args: &[String],
+    terminal: bool,
+    options: skifflet_client::Launch,
+) -> Result<i32> {
     let mut client = Client::local();
     let image = reference(image);
     let info = client.call(&ImageInspect {
@@ -58,11 +63,13 @@ pub fn run(image: &str, args: &[String], terminal: bool) -> Result<i32> {
         .transpose()?;
     let op = if terminal {
         Terminal {
+            options,
             image,
             request: request.clone(),
         }
     } else {
         Run {
+            options,
             image,
             request: request.clone(),
             command: args.to_vec(),
