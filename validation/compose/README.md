@@ -57,3 +57,36 @@ The six guest tests include invalid keys, cycles, undefined volumes,
 unsupported ports and bind paths. The YAML dependency belongs to the
 CLI only. The engine remains offline and does not implement the declared
 resource behavior. See the [conformance criteria](../../docs/adr/0038-docker-conformance.md).
+
+## Review requirements before execution
+
+```sh
+skifflet compose -f validation/compose/counter.yaml plan
+skifflet compose -f validation/compose/compose.yaml plan --local
+```
+
+`plan` reads the project and reviewed pins without a running engine.
+`--local` additionally requires an authorized operator on the private
+socket. It asks for a single verified inventory snapshot and fails if the
+engine is unavailable. Run it only with a trusted input file. It never
+pulls, starts, reserves, probes or deletes anything. An offline candidate
+digest describes the expected image. Only a matching local tag or digest,
+tree and platform can produce a verified local hit.
+
+The report gives a deterministic dependency order, reverse shutdown order,
+requested conditions and field-specific blockers. A missing required
+predecessor capability propagates to its dependents. It keeps an unknown
+inventory distinct from a missing or mismatched entry. The command exits
+successfully when it produces a report, including one with blockers.
+`execution_supported` stays false. No assessment reserves a replica slot,
+proves service health, implements project reconciliation or grants startup.
+
+### Guest check
+
+The CLI ran as a regular user for offline review. The counter example gave
+six blocker entries for db and seven for web, including required propagation.
+A local plan failed with the controller stopped. With the reviewed dev.4
+controller running offline, the CLI verified all three service references
+in one request. The order was greeting, identity, release. After shutdown,
+the guest ledger still held eight cleaned attempts and nineteen receipts,
+and both images remained. All nine CLI tests passed.

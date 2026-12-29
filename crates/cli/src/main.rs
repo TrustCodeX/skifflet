@@ -8,6 +8,7 @@ use std::{
 
 const HELP: &str = "skifflet info | images | ps [-a [--before INVOCATION]]
 skifflet compose [-p PROJECT] -f FILE config [--format json]
+skifflet compose [-p PROJECT] -f FILE plan [--local]
 skifflet image inspect IMAGE
 skifflet pull IMAGE | rmi IMAGE
 skifflet run IMAGE --request KEY
@@ -32,20 +33,21 @@ fn main() -> Result<()> {
             println!("skifflet {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        ["compose", "-p", project, "-f", path, "config"]
-        | ["compose", "-p", project, "-f", path, "config", "--format", "json"] => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&compose::load(path, Some(project))?)?
-            );
-            return Ok(());
-        }
-        ["compose", "-f", path, "config"]
-        | ["compose", "-f", path, "config", "--format", "json"] => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&compose::load(path, None)?)?
-            );
+        ["compose", rest @ ..] => {
+            let (project, path, command) = match rest {
+                ["-p", project, "-f", path, command @ ..] => (Some(*project), *path, command),
+                ["-f", path, command @ ..] => (None, *path, command),
+                _ => bail!("{HELP}"),
+            };
+            let load = || compose::load(path, project);
+            let output = match command {
+                ["config"] | ["config", "--format", "json"] => serde_json::to_value(load()?)?,
+                ["plan"] | ["plan", "--local"] => {
+                    compose::plan::review(&load()?, command.len() == 2)?
+                }
+                _ => bail!("{HELP}"),
+            };
+            println!("{}", serde_json::to_string_pretty(&output)?);
             return Ok(());
         }
         ["info"] => Info {},
