@@ -15,6 +15,8 @@ pub const PUBLISHED: &str = "alpine-published";
 pub const CLIENT: &str = "alpine-client";
 pub const DB: &str = "alpine-counter-db";
 pub const FRONT: &str = "alpine-counter-web";
+pub const REDIS: &str = "redis";
+pub const NGINX: &str = "nginx";
 const LOCAL: &str = "127.0.0.1:18080";
 const HELPER: &str = include_str!("../network.py");
 pub fn mode(args: &[&str]) -> Option<&'static str> {
@@ -26,7 +28,7 @@ pub fn mode(args: &[&str]) -> Option<&'static str> {
     }
 }
 pub fn enabled(mode: &str) -> bool {
-    matches!(mode, WEB | PUBLISHED | CLIENT | DB | FRONT)
+    matches!(mode, WEB | PUBLISHED | CLIENT | DB | FRONT | REDIS | NGINX)
 }
 pub fn workload<'a>(name: &'a str, mode: &str) -> &'a str {
     match mode {
@@ -77,6 +79,8 @@ impl Lease {
             .env("LC_ALL", "C")
             .args(["-IBu", "-c", HELPER]);
         let role = match i.profile.as_str() {
+            REDIS => "redis",
+            NGINX => "nginx",
             DB => "counter-db",
             FRONT => "counter-web",
             CLIENT => "client",
@@ -86,7 +90,7 @@ impl Lease {
         };
         cmd.args([role, &i.id, &fields["pid"], &fields["start"]]);
         cmd.stdin(Stdio::null());
-        let frontend = i.profile == FRONT;
+        let frontend = matches!(i.profile.as_str(), FRONT | NGINX);
         if frontend || i.profile == CLIENT {
             ensure!(self.counter == frontend && self.active());
             let pid = self.helper.as_ref().context("missing helper")?.id();
@@ -156,9 +160,9 @@ impl Network {
     // the reservation drops without a helper ever seeing the descriptor.
     pub fn reserve(&self, i: &mut Intent) -> Result<Option<Lease>> {
         match i.profile.as_str() {
-            WEB | PUBLISHED | DB => {
+            WEB | PUBLISHED | DB | REDIS => {
                 ensure!(self.0.borrow().is_none(), "network already owned");
-                let reservation = if matches!(i.profile.as_str(), PUBLISHED | DB) {
+                let reservation = if matches!(i.profile.as_str(), PUBLISHED | DB | REDIS) {
                     Some(TcpListener::bind(LOCAL)?)
                 } else {
                     None
@@ -169,17 +173,21 @@ impl Network {
                     reservation,
                     helper: None,
                     inode: 0,
-                    counter: i.profile == DB,
+                    counter: matches!(i.profile.as_str(), DB | REDIS),
                     proxy: None,
                 }))
             }
-            CLIENT | FRONT => {
+            CLIENT | FRONT | NGINX => {
                 let mut state = self.0.borrow_mut();
                 let lease = state.as_mut().context("no web service")?;
                 ensure!(
-                    lease.counter == (i.profile == FRONT) && lease.active(),
+                    lease.counter == matches!(i.profile.as_str(), FRONT | NGINX) && lease.active(),
                     "service unavailable"
                 );
+                if i.profile == NGINX && lease.reservation.is_none() {
+                    ensure!(lease.proxy.is_none(), "web still attached");
+                    lease.reservation = Some(TcpListener::bind(LOCAL)?);
+                }
                 i.network = Some(lease.owner.clone());
                 Ok(None)
             }
@@ -216,7 +224,7 @@ impl Network {
             && !self.0.borrow_mut().as_mut().is_some_and(|lease| {
                 Some(&lease.owner) == i.network.as_ref()
                     && lease.active()
-                    && (i.profile != FRONT
+                    && (!matches!(i.profile.as_str(), FRONT | NGINX)
                         || lease.proxy.as_mut().is_some_and(|(owner, proc)| {
                             *owner == i.id && matches!(proc.try_wait(), Ok(None))
                         }))
@@ -226,13 +234,14 @@ impl Network {
         if let Some(owner) = &i.network {
             let web = i.id == *owner;
             let counter = matches!(i.profile.as_str(), DB | FRONT);
-            let requested = matches!(i.profile.as_str(), PUBLISHED | FRONT);
+            let servers = matches!(i.profile.as_str(), REDIS | NGINX);
+            let requested = matches!(i.profile.as_str(), PUBLISHED | FRONT | NGINX);
             let active = view["phase"] == "running" && !self.lost(i);
             view["network"] = json!({
-                "name":if counter{"counter_default"}else{"lab"},"generation":owner,
-                "role":match i.profile.as_str(){DB=>"db",FRONT=>"web",CLIENT=>"client",_=>"web"},
+                "name":if servers{"servers_default"}else if counter{"counter_default"}else{"lab"},"generation":owner,
+                "role":match i.profile.as_str(){REDIS=>"redis",NGINX=>"nginx",DB=>"db",FRONT=>"web",CLIENT=>"client",_=>"web"},
                 "address":if web{"10.42.0.2"}else{"10.42.0.3"},
-                "peer":if counter{"db:7070"}else{"web:8080"},"requested":requested.then_some(LOCAL),
+                "peer":if servers{"redis:6379"}else if counter{"db:7070"}else{"web:8080"},"requested":requested.then_some(LOCAL),
                 "attached":active,"published":(requested&&active).then_some(LOCAL)
             });
         }

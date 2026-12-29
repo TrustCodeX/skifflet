@@ -69,7 +69,7 @@ def isolated(links):
             raise RuntimeError("unexpected default route")
 
 
-def dns(sock, counter):
+def dns(sock, role):
     data, peer = sock.recvfrom(512)
     if (
         peer[0] != CLIENT
@@ -84,7 +84,8 @@ def dns(sock, counter):
         or question[-5:] != b"\0\0\1\0\1"
     ):
         return
-    found = question == (b"\2db\0\0\1\0\1" if counter else b"\3web\0\0\1\0\1")
+    label = {"redis": b"\5redis", "counter-db": b"\2db"}.get(role, b"\3web")
+    found = question == label + b"\0\0\1\0\1"
     header = bytes.fromhex("85000001000100000000" if found else "85030001000000000000")
     record = (
         bytes.fromhex("c00c00010001000000000004") + socket.inet_aton(WEB)
@@ -94,7 +95,7 @@ def dns(sock, counter):
     sock.sendto(data[:2] + header + question + record, peer)
 
 
-def relay(listener, counter):
+def relay(listener, role):
     conn, peer = listener.accept()
     with conn:
         if peer[0] != LOCAL[0]:
@@ -116,7 +117,7 @@ def relay(listener, counter):
         line = request.split(b"\r\n", 1)[0]
         if line in (b"GET / HTTP/1.0", b"GET / HTTP/1.1"):
             message = REQUEST
-        elif counter and line in (
+        elif role == "counter-web" and line in (
             b"POST /increment HTTP/1.0",
             b"POST /increment HTTP/1.1",
         ):
@@ -124,7 +125,7 @@ def relay(listener, counter):
         else:
             return
         with socket.create_connection(
-            (CLIENT if counter else WEB, 8080), timeout=0.2
+            (CLIENT if role in ("nginx", "counter-web") else WEB, 8080), timeout=0.2
         ) as upstream:
             upstream.sendall(message)
             data = b""
@@ -142,9 +143,9 @@ def relay(listener, counter):
 
 
 def serve(parent, workload, role, inode):
-    publish = role in ("published", "counter-web")
+    publish = role in ("published", "counter-web", "nginx")
     udp = None
-    if role != "counter-web":
+    if role not in ("counter-web", "nginx"):
         udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp.bind((BRIDGE, 53))
         udp.setblocking(False)
@@ -174,9 +175,9 @@ def serve(parent, workload, role, inode):
             return
         try:
             if udp in ready:
-                dns(udp, role == "counter-db")
+                dns(udp, role)
             if listener in ready:
-                relay(listener, role == "counter-web")
+                relay(listener, role)
         except OSError:
             continue
 
@@ -199,18 +200,18 @@ def main():
     host = os.stat("/proc/self/ns/net").st_ino
     if os.fstat(target).st_ino == host or os.getppid() == 1:
         raise RuntimeError("invalid namespace or parent")
-    if role in ("client", "counter-web"):
+    if role in ("client", "counter-web", "nginx"):
         bridge = netfd(owner)
         if os.fstat(bridge).st_ino != int(expected) or int(expected) == host:
             raise RuntimeError("bridge identity mismatch")
         os.setns(bridge, NS)
         attach(target, bridge, "client")
-        if role == "counter-web":
+        if role in ("counter-web", "nginx"):
             os.close(target)
             os.close(bridge)
             serve(parent, workload, role, int(expected))
         return
-    if role not in ("web", "published", "counter-db"):
+    if role not in ("web", "published", "counter-db", "redis"):
         raise RuntimeError("invalid role")
     os.unshare(NS)
     bridge = netfd("self")

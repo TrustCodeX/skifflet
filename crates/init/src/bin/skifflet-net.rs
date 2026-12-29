@@ -1,6 +1,7 @@
 //! Static PID 1 fixtures for the isolated Linux networking experiment.
 //! No URL, bind address or DNS server comes from an API request.
 mod counter;
+mod servers;
 use std::{
     env,
     io::{self, Read, Write},
@@ -127,11 +128,15 @@ fn client(id: &str) -> io::Result<()> {
 }
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().collect();
+    if args.len() == 2 && matches!(args[1].as_str(), "probe-nginx" | "probe-redis") {
+        return servers::probe(args[1] == "probe-redis");
+    }
     if std::process::id() != 1 || unsafe { libc::geteuid() } != 65532 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     if args.len() == 2 {
         match args[1].as_str() {
+            "nginx" | "redis" => return servers::run(args[1] == "redis"),
             "counter-db" => return counter::run(true),
             "counter-web" => return counter::run(false),
             _ => return Err(io::ErrorKind::InvalidInput.into()),

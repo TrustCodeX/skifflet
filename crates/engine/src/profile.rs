@@ -143,7 +143,8 @@ fn config(id: &str, name: &str, storage: Option<&Attachment>, generation: Option
         "HOME=/tmp"
     ]);
     if network::enabled(name) {
-        let client = matches!(name, network::CLIENT | network::FRONT);
+        let server = matches!(name, network::REDIS | network::NGINX);
+        let client = server || matches!(name, network::CLIENT | network::FRONT);
         spec["process"]["args"] = json!([
             "/skifflet-net",
             if client { "client" } else { "web" },
@@ -159,6 +160,18 @@ fn config(id: &str, name: &str, storage: Option<&Attachment>, generation: Option
                 }
             ]);
         }
+        if server {
+            spec["process"]["args"] = json!(["/skifflet-net", name]);
+            let setting = if name == network::REDIS {
+                "CACHE_LIMIT=8mb"
+            } else {
+                "SITE_NAME=skifflet"
+            };
+            spec["process"]["env"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(setting));
+        }
         let rules = spec["linux"]["seccomp"]["syscalls"].as_array_mut().unwrap();
         let calls = rules[0]["names"].as_array_mut().unwrap();
         calls.extend(["bind", "setsockopt", "getsockopt", "getsockname"].map(|s| json!(s)));
@@ -170,6 +183,79 @@ fn config(id: &str, name: &str, storage: Option<&Attachment>, generation: Option
         }
         if name != network::CLIENT {
             calls.extend(["listen", "clock_nanosleep", "nanosleep"].map(|s| json!(s)));
+        }
+        if server {
+            calls.extend(
+                [
+                    "open",
+                    "openat",
+                    "lseek",
+                    "readv",
+                    "pread64",
+                    "readlink",
+                    "readlinkat",
+                    "getcwd",
+                    "chdir",
+                    "mkdir",
+                    "mkdirat",
+                    "unlink",
+                    "unlinkat",
+                    "fchmod",
+                    "umask",
+                    "getrlimit",
+                    "getrusage",
+                    "uname",
+                    "sysinfo",
+                    "sched_getaffinity",
+                    "sched_yield",
+                    "gettimeofday",
+                    "clock_nanosleep",
+                    "pipe",
+                    "pipe2",
+                    "dup",
+                    "dup2",
+                    "dup3",
+                    "socketpair",
+                    "getpeername",
+                    "epoll_create",
+                    "epoll_create1",
+                    "epoll_ctl",
+                    "epoll_wait",
+                    "epoll_pwait",
+                    "eventfd2",
+                    "select",
+                    "pselect6",
+                    "fork",
+                    "vfork",
+                    "wait4",
+                    "rt_sigtimedwait",
+                    "rt_sigsuspend",
+                    "getdents64",
+                    "ftruncate",
+                    "membarrier",
+                    "times",
+                    "setitimer",
+                    "alarm",
+                ]
+                .map(|s| json!(s)),
+            );
+            // Process creation may share memory or create threads, never namespaces.
+            let namespaces = libc::CLONE_NEWNS
+                | libc::CLONE_NEWCGROUP
+                | libc::CLONE_NEWUTS
+                | libc::CLONE_NEWIPC
+                | libc::CLONE_NEWUSER
+                | libc::CLONE_NEWPID
+                | libc::CLONE_NEWNET;
+            rules.push(json!({"names":["clone"],"action":"SCMP_ACT_ALLOW","args":[{"index":0,"value":namespaces,"valueTwo":0,"op":"SCMP_CMP_MASKED_EQ"}]}));
+            rules.push(json!({"names":["kill"],"action":"SCMP_ACT_ALLOW","args":[{"index":0,"value":2,"op":"SCMP_CMP_EQ"},{"index":1,"value":libc::SIGTERM,"op":"SCMP_CMP_EQ"}]}));
+            for flags in [
+                0,
+                libc::SOCK_NONBLOCK,
+                libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+            ] {
+                rules.push(json!({"names":["socket"],"action":"SCMP_ACT_ALLOW","args":[{"index":0,"value":libc::AF_INET,"op":"SCMP_CMP_EQ"},{"index":1,"value":libc::SOCK_STREAM|flags,"op":"SCMP_CMP_EQ"},{"index":2,"value":0,"op":"SCMP_CMP_EQ"}]}));
+            }
         }
         for kind in [libc::SOCK_STREAM, libc::SOCK_DGRAM] {
             if client || kind == libc::SOCK_STREAM {
@@ -319,7 +405,10 @@ impl Intent {
         if let Some(storage) = &self.storage {
             view["storage"] = storage.view();
         }
-        view["main_process"] = json!(if self.profile == "alpine-sleep" {
+        view["main_process"] = json!(if matches!(
+            self.profile.as_str(),
+            "alpine-sleep" | "redis" | "nginx"
+        ) {
             "namespace-init"
         } else {
             "application"
