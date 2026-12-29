@@ -7,7 +7,7 @@ use std::{
 };
 
 const HELP: &str = "skifflet info | images | ps [-a [--before INVOCATION]]
-skifflet compose [-p PROJECT] -f FILE config [--format json]
+skifflet compose [-p PROJECT] -f FILE config [--format json | --volumes]
 skifflet compose [-p PROJECT] -f FILE plan [--local]
 skifflet compose [-p PROJECT] -f FILE impact TARGET [--from CONSUMER]
 skifflet image inspect IMAGE
@@ -42,6 +42,18 @@ fn main() -> Result<()> {
             };
             let load = || compose::load(path, project);
             let output = match command {
+                ["config", "--volumes"] => {
+                    let project = load()?;
+                    let keys = project.volume_keys();
+                    if json {
+                        println!("{}", serde_json::to_string(&keys)?);
+                    } else {
+                        for key in keys {
+                            println!("{key}");
+                        }
+                    }
+                    return Ok(());
+                }
                 ["config"] | ["config", "--format", "json"] => serde_json::to_value(load()?)?,
                 ["impact", target] => load()?.impact(target, None)?,
                 ["impact", target, "--from", consumer] => load()?.impact(target, Some(consumer))?,

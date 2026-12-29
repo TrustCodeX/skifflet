@@ -172,6 +172,15 @@ fn service(name: &str, v: &Value) -> Result<Service> {
 }
 
 impl Project {
+    pub fn volume_keys(&self) -> Vec<&str> {
+        self.resources
+            .get("volumes")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|m| m.keys().map(String::as_str))
+            .collect()
+    }
+
     pub fn order(&self) -> Result<Vec<String>> {
         let mut done = BTreeSet::new();
         let mut order = vec![];
@@ -300,7 +309,47 @@ mod tests {
             COUNTER.replace("18080", "65536"),
             COUNTER.replace("8080\"", "8080/sctp\""),
             COUNTER.replace("CMD", "CMD-SHELL"),
-            COUNTER.replace("data: {}", "data: {external: true}"),
+            COUNTER.replace("data: {}", "data: {external: true, driver: local}"),
+        ] {
+            assert!(parse(&bad).is_err());
+        }
+    }
+    const STORAGE: &str = include_str!("../../../validation/compose/storage.yaml");
+    #[test]
+    fn storage_names_and_mount_options() {
+        for (name, reference) in [
+            (
+                None,
+                include_str!("../../../validation/compose/storage.json"),
+            ),
+            (
+                Some("lab"),
+                include_str!("../../../validation/compose/storage-lab.json"),
+            ),
+        ] {
+            let project = parse_named(STORAGE, name).unwrap();
+            assert_eq!(
+                project.volume_keys(),
+                ["archive", "backup", "data", "reports"]
+            );
+            assert_eq!(
+                serde_json::to_value(project).unwrap(),
+                serde_json::from_str::<Value>(reference).unwrap()
+            );
+        }
+        assert!(parse(SAMPLE).unwrap().volume_keys().is_empty());
+    }
+    #[test]
+    fn refuse_unrepresentable_storage_options() {
+        for bad in [
+            STORAGE.replace("ro,nocopy", "rw,ro"),
+            STORAGE.replace("ro,nocopy", "nocopy,nocopy"),
+            STORAGE.replace("nocopy: true", "nocopy: 1"),
+            STORAGE.replace("driver: local", "driver: custom"),
+            STORAGE.replace("driver: local", "driver_opts: {type: tmpfs}"),
+            STORAGE.replace("operator-reports", "../outside"),
+            STORAGE.replace("external: true", "external: yes-please"),
+            STORAGE.replace("nocopy: true", "subpath: ../"),
         ] {
             assert!(parse(&bad).is_err());
         }

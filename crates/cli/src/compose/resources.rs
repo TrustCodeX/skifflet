@@ -61,24 +61,51 @@ fn port(v: &Value) -> Result<Value> {
 }
 
 fn mount(v: &Value) -> Result<Value> {
-    let (src, dest, ro, short) = if let Some(s) = v.as_str() {
-        let parts = s.split(':').collect::<Vec<_>>();
-        match parts.as_slice() {
-            [a, b] | [a, b, "rw"] => (*a, *b, false, true),
-            [a, b, "ro"] => (*a, *b, true, true),
-            _ => bail!("expected a named volume"),
+    let (src, dest, ro, options) = if let Some(s) = v.as_str() {
+        let mut parts = s.split(':');
+        let src = parts.next().context("missing volume name")?;
+        let dest = parts.next().context("expected a named volume")?;
+        let mut readonly = None;
+        let mut nocopy = false;
+        if let Some(modes) = parts.next() {
+            for mode in modes.split(',') {
+                match mode {
+                    "ro" | "rw" if readonly.is_none() => readonly = Some(mode == "ro"),
+                    "nocopy" if !nocopy => nocopy = true,
+                    _ => bail!("unsupported or conflicting volume options"),
+                }
+            }
         }
+        ensure!(parts.next().is_none(), "unsupported mount syntax");
+        (src, dest, readonly.unwrap_or(false), Some(nocopy))
     } else {
-        let map = fields(v, &["type", "source", "target", "read_only"], "mount")?;
+        let map = fields(
+            v,
+            &["type", "source", "target", "read_only", "volume"],
+            "mount",
+        )?;
         ensure!(v["type"] == "volume", "only named volumes are supported");
+        let boolean = |x: &Value| x.as_bool().context("expected a boolean mount option");
+        let opts = map
+            .get("volume")
+            .map(|opts| {
+                let opts = fields(opts, &["nocopy"], "mount.volume")?;
+                Ok::<_, anyhow::Error>(
+                    opts.get("nocopy")
+                        .map(boolean)
+                        .transpose()?
+                        .unwrap_or(false),
+                )
+            })
+            .transpose()?;
         (
             v["source"].as_str().context("missing volume name")?,
             v["target"].as_str().context("missing volume target")?,
             map.get("read_only")
-                .map(|v| v.as_bool().context("invalid read_only"))
+                .map(boolean)
                 .transpose()?
                 .unwrap_or(false),
-            false,
+            opts,
         )
     };
     ensure!(
@@ -90,8 +117,12 @@ fn mount(v: &Value) -> Result<Value> {
         "invalid volume name or target"
     );
     let mut out = json!({"type":"volume","source":src,"target":dest});
-    if short {
-        out["volume"] = json!({});
+    if let Some(nocopy) = options {
+        out["volume"] = if nocopy {
+            json!({"nocopy":true})
+        } else {
+            json!({})
+        };
     }
     if ro {
         out["read_only"] = json!(true);
@@ -180,14 +211,43 @@ pub(super) fn project_fields(
             json!({"default":{"name":format!("{name}_default"),"ipam":{}}}),
         );
     }
-    let mut declared = BTreeSet::new();
+    let mut declared = BTreeMap::new();
     if let Some(volumes) = doc.get("volumes") {
         for (key, opts) in volumes.as_object().context("volumes must be a map")? {
-            ensure!(
-                name_ok(key) && (opts.is_null() || opts == &json!({})),
-                "only local named volumes with default options are supported"
-            );
-            declared.insert(key.as_str());
+            ensure!(name_ok(key), "invalid volume key");
+            if !opts.is_null() {
+                fields(
+                    opts,
+                    &["name", "driver", "external"],
+                    &format!("volumes.{key}"),
+                )?;
+            }
+            let external = opts
+                .get("external")
+                .map(|v| v.as_bool().context("external must be boolean"))
+                .transpose()?
+                .unwrap_or(false);
+            let effective = match opts.get("name") {
+                Some(n) => n
+                    .as_str()
+                    .filter(|n| name_ok(n))
+                    .context("invalid explicit volume name")?
+                    .to_owned(),
+                None if external => key.clone(),
+                None => format!("{name}_{key}"),
+            };
+            let mut normalized = json!({"name":effective});
+            if external {
+                normalized["external"] = json!(true);
+            }
+            if let Some(driver) = opts.get("driver") {
+                ensure!(
+                    !external && driver == "local",
+                    "only local, non-external driver declarations are supported"
+                );
+                normalized["driver"] = driver.clone();
+            }
+            declared.insert(key.as_str(), normalized);
         }
     }
     let mut used = Map::new();
@@ -195,11 +255,10 @@ pub(super) fn project_fields(
         if let Some(Value::Array(mounts)) = s.resources.get("volumes") {
             for m in mounts {
                 let key = m["source"].as_str().context("missing volume name")?;
-                ensure!(
-                    declared.contains(key),
-                    "services.{service}.volumes references undefined volume {key}"
-                );
-                used.insert(key.to_string(), json!({"name":format!("{name}_{key}")}));
+                let declaration = declared.get(key).with_context(|| {
+                    format!("services.{service}.volumes references undefined volume {key}")
+                })?;
+                used.insert(key.to_string(), declaration.clone());
             }
         }
     }
