@@ -5,8 +5,8 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 pub use storage::{attachment, Attachment};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v040/skifflet-init";
-const NET: &str = "/opt/skifflet-v040/skifflet-net";
+const INIT: &str = "/opt/skifflet-v050/skifflet-init";
+const NET: &str = "/opt/skifflet-v050/skifflet-net";
 fn extension(mode: &str) -> bool {
     mode == "alpine-sleep" || network::enabled(mode)
 }
@@ -139,18 +139,32 @@ fn config(id: &str, name: &str, storage: Option<&Attachment>, generation: Option
         "HOME=/tmp"
     ]);
     if network::enabled(name) {
-        let client = name == network::CLIENT;
+        let client = matches!(name, network::CLIENT | network::FRONT);
         spec["process"]["args"] = json!([
             "/skifflet-net",
             if client { "client" } else { "web" },
             generation.unwrap_or(id)
         ]);
+        if matches!(name, network::DB | network::FRONT) {
+            spec["process"]["args"] = json!([
+                "/skifflet-net",
+                if name == network::DB {
+                    "counter-db"
+                } else {
+                    "counter-web"
+                }
+            ]);
+        }
         let rules = spec["linux"]["seccomp"]["syscalls"].as_array_mut().unwrap();
         let calls = rules[0]["names"].as_array_mut().unwrap();
         calls.extend(["bind", "setsockopt", "getsockopt", "getsockname"].map(|s| json!(s)));
         if client {
             calls.push(json!("connect"));
-        } else {
+        }
+        if name == network::DB {
+            calls.extend(["rename", "renameat", "renameat2", "fsync"].map(|s| json!(s)));
+        }
+        if name != network::CLIENT {
             calls.extend(["listen", "clock_nanosleep", "nanosleep"].map(|s| json!(s)));
         }
         for kind in [libc::SOCK_STREAM, libc::SOCK_DGRAM] {

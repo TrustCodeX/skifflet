@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const SOCKET: &str = "/run/skifflet-v040/api.sock";
+pub const SOCKET: &str = "/run/skifflet-v050/api.sock";
 pub const VERSION: [u16; 2] = [0, 2];
 pub const MAX_REQUEST: usize = 2048;
 pub const MAX_REPLY: usize = 65536;
@@ -38,8 +38,26 @@ pub struct Request {
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(tag = "command", rename_all = "lowercase", deny_unknown_fields)]
+pub enum ComposeAction {
+    Up { request: String },
+    Down { request: String },
+    Ps {},
+    Logs { service: Option<String> },
+}
+
+pub fn counter() -> Value {
+    serde_json::from_str(include_str!("../../../validation/v050/normalized.json"))
+        .expect("reviewed Compose model")
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Operation {
+    Compose {
+        project: Value,
+        action: ComposeAction,
+    },
     Info {},
     Images {},
     Volumes {},

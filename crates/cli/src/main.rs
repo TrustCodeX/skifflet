@@ -7,6 +7,8 @@ use std::{
 };
 
 const HELP: &str = "skifflet info | images | ps [-a [--before INVOCATION]]
+skifflet compose [-f FILE] up [-d] [--request KEY] | down [--request KEY]
+skifflet compose [-f FILE] ps | logs [db|web]
 skifflet compose [-p PROJECT] -f FILE config [--format json | --volumes]
 skifflet compose [-p PROJECT] -f FILE plan [--local]
 skifflet compose [-p PROJECT] -f FILE impact TARGET [--from CONSUMER]
@@ -45,10 +47,14 @@ fn main() -> Result<()> {
             let (project, path, command) = match rest {
                 ["-p", project, "-f", path, command @ ..] => (Some(*project), *path, command),
                 ["-f", path, command @ ..] => (None, *path, command),
+                ["up" | "down" | "ps" | "logs", ..] => (None, "compose.yaml", rest),
                 _ => bail!("{HELP}"),
             };
             let load = || compose::load(path, project);
             let output = match command {
+                ["up" | "ps" | "logs" | "down", ..] => {
+                    return compose::lifecycle::execute(load()?, command, json)
+                }
                 ["config", "--volumes"] => {
                     let project = load()?;
                     let keys = project.volume_keys();

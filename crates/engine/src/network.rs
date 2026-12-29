@@ -13,6 +13,8 @@ use std::{
 pub const WEB: &str = "alpine-web";
 pub const PUBLISHED: &str = "alpine-published";
 pub const CLIENT: &str = "alpine-client";
+pub const DB: &str = "alpine-counter-db";
+pub const FRONT: &str = "alpine-counter-web";
 const LOCAL: &str = "127.0.0.1:18080";
 const HELPER: &str = include_str!("../network.py");
 pub fn mode(args: &[&str]) -> Option<&'static str> {
@@ -24,7 +26,7 @@ pub fn mode(args: &[&str]) -> Option<&'static str> {
     }
 }
 pub fn enabled(mode: &str) -> bool {
-    matches!(mode, WEB | PUBLISHED | CLIENT)
+    matches!(mode, WEB | PUBLISHED | CLIENT | DB | FRONT)
 }
 pub fn workload<'a>(name: &'a str, mode: &str) -> &'a str {
     match mode {
@@ -41,9 +43,12 @@ pub struct Lease {
     reservation: Option<TcpListener>,
     helper: Option<Child>,
     inode: u64,
+    counter: bool,
+    proxy: Option<(String, Child)>,
 }
 impl Drop for Lease {
     fn drop(&mut self) {
+        self.stop_proxy();
         if let Some(mut child) = self.helper.take() {
             let _ = child.kill();
             let _ = child.wait();
@@ -52,6 +57,12 @@ impl Drop for Lease {
 }
 
 impl Lease {
+    fn stop_proxy(&mut self) {
+        if let Some((_, mut child)) = self.proxy.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
     fn active(&mut self) -> bool {
         self.inode != 0
             && self
@@ -66,6 +77,8 @@ impl Lease {
             .env("LC_ALL", "C")
             .args(["-IBu", "-c", HELPER]);
         let role = match i.profile.as_str() {
+            DB => "counter-db",
+            FRONT => "counter-web",
             CLIENT => "client",
             WEB => "web",
             PUBLISHED => "published",
@@ -73,24 +86,33 @@ impl Lease {
         };
         cmd.args([role, &i.id, &fields["pid"], &fields["start"]]);
         cmd.stdin(Stdio::null());
-        if role == "client" {
-            ensure!(self.active());
+        let frontend = i.profile == FRONT;
+        if frontend || i.profile == CLIENT {
+            ensure!(self.counter == frontend && self.active());
             let pid = self.helper.as_ref().context("missing helper")?.id();
-            let status = cmd
-                .arg(pid.to_string())
-                .arg(self.inode.to_string())
-                .status()?;
-            ensure!(status.success() && self.active(), "peer attachment failed");
+            cmd.arg(pid.to_string()).arg(self.inode.to_string());
         } else {
             ensure!(self.owner == i.id && self.helper.is_none());
-            if role == "published" {
+            cmd.args(["0", "0"]);
+        }
+        if i.profile == CLIENT {
+            ensure!(
+                cmd.status()?.success() && self.active(),
+                "peer attachment failed"
+            );
+        } else {
+            if frontend || i.profile == PUBLISHED {
                 let listener = self.reservation.take().context("missing reservation")?;
                 ensure!(listener.local_addr()?.to_string() == LOCAL);
                 cmd.stdin(Stdio::from(OwnedFd::from(listener)));
             }
-            let mut child = cmd.args(["0", "0"]).stdout(Stdio::piped()).spawn()?;
+            let mut child = cmd.stdout(Stdio::piped()).spawn()?;
             let output = child.stdout.take().context("helper stdout")?;
-            self.helper = Some(child);
+            if frontend {
+                self.proxy = Some((i.id.clone(), child));
+            } else {
+                self.helper = Some(child);
+            }
             let mut fds = libc::pollfd {
                 fd: output.as_raw_fd(),
                 events: libc::POLLIN,
@@ -103,7 +125,12 @@ impl Lease {
             );
             let mut line = String::new();
             BufReader::new(output).read_line(&mut line)?;
-            self.inode = line.trim().parse().context("missing bridge identity")?;
+            let inode: u64 = line.trim().parse().context("missing bridge identity")?;
+            if frontend {
+                ensure!(inode == self.inode);
+            } else {
+                self.inode = inode;
+            }
             ensure!(self.active());
         }
         // The workload is still gated. Capture namespace identity before
@@ -129,9 +156,9 @@ impl Network {
     // the reservation drops without a helper ever seeing the descriptor.
     pub fn reserve(&self, i: &mut Intent) -> Result<Option<Lease>> {
         match i.profile.as_str() {
-            WEB | PUBLISHED => {
+            WEB | PUBLISHED | DB => {
                 ensure!(self.0.borrow().is_none(), "network already owned");
-                let reservation = if i.profile == PUBLISHED {
+                let reservation = if matches!(i.profile.as_str(), PUBLISHED | DB) {
                     Some(TcpListener::bind(LOCAL)?)
                 } else {
                     None
@@ -142,12 +169,17 @@ impl Network {
                     reservation,
                     helper: None,
                     inode: 0,
+                    counter: i.profile == DB,
+                    proxy: None,
                 }))
             }
-            CLIENT => {
+            CLIENT | FRONT => {
                 let mut state = self.0.borrow_mut();
                 let lease = state.as_mut().context("no web service")?;
-                ensure!(lease.active(), "web service unavailable");
+                ensure!(
+                    lease.counter == (i.profile == FRONT) && lease.active(),
+                    "service unavailable"
+                );
                 i.network = Some(lease.owner.clone());
                 Ok(None)
             }
@@ -163,6 +195,10 @@ impl Network {
         let mut state = self.0.borrow_mut();
         if state.as_ref().is_some_and(|lease| lease.owner == id) {
             state.take();
+        } else if let Some(lease) = state.as_mut() {
+            if lease.proxy.as_ref().is_some_and(|(owner, _)| owner == id) {
+                lease.stop_proxy();
+            }
         }
     }
     pub fn attach(&self, i: &Intent, fields: &host::Fields) -> Result<()> {
@@ -177,21 +213,26 @@ impl Network {
     }
     pub fn lost(&self, i: &Intent) -> bool {
         enabled(&i.profile)
-            && !self
-                .0
-                .borrow_mut()
-                .as_mut()
-                .is_some_and(|lease| Some(&lease.owner) == i.network.as_ref() && lease.active())
+            && !self.0.borrow_mut().as_mut().is_some_and(|lease| {
+                Some(&lease.owner) == i.network.as_ref()
+                    && lease.active()
+                    && (i.profile != FRONT
+                        || lease.proxy.as_mut().is_some_and(|(owner, proc)| {
+                            *owner == i.id && matches!(proc.try_wait(), Ok(None))
+                        }))
+            })
     }
     pub fn inspect(&self, i: &Intent, view: &mut Value) {
         if let Some(owner) = &i.network {
             let web = i.id == *owner;
-            let requested = i.profile == PUBLISHED;
+            let counter = matches!(i.profile.as_str(), DB | FRONT);
+            let requested = matches!(i.profile.as_str(), PUBLISHED | FRONT);
             let active = view["phase"] == "running" && !self.lost(i);
             view["network"] = json!({
-                "name":"lab","generation":owner,"role":if web{"web"}else{"client"},
+                "name":if counter{"counter_default"}else{"lab"},"generation":owner,
+                "role":match i.profile.as_str(){DB=>"db",FRONT=>"web",CLIENT=>"client",_=>"web"},
                 "address":if web{"10.42.0.2"}else{"10.42.0.3"},
-                "peer":"web:8080","requested":requested.then_some(LOCAL),
+                "peer":if counter{"db:7070"}else{"web:8080"},"requested":requested.then_some(LOCAL),
                 "attached":active,"published":(requested&&active).then_some(LOCAL)
             });
         }

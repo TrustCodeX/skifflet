@@ -1,0 +1,397 @@
+//! Single reviewed project. All mutations run on the controller's serial
+//! request loop. No transaction spans a process launch or a readiness wait.
+use super::*;
+use api::ComposeAction;
+
+const DATA: &str = "counter_data";
+const PROJECT_SQL: &str = "
+CREATE TABLE IF NOT EXISTS counter_runs(
+ generation TEXT PRIMARY KEY, revision TEXT NOT NULL, volume TEXT NOT NULL,
+ db TEXT UNIQUE NOT NULL REFERENCES attempts(id),
+ web TEXT UNIQUE REFERENCES attempts(id), phase TEXT NOT NULL, deadline INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS counter_receipts(
+ request TEXT PRIMARY KEY, action TEXT NOT NULL, generation TEXT,
+ outcome TEXT NOT NULL);";
+
+struct Run {
+    generation: String,
+    revision: String,
+    volume: String,
+    db: String,
+    web: Option<String>,
+    phase: String,
+    deadline: i64,
+}
+
+// Only bounds the project readiness wait. Running services have no such timer.
+fn now_ms() -> Result<i64> {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: time points to one initialized timespec.
+    ensure!(unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut time) } == 0);
+    Ok(time.tv_sec * 1000 + time.tv_nsec / 1_000_000)
+}
+
+fn conflict(reason: &str) -> Value {
+    json!({"outcome":"conflict","reason":reason})
+}
+fn queue(db: &Connection, i: &Intent) -> Result<()> {
+    let progress = Progress {
+        phase: "requested".to_owned(),
+        ..Default::default()
+    };
+    db.execute(
+        "INSERT INTO attempts(id,name,intent,progress) VALUES(?,?,?,?)",
+        params![
+            i.id,
+            i.workload,
+            serde_json::to_string(i)?,
+            serde_json::to_string(&progress)?
+        ],
+    )?;
+    Ok(())
+}
+
+impl Engine {
+    pub fn init_projects(&self) -> Result<()> {
+        self.db.execute_batch(PROJECT_SQL)?;
+        Ok(())
+    }
+    fn latest(&self) -> Result<Option<Run>> {
+        let sql="SELECT generation,revision,volume,db,web,phase,deadline FROM counter_runs ORDER BY rowid DESC LIMIT 1";
+        Ok(self
+            .db
+            .query_row(sql, [], |r| {
+                Ok(Run {
+                    generation: r.get(0)?,
+                    revision: r.get(1)?,
+                    volume: r.get(2)?,
+                    db: r.get(3)?,
+                    web: r.get(4)?,
+                    phase: r.get(5)?,
+                    deadline: r.get(6)?,
+                })
+            })
+            .optional()?)
+    }
+    pub fn owns_volume(&self, id: &str) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM counter_runs WHERE volume=?)",
+            [id],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn project_down(&self) -> Result<bool> {
+        Ok(self.latest()?.is_none_or(|r| r.phase == "down"))
+    }
+    fn owned(&self, r: &Run, web: bool) -> Result<(Intent, Progress)> {
+        let id = if web {
+            r.web.as_ref().context("missing web")?
+        } else {
+            &r.db
+        };
+        let (i, p) = self.load(id)?.context("missing owned invocation")?;
+        ensure!(
+            i.network.as_ref() == Some(&r.db)
+                && if web {
+                    i.profile == network::FRONT
+                        && i.workload == "counter-web"
+                        && i.storage.is_none()
+                } else {
+                    i.profile == network::DB
+                        && i.workload == "counter-db"
+                        && i.storage.as_ref().and_then(storage::Attachment::counter_id)
+                            == Some(r.volume.as_str())
+                },
+            "project identity mismatch"
+        );
+        Ok((i, p))
+    }
+    fn project_view(&self, run: Option<&Run>, logs: bool, filter: Option<&str>) -> Result<Value> {
+        let mut rows = Vec::new();
+        if let Some(r) = run.filter(|r| r.phase != "down") {
+            for (name, web) in [("db", false), ("web", true)] {
+                if (web && r.web.is_none()) || filter.is_some_and(|f| f != name) {
+                    continue;
+                }
+                let (i, p) = self.owned(r, web)?;
+                if p.clean {
+                    continue;
+                }
+                let mut view = p.view(&i);
+                self.network.inspect(&i, &mut view);
+                let mut row = json!({"service":name,"invocation":i.id,"instance":view["instance"],
+                    "phase":p.phase,"exit":view["result"]["code"],"published":view["network"]["published"]});
+                if logs {
+                    let evidence = if p.events.contains_key("launcher") {
+                        host::logs(&i, &p.manager()?)?
+                    } else {
+                        json!({"lines":[],"coverage":"missing"})
+                    };
+                    row["lines"] = evidence["lines"].clone();
+                    row["coverage"] = evidence["coverage"].clone();
+                }
+                rows.push(row);
+            }
+        }
+        Ok(
+            json!({"outcome":"ok","project":"counter","phase":run.map_or("down",|r|&r.phase),
+            "generation":run.map(|r|&r.generation),"revision":run.map(|r|&r.revision),"items":rows}),
+        )
+    }
+    fn receipt(&self, key: &str, action: &str) -> Result<Option<Value>> {
+        let sql = "SELECT action,generation,outcome FROM counter_receipts WHERE request=?";
+        Ok(self.db.query_row(sql,[key],|r|{
+            let original:String=r.get(0)?;
+            if action!=original{return Ok(conflict("request key already used"))}
+            let generation:Option<String>=r.get(1)?;
+            let outcome:String=r.get(2)?;
+            Ok(json!({"outcome":outcome,"project":"counter","generation":generation,"action":action,"request":key}))
+        }).optional()?)
+    }
+    pub fn compose(&self, project: Value, action: ComposeAction) -> Result<Value> {
+        if project != api::counter() {
+            return Ok(json!({"outcome":"rejected","reason":"unreviewed Compose model"}));
+        }
+        let run = self.latest()?;
+        let (op, key) = match action {
+            ComposeAction::Ps {} => return self.project_view(run.as_ref(), false, None),
+            ComposeAction::Logs { service } => {
+                if !matches!(service.as_deref(), None | Some("db" | "web")) {
+                    return Ok(json!({"outcome":"rejected","reason":"unknown service"}));
+                }
+                return self.project_view(run.as_ref(), true, service.as_deref());
+            }
+            ComposeAction::Up { request } => ("up", request),
+            ComposeAction::Down { request } => ("down", request),
+        };
+        if key.is_empty()
+            || key.len() > 64
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        {
+            return Ok(json!({"outcome":"rejected","reason":"invalid request key"}));
+        }
+        if let Some(receipt) = self.receipt(&key, op)? {
+            return Ok(receipt);
+        }
+        let phase = run.as_ref().map_or("down", |r| r.phase.as_str());
+        let mut generation = run.as_ref().map(|r| r.generation.clone());
+        let mut lease = None;
+        let tx = self.db.unchecked_transaction()?;
+        let status = match (op, phase) {
+            ("down", "down") => "ok",
+            ("up", "running") => {
+                let r = run.as_ref().unwrap();
+                for web in [false, true] {
+                    let (i, p) = self.owned(r, web)?;
+                    if p.phase != "running" || p.stop || self.network.lost(&i) {
+                        return Ok(conflict("project requires down"));
+                    }
+                }
+                "ok"
+            }
+            ("up", "down") => {
+                if !self.active()?.is_empty() {
+                    return Ok(conflict("another workload is active"));
+                }
+                if store::cached("alpine")?.is_none() {
+                    return Ok(
+                        json!({"outcome":"rejected","reason":"pull the pinned Alpine image first"}),
+                    );
+                }
+                let mut i = Intent::new("counter-db", network::DB, None)?;
+                lease = match self.network.reserve(&mut i) {
+                    Ok(l) => l,
+                    Err(_) => return Ok(conflict("network or loopback port unavailable")),
+                };
+                let v = match volume::lookup(self, DATA)? {
+                    Some(v) if run.as_ref().is_some_and(|r| r.volume == v.id) => v,
+                    Some(_) => return Ok(conflict("foreign counter_data volume")),
+                    None => {
+                        let result = volume::create(self, DATA)?;
+                        if result["outcome"] != "ok" {
+                            return Ok(result);
+                        }
+                        volume::lookup(self, DATA)?.context("missing new volume")?
+                    }
+                };
+                let id = v.id.clone();
+                i.storage = Some(storage::Attachment::counter(v)?);
+                i.config_digest = digest(i.config());
+                queue(&tx, &i)?;
+                let gen = uuid()?;
+                let revision = digest(serde_json::to_vec(&(
+                    project,
+                    &i.fixture,
+                    digest(TEMPLATE),
+                ))?);
+                tx.execute(
+                    "INSERT INTO counter_runs VALUES(?,?,?,?,NULL,'starting-db',?)",
+                    params![gen, revision, id, i.id, now_ms()? + 12_000],
+                )?;
+                generation = Some(gen);
+                "pending"
+            }
+            ("down", "running" | "failed") => {
+                tx.execute(
+                    "UPDATE counter_runs SET phase='stopping' WHERE generation=?",
+                    [&generation],
+                )?;
+                "pending"
+            }
+            ("up", "failed") => return Ok(conflict("project requires down")),
+            _ => return Ok(conflict("another project operation is in progress")),
+        };
+        tx.execute(
+            "INSERT INTO counter_receipts VALUES(?,?,?,?)",
+            params![key, op, generation, status],
+        )?;
+        tx.commit()?;
+        self.network.commit(lease);
+        self.receipt(&key, op)?.context("missing project receipt")
+    }
+
+    fn transition(&self, r: &Run, phase: &str) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        ensure!(
+            tx.execute(
+                "UPDATE counter_runs SET phase=? WHERE generation=? AND phase=?",
+                params![phase, r.generation, r.phase]
+            )? == 1
+        );
+        let result = if phase == "failed" { "failed" } else { "ok" };
+        tx.execute(
+            "UPDATE counter_receipts SET outcome=? WHERE generation=? AND outcome='pending'",
+            params![result, r.generation],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(super) fn project_tick(&self) -> Result<()> {
+        let Some(r) = self.latest()? else {
+            return Ok(());
+        };
+        match r.phase.as_str() {
+            "down" | "failed" => return Ok(()),
+            "stopping" => {
+                for web in [true, false] {
+                    if web && r.web.is_none() {
+                        continue;
+                    }
+                    let (i, mut p) = self.owned(&r, web)?;
+                    if p.clean {
+                        continue;
+                    }
+                    if matches!(p.phase.as_str(), "quarantine" | "interrupted" | "unknown") {
+                        return self.transition(&r, "failed");
+                    }
+                    if p.result.is_some() {
+                        if !p.remove {
+                            p.remove = true;
+                            self.save(&i, &p)?;
+                        }
+                    } else if !p.stop {
+                        p.stop = true;
+                        self.save(&i, &p)?;
+                    }
+                    return Ok(());
+                }
+                return self.transition(&r, "down");
+            }
+            "starting-db" | "starting-web" if now_ms()? >= r.deadline => {
+                self.network.withdraw(&r.db);
+                return self.transition(&r, "failed");
+            }
+            "starting-db" | "starting-web" | "running" => {}
+            _ => anyhow::bail!("unknown project phase"),
+        }
+        for web in [false, true] {
+            if web && r.web.is_none() {
+                continue;
+            }
+            let (i, p) = self.owned(&r, web)?;
+            if p.stop
+                || p.result.is_some()
+                || matches!(p.phase.as_str(), "quarantine" | "interrupted" | "unknown")
+            {
+                return self.transition(&r, "failed");
+            }
+            if p.phase != "running" {
+                return Ok(());
+            }
+            if self.network.lost(&i) {
+                return self.transition(&r, "failed");
+            }
+            if r.phase == "running" || (!web && r.web.is_some()) {
+                continue;
+            }
+            // The marker belongs to this exact systemd invocation. For web
+            // it follows a successful read through DNS and the private TCP link.
+            let logs = host::logs(&i, &p.manager()?)?;
+            let expected = if web { "web ready" } else { "db ready" };
+            if !logs["lines"]
+                .as_array()
+                .context("invalid logs")?
+                .iter()
+                .any(|line| line == expected)
+            {
+                return Ok(());
+            }
+            if web {
+                return self.transition(&r, "running");
+            }
+            let mut front = Intent::new("counter-web", network::FRONT, None)?;
+            self.network.reserve(&mut front)?;
+            ensure!(front.network.as_ref() == Some(&r.db));
+            front.config_digest = digest(front.config());
+            let tx = self.db.unchecked_transaction()?;
+            queue(&tx, &front)?;
+            let sql="UPDATE counter_runs SET web=?,phase='starting-web' WHERE generation=? AND web IS NULL";
+            ensure!(tx.execute(sql, params![front.id, r.generation])? == 1);
+            tx.commit()?;
+            return Ok(());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reject_changed_models_before_mutation_and_preserve_receipts() -> Result<()> {
+        let e = Engine {
+            db: Connection::open_in_memory()?,
+            network: Default::default(),
+            boot: "test".into(),
+        };
+        e.db.execute_batch(SQL)?;
+        e.init_projects()?;
+        let mut altered = api::counter();
+        altered["services"]["web"]["ports"][0]["host_ip"] = json!("0.0.0.0");
+        let request = || ComposeAction::Down {
+            request: "check".into(),
+        };
+        assert_eq!(e.compose(altered, request())?["outcome"], "rejected");
+        assert!(e.receipt("check", "down")?.is_none());
+        let first = e.compose(api::counter(), request())?;
+        assert_eq!(first["outcome"], "ok");
+        assert_eq!(e.compose(api::counter(), request())?, first);
+        assert_eq!(
+            e.compose(
+                api::counter(),
+                ComposeAction::Up {
+                    request: "check".into()
+                }
+            )?["outcome"],
+            "conflict"
+        );
+        assert!(e.latest()?.is_none());
+        Ok(())
+    }
+}

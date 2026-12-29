@@ -205,6 +205,9 @@ pub struct Engine {
 #[cfg(feature = "catalog")]
 #[path = "../../stage10/export.rs"]
 mod export;
+#[cfg(feature = "network")]
+#[path = "../../../crates/engine/src/project.rs"]
+mod project;
 const SQL:&str="
 CREATE TABLE IF NOT EXISTS meta(profile TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS attempts(
@@ -317,6 +320,8 @@ impl Engine {
                 eprintln!("attempt {id} {e:#}");
             }
         }
+        #[cfg(feature = "network")]
+        self.project_tick()?;
         Ok(())
     }
     fn reconcile(&self, id: &str) -> Result<()> {
@@ -567,6 +572,10 @@ impl Engine {
                 let Some((i, p)) = self.load(id)? else {
                     return Ok(rejected());
                 };
+                #[cfg(feature = "network")]
+                if matches!(i.profile.as_str(), network::DB | network::FRONT) {
+                    return Ok(rejected());
+                }
                 (i.workload.clone(), "", *key, Some((i, p)))
             }
             _ => return Ok(rejected()),
