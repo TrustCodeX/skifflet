@@ -1,0 +1,306 @@
+//! Attachment identities live in the intent. Only the controller allocates
+//! resources. A retry clones the plan and revalidates the original sources.
+use super::*;
+use engine::Engine;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    os::unix::fs::{chown, PermissionsExt},
+};
+use volume::Volume;
+
+const INPUT: &str = "/srv/skifflet-v0140/input";
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct Identity {
+    device: u64,
+    inode: u64,
+}
+impl Identity {
+    fn new(m: &fs::Metadata) -> Self {
+        Self {
+            device: m.dev(),
+            inode: m.ino(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Input {
+    dir: Identity,
+    file: Identity,
+    hash: String,
+    name: String,
+}
+impl Input {
+    pub fn pin() -> Result<Self> {
+        let path = Path::new(INPUT);
+        for parent in path.ancestors() {
+            let m = parent.symlink_metadata()?;
+            ensure!(
+                m.is_dir() && m.uid() == 0 && m.gid() == 0 && m.mode() & 0o7022 == 0,
+                "untrusted input directory"
+            );
+        }
+        let dir = path.symlink_metadata()?;
+        ensure!(dir.mode() & 0o777 == 0o555);
+        let mut entries = fs::read_dir(path)?;
+        let file = entries.next().context("empty input")??.path();
+        ensure!(entries.next().is_none());
+        let name = file
+            .file_name()
+            .and_then(|s| s.to_str())
+            .context("invalid input name")?;
+        ensure!(
+            name.len() <= 64
+                && !name.starts_with('.')
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+        );
+        let m = file.symlink_metadata()?;
+        ensure!(
+            m.is_file()
+                && m.nlink() == 1
+                && m.dev() == dir.dev()
+                && m.uid() == 0
+                && m.gid() == 0
+                && m.mode() & 0o7777 == 0o444
+                && (1..=4096).contains(&m.len())
+        );
+        let hash = digest(fs::read(&file)?);
+        ensure!(
+            hub::policy().and_then(|p| p.input_digest.as_ref()) == Some(&hash),
+            "input digest mismatch"
+        );
+        Ok(Self {
+            dir: Identity::new(&dir),
+            file: Identity::new(&m),
+            hash,
+            name: name.to_owned(),
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct Work {
+    id: String,
+    identity: Identity,
+}
+impl Work {
+    fn path(&self) -> PathBuf {
+        Path::new(BASE).join(format!("work-{}", self.id))
+    }
+    fn allocate(id: &str, uid: u32) -> Result<Self> {
+        ensure!(token(id));
+        let path = Path::new(BASE).join(format!("work-{id}"));
+        fs::create_dir(&path)?;
+        chown(&path, Some(uid), Some(uid))?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        fs::File::open(BASE)?.sync_all()?;
+        Ok(Self {
+            id: id.into(),
+            identity: Identity::new(&path.symlink_metadata()?),
+        })
+    }
+    fn verify(&self, uid: u32) -> Result<()> {
+        ensure!(token(&self.id));
+        let m = self.path().symlink_metadata()?;
+        ensure!(
+            m.is_dir()
+                && m.mode() & 0o7777 == 0o700
+                && m.uid() == uid
+                && m.gid() == uid
+                && self.identity == Identity::new(&m),
+            "changed working directory"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Mounts {
+    pub uid: u32,
+    named: BTreeMap<String, Volume>,
+    input: Option<Input>,
+    work: Option<Work>,
+}
+impl Mounts {
+    pub fn new(
+        e: &Engine,
+        project: &str,
+        job: &api::ComposeJob,
+        id: &str,
+        input: Option<&Input>,
+    ) -> Result<Self> {
+        let mut named = BTreeMap::new();
+        for (target, name) in &job.mounts {
+            let v = volume::provision(e, project, &job.name, name, target, job.uid)?;
+            named.insert(target.clone(), v);
+        }
+        let work = job
+            .writable
+            .then(|| Work::allocate(id, job.uid))
+            .transpose()?;
+        Ok(Self {
+            uid: job.uid,
+            named,
+            input: if job.bind {
+                Some(input.context("input unavailable")?.clone())
+            } else {
+                None
+            },
+            work,
+        })
+    }
+    pub fn references(&self, v: &Volume) -> bool {
+        self.named
+            .values()
+            .any(|x| x.id == v.id || x.name == v.name)
+    }
+    pub fn view(&self) -> Value {
+        let named: Vec<_> = self
+            .named
+            .iter()
+            .map(|(t, v)| json!({"name":v.name,"id":v.id,"target":t}))
+            .collect();
+        json!({"uid":self.uid,"volumes":named,"input_read_only":self.input.is_some(),"work":self.work.as_ref().map(|w|&w.id)})
+    }
+    pub fn writable(&self) -> bool {
+        self.work.is_some()
+    }
+    pub fn targets(&self) -> Vec<String> {
+        self.named
+            .keys()
+            .map(|s| s[1..].to_string())
+            .chain(self.input.as_ref().map(|_| "input".into()))
+            .chain(self.work.as_ref().map(|_| "work".into()))
+            .collect()
+    }
+    pub fn verify_sources(&self) -> Result<()> {
+        ensure!(
+            hub::policy().is_some_and(|p| p.allow_compose_mounts) && matches!(self.uid, 70 | 65532)
+        );
+        for (target, v) in &self.named {
+            ensure!(matches!(target.as_str(), "/data" | "/reports") && v.uid == self.uid);
+            v.verify()?;
+        }
+        if let Some(input) = &self.input {
+            ensure!(input == &Input::pin()?, "bind source replaced");
+        }
+        if let Some(work) = &self.work {
+            work.verify(self.uid)?;
+        }
+        Ok(())
+    }
+    pub fn verify(&self, root: &Path, create: bool) -> Result<()> {
+        self.verify_sources()?;
+        for target in self.targets() {
+            let path = root.join(target);
+            if create {
+                fs::create_dir(&path)?;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o555))?;
+            }
+            let m = path.symlink_metadata()?;
+            ensure!(
+                m.is_dir()
+                    && m.uid() == 0
+                    && m.gid() == 0
+                    && m.mode() & 0o7777 == 0o555
+                    && fs::read_dir(path)?.next().is_none()
+            );
+        }
+        Ok(())
+    }
+    pub fn configure(&self, spec: &mut Value) {
+        spec["process"]["user"] = json!({"uid":self.uid,"gid":self.uid});
+        spec["root"]["readonly"] = json!(!self.writable());
+        spec["linux"]["seccomp"]["syscalls"][0]["names"]
+            .as_array_mut()
+            .unwrap()
+            .extend(["lstat", "pwritev", "pwritev2"].map(|s| json!(s)));
+        let mut mount = |target: &str, path: PathBuf, access: &str| {
+            spec["mounts"].as_array_mut().unwrap().push(json!({"destination":target,"source":path,"type":"bind","options":["bind","nodev","noexec","nosuid",access]}));
+        };
+        for (target, v) in &self.named {
+            mount(target, v.path(), "rw")
+        }
+        if self.input.is_some() {
+            mount("/input", INPUT.into(), "ro")
+        }
+        if let Some(w) = &self.work {
+            mount("/work", w.path(), "rw")
+        }
+    }
+    // Only after every attempt is collected. No named volume or input
+    // path participates in generation garbage collection.
+    pub fn retire(&self) -> Result<()> {
+        if let Some(w) = &self.work {
+            if w.path()
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                return Ok(());
+            }
+            w.verify(self.uid)?;
+            fs::remove_dir_all(w.path())?;
+            fs::File::open(BASE)?.sync_all()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn plan_uses_only_identity_paths_and_distinct_access_modes() {
+        let identity = Identity {
+            device: 1,
+            inode: 2,
+        };
+        let mut mounts = Mounts {
+            uid: 70,
+            named: BTreeMap::new(),
+            input: Some(Input {
+                dir: identity.clone(),
+                file: identity.clone(),
+                hash: "a".repeat(64),
+                name: "test.sql".into(),
+            }),
+            work: Some(Work {
+                id: "c".repeat(32),
+                identity,
+            }),
+        };
+        for (t, c) in [("/data", 'a'), ("/reports", 'b')] {
+            let v = Volume {
+                name: "label".into(),
+                id: c.to_string().repeat(32),
+                device: 1,
+                inode: 3,
+                uid: 70,
+            };
+            mounts.named.insert(t.into(), v);
+        }
+        let mut spec: Value = serde_json::from_str(TEMPLATE).unwrap();
+        mounts.configure(&mut spec);
+        let targets = mounts.targets();
+        assert_eq!(targets, ["data", "reports", "input", "work"]);
+        let all = spec["mounts"].as_array().unwrap();
+        let actual: Vec<_> = all.iter().filter(|m| m["type"] == "bind").collect();
+        assert_eq!(actual.len(), 4);
+        for m in actual {
+            let access = if m["destination"] == "/input" {
+                "ro"
+            } else {
+                "rw"
+            };
+            assert_eq!(
+                m["options"],
+                json!(["bind", "nodev", "noexec", "nosuid", access])
+            );
+            assert!(!m["source"].as_str().unwrap().contains("label"));
+        }
+    }
+}

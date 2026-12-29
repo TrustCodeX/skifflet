@@ -31,6 +31,9 @@ pub struct Intent {
     pub storage: Option<profile::Attachment>,
     #[cfg(feature = "network")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mounts: Option<mounts::Mounts>,
+    #[cfg(feature = "network")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<String>,
     #[cfg(feature = "network")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,6 +77,8 @@ impl Intent {
             profile: mode.into(),
             fixture: String::new(),
             storage,
+            #[cfg(feature = "network")]
+            mounts: None,
             #[cfg(feature = "network")]
             network: None,
             #[cfg(feature = "network")]

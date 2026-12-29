@@ -305,7 +305,7 @@ impl Attachment {
 
 impl Intent {
     pub fn discard_root(&self) -> Result<()> {
-        if self.storage.as_ref().is_some_and(Attachment::scratch) {
+        if self.storage.as_ref().is_some_and(Attachment::scratch) || self.mounts.is_some() {
             private(&self.dir())?;
             let bundle = self.dir().join("bundle");
             let m = bundle.symlink_metadata()?;

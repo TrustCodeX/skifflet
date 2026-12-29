@@ -9,6 +9,7 @@ mod hub;
 mod lan;
 #[path = "../../../experiments/stage1/src/main.rs"]
 mod launcher;
+mod mounts;
 mod network;
 mod oci;
 mod profile;
@@ -125,6 +126,9 @@ fn session() -> Result<api::Session> {
         session.capabilities.push("launch-options".into());
         if p.allow_private_network && lan::offline() {
             session.capabilities.push("private-network".into());
+            if p.allow_compose_mounts {
+                session.capabilities.push("compose-mounts".into());
+            }
             if p.allow_stateful_compose {
                 session
                     .capabilities
