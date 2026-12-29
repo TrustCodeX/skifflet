@@ -38,6 +38,22 @@ would change the decision. The first record establishes the process.
 | [0030](0030-docker-engine-api.md) | How could the original Compose client use an optional local Engine API adapter? | Proposed |
 | [0031](0031-linux-alpha-package.md) | How should the limited alpha install and retain state on Debian and Ubuntu? | Proposed |
 | [0032](0032-pacoca-live-provisioning.md) | How does a Paçoca Live guest recover engine state across fresh installations? | Proposed |
+| [0033](0033-product-architecture.md) | Which components must be present to run a workload? | Proposed |
+| [0034](0034-public-api-and-rust-client.md) | How can independent clients share a versioned local API and Rust SDK? | Proposed |
+| [0035](0035-persistent-macos-vm.md) | How should a persistent Linux guest on Apple silicon own state and host access? | Proposed |
+| [0036](0036-native-desktop.md) | How can an optional Rust desktop client observe and configure the engine? | Proposed |
+| [0037](0037-cross-platform-packaging.md) | How should Linux and Mac components install and update independently? | Proposed |
+| [0038](0038-docker-conformance.md) | Which comparisons justify a Docker compatibility claim? | Proposed |
+
+## Product architecture after the limited alpha
+
+Start with [component ownership](0033-product-architecture.md) and follow
+a request through the [public API](0034-public-api-and-rust-client.md).
+Review the [persistent Mac guest](0035-persistent-macos-vm.md) separately
+from the disposable sessions. Check that [Desktop](0036-native-desktop.md)
+can be removed from the [installation](0037-cross-platform-packaging.md)
+without stopping workloads. These are proposals. See the
+[alpha release notes](../../packaging/deb/NOTES.md) for current limits.
 
 ## Docker Compose interoperability
 
@@ -47,7 +63,8 @@ Trace the database through [image selection](0026-image-management-and-oci-stora
 [project networking](0028-networking-and-ports.md). Check which identities
 survive a [restart or recreation](0029-compose-project-lifecycle.md#map-project-and-runtime-identity).
 Compare the same behavior through the [optional API adapter](0030-docker-engine-api.md)
-separately. These proposals describe future work. The
+separately. Record results by claim and host in the
+[conformance matrix](0038-docker-conformance.md). The
 [Linux alpha scope](0024-alpha-release-criteria.md) remains unchanged.
 
 ## Review after the proof of concept

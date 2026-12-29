@@ -27,6 +27,20 @@ unknown fields, duplicate keys and oversized frames before mutation.
 Bound requests, output pages and waits. A client disconnect ends its wait.
 It cannot implicitly cancel or undo an accepted request.
 
+### Keep the alpha contract private
+
+The [public API and SDK proposal](0034-public-api-and-rust-client.md)
+retains the identity, receipt and outcome rules below. A new endpoint
+would negotiate versions and capabilities before accepting commands.
+An independently updated client must fail visibly against a private-only
+alpha. Keep the trial socket restricted to its existing operator.
+
+The [Desktop client](0036-native-desktop.md) would use the same typed
+requests as the CLI. No client may infer permission to stop an invocation
+from permission to list it. Any future [Mac integration](0035-persistent-macos-vm.md)
+must authenticate the delegated principal in the guest and leave this
+private socket inaccessible to the host.
+
 ### Identify the target and the retry
 
 A workload names one replica. The controller resolves its Service,

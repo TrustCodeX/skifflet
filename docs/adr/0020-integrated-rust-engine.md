@@ -76,6 +76,21 @@ start must require neither that adapter nor a project planner, registry
 connection or catalog. These boundaries guide design review without
 adding Compose operations to the stage 9 experiment.
 
+### Separate the engine from its distribution
+
+The single executable fixes the roles and revision for this experiment.
+Under the [product proposal](0033-product-architecture.md), a separately
+installed client would submit requests through the
+[documented API](0034-public-api-and-rust-client.md). Keep the launcher,
+trusted helpers and controller at a compatible revision. The CLI, Desktop
+and Docker adapter acquire no private entry points through packaging.
+
+On a [persistent Mac guest](0035-persistent-macos-vm.md), Linux still owns
+every invocation. The host manager owns the VM and host grants only.
+Closing a client must leave the workload intact. Stopping the entire guest
+is a separate operation with explicit consequences for all its workloads.
+Verify that distinction independently of Linux controller recovery.
+
 ## Alternatives and consequences
 
 Keeping the drivers independent is useful for comparison but leaves startup,

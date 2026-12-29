@@ -39,6 +39,23 @@ the local engine. Require a separate scope and safety review before any
 Compose experiment. Publish only claims backed by the versioned matrix.
 A Linux result cannot qualify Mac file sharing or host port forwarding.
 
+### Qualify future components independently
+
+Keep the [product boundaries](0033-product-architecture.md) outside the
+first alpha gates. For a later candidate, identify which of the following
+claims its release notes make and link the corresponding evidence.
+
+| Claim | Additional review required |
+| --- | --- |
+| Independently updated clients | [Protocol negotiation](0034-public-api-and-rust-client.md), authorization and retry across supported version pairs |
+| Persistent Mac development | [Guest recovery](0035-persistent-macos-vm.md), grants, disk ownership and host-visible behavior |
+| Optional graphical management | [Desktop removal and stale actions](0036-native-desktop.md) with live workloads and a separate headless install |
+| Split distribution | [Package transitions](0037-cross-platform-packaging.md), including preservation of the pinned alpha and its state |
+| Docker interoperability | [Separate comparison suites](0038-docker-conformance.md) for each supported client, command and host |
+
+A version target alone grants no compatibility claim. Preserve earlier
+results with their original scope when adding a new target.
+
 ### Require evidence at each milestone
 
 The [stage 8 results](../../experiments/stage8/results/README.md) cover
@@ -101,5 +118,7 @@ No memory percentage alone qualifies the design for production.
 
 ## Outcome
 
-Open for review. The version is a proposed target. No follow-up stage or
-release is authorized by this record.
+Open for review. See the [package qualification](../../packaging/deb/RESULTS.md)
+and [release notes](../../packaging/deb/NOTES.md) for the actual scope of
+v0.1.0-alpha.1. [ADR 0031](0031-linux-alpha-package.md) covers the second
+amd64 distribution. No follow-up stage or release is authorized here.
