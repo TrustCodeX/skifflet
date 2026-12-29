@@ -5,8 +5,8 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 pub use storage::{attachment, Attachment};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v090/skifflet-init";
-const NET: &str = "/opt/skifflet-v090/skifflet-net";
+const INIT: &str = "/opt/skifflet-v0100/skifflet-init";
+const NET: &str = "/opt/skifflet-v0100/skifflet-net";
 fn extension(mode: &str) -> bool {
     mode == "alpine-sleep" || network::enabled(mode)
 }
@@ -348,10 +348,27 @@ impl Tree {
             }
             "D".into()
         } else if m.is_file() {
-            ensure!(m.len() <= 18 << 20 && (!self.copy_files || dest.is_some() || m.nlink() == 1));
+            ensure!(
+                m.len()
+                    <= if hub::policy().is_some() {
+                        384 << 20
+                    } else {
+                        18 << 20
+                    }
+                    && (!self.copy_files || dest.is_some() || m.nlink() == 1)
+            );
             self.bytes += m.len();
-            ensure!(self.bytes <= 28 << 20);
-            let hash = digest(fs::read(&path)?);
+            ensure!(
+                self.bytes
+                    <= if hub::policy().is_some() {
+                        384 << 20
+                    } else {
+                        28 << 20
+                    }
+            );
+            let mut hasher = Sha256::new();
+            ensure!(std::io::copy(&mut fs::File::open(&path)?, &mut hasher)? == m.len());
+            let hash = format!("{:x}", hasher.finalize());
             if let Some(d) = out {
                 if self.copy_files {
                     ensure!(fs::copy(&path, &d)? == m.len());
@@ -372,7 +389,11 @@ impl Tree {
         };
         if !rel.as_os_str().is_empty() {
             let name = rel.to_str().context("path encoding")?;
-            ensure!(self.entries.len() < 1024 && !name.contains('\n') && !kind.contains('\n'));
+            ensure!(
+                self.entries.len() < if hub::policy().is_some() { 16384 } else { 1024 }
+                    && !name.contains('\n')
+                    && !kind.contains('\n')
+            );
             self.entries
                 .push(format!("{name}\0{:o}\0{kind}\n", m.mode() & 0o777));
         } else {
