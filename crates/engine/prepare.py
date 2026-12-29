@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import stat
 import tarfile
 import tempfile
@@ -79,8 +80,15 @@ def check_index(raw, pin):
     )
 
 
-def source(name, cache, resolve=False):
-    repo = "library/" + name
+def source(name, cache, resolve=False, admission=None):
+    hub = admission["hub"] if resolve and admission else None
+    if hub:
+        require(
+            re.fullmatch(r"[a-z0-9-]{1,64}", hub["repository"])
+            and re.fullmatch(r"[a-z0-9.-]{1,128}", hub["tag"]),
+            "invalid registry name",
+        )
+    repo = "library/" + (hub["repository"] if hub else name)
     token = None
 
     def auth():
@@ -94,9 +102,12 @@ def source(name, cache, resolve=False):
 
     if resolve:
         require(cache is None, "tag refresh requires registry access")
-        pin = PINS[name]
+        pin = admission or PINS[name]
         raw = get(
-            "https://registry-1.docker.io/v2/" + repo + "/manifests/" + pin["tag"],
+            "https://registry-1.docker.io/v2/"
+            + repo
+            + "/manifests/"
+            + (hub or pin)["tag"],
             {"Authorization": auth(), "Accept": OCI + "index.v1+json"},
             262144,
         )
@@ -422,12 +433,18 @@ def worker(name, offline, mode):
         "worker credentials",
     )
     if generic(name):
-        require(offline is not None and mode == "pin", "offline digest required")
         policy = json.loads(Path(__file__).with_name("oci.json").read_bytes())
         pin = policy[name]
+        require(
+            (offline is not None and mode == "pin")
+            or (offline is None and mode in ("tag", "refresh") and pin.get("hub")),
+            "invalid import mode",
+        )
     else:
         pin = PINS[name]
-    read = source(name, offline, mode in ("tag", "refresh"))
+    read = source(
+        name, offline, mode in ("tag", "refresh"), pin if generic(name) else None
+    )
     if mode == "refresh":
         return
 

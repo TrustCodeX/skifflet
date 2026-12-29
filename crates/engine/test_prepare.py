@@ -199,6 +199,39 @@ class Layers(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.apply_layer({}, layer(("a", b"1"), ("b", b"2")), 1)
 
+    def test_hub_tag_drift_fails_before_publication(self):
+        pin = {
+            "manifest": "a" * 64,
+            "size": 612,
+            "hub": {"repository": "example", "tag": "latest"},
+        }
+        desc = {
+            "platform": {"os": "linux", "architecture": "amd64"},
+            "digest": "sha256:" + "b" * 64,
+            "size": 612,
+            "mediaType": p.OCI + "manifest.v1+json",
+        }
+        index = {
+            "schemaVersion": 2,
+            "mediaType": p.OCI + "index.v1+json",
+            "manifests": [desc],
+        }
+        with (
+            patch.object(
+                p,
+                "get",
+                side_effect=[b'{"token":"example"}', json.dumps(index).encode()],
+            ) as get,
+            patch.object(Path, "open") as publish,
+        ):
+            with self.assertRaisesRegex(ValueError, "tag changed"):
+                p.source("oci@sha256:" + pin["manifest"], None, True, pin)
+            self.assertEqual(
+                get.call_args.args[0],
+                "https://registry-1.docker.io/v2/library/example/manifests/latest",
+            )
+            publish.assert_not_called()
+
     def test_index_must_select_a_unique_reviewed_child(self):
         pin = p.PINS["bash"]
         target = {

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::os::unix::fs::{chown, PermissionsExt};
 use volume::{Volume, OWNER};
 
-const INPUT: &str = "/srv/skifflet-v070/input";
+const INPUT: &str = "/srv/skifflet-v080/input";
 const MARKER: &[u8] = b"skifflet-bind-v1\n";
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
