@@ -1,4 +1,5 @@
 //! Bounded, file-only Compose normalization. No controller or registry calls.
+mod impact;
 pub mod plan;
 mod resources;
 use anyhow::{bail, ensure, Context, Result};

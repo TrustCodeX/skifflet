@@ -90,3 +90,34 @@ controller running offline, the CLI verified all three service references
 in one request. The order was greeting, identity, release. After shutdown,
 the guest ledger still held eight cleaned attempts and nineteen receipts,
 and both images remained. All nine CLI tests passed.
+
+## Explain startup impact by consumer
+
+```sh
+skifflet compose -f validation/compose/counter.yaml impact db --from web
+skifflet compose -f validation/compose/compose.yaml impact greeting
+```
+
+The question is what could start in a fresh project if the target could
+never start. With no consumer filter, every other service receives one
+row. The CLI counts dependency paths in topological order. It reports
+one witness chain with the condition and required flag for each step.
+
+| Startup classification | Interpretation |
+| --- | --- |
+| `blocked_start` | At least one all-required chain reaches the failed target. A required witness takes precedence over shorter optional paths. |
+| `optional_path` | Every path to the target crosses an optional edge. The declarations alone do not force a block. |
+| `no_declared_path` | No startup path reaches the target. Undeclared dependencies could still exist. |
+
+A condition on another service concerns startup. The report always keeps
+`runtime_impact` unknown. It has no observations of a running caller,
+its route, replicas, authorization or fallback behavior. See the separate
+[consumer evidence model](../../docs/adr/0009-consumer-reachability-and-impact.md).
+The command does not use the socket, execute a probe or change a workload.
+
+On the guest, web required a healthy db. The release job depended on
+identity starting and greeting completing successfully. The reverse
+query had no declared path. Tests covered multiple paths, optional edges,
+unknown targets and a 32-service graph with 1,073,741,824 distinct
+required paths between the selected endpoints. The last case returned
+one direct witness without enumerating those paths.
