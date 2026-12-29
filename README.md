@@ -1,5 +1,10 @@
 # Skifflet
 
+**Linux 0.7.0-dev.1** · [Run reviewed OCI images by digest](validation/v070/README.md).
+The native engine derives arguments, environment and working directory from
+image metadata. [Two guest trials](validation/v070/RESULTS.md) exercised
+BusyBox, Alpine and an image built after the engine, with unchanged binaries.
+
 **Linux 0.6.0-dev.1** · [Run Nginx and Redis with Compose](validation/v060/README.md).
 Set the HTTP response and Redis memory limit, wait for a healthy dependency
 and observe automatic retries with `skifflet compose ps`. The
