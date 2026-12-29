@@ -114,4 +114,5 @@ loss of state or cross-project cleanup.
 ## Outcome
 
 Proposed. The [Linux alpha](0024-alpha-release-criteria.md) retains fixed
-workloads and explicit starts. Project orchestration remains future work.
+workloads and explicit starts. The [counter trial](0043-compose-counter.md)
+proposes a bounded test of four project operations.

@@ -48,6 +48,7 @@ would change the decision. The first record establishes the process.
 | [0040](0040-reviewed-tags-layers-and-removal.md) | How can reviewed tags and layered roots support safe local image removal? | Proposed |
 | [0041](0041-linux-storage-preview.md) | Which storage survives a local container replacement, and who may remove it? | Proposed |
 | [0042](0042-isolated-network-preview.md) | Can an isolated peer discover a service while only the guest loopback publishes it? | Proposed |
+| [0043](0043-compose-counter.md) | Can Compose preserve the counter while replacing a pair of isolated services? | Proposed |
 
 ## Product architecture after the limited alpha
 
