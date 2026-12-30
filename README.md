@@ -1,9 +1,57 @@
 # Skifflet
 
+Skifflet is an experimental Rust engine for Linux containers. A launcher
+hands OCI workloads to systemd without leaving a resident shim per container.
+The service catalog tracks instances and helps operators assess which callers
+could lose access during maintenance. The name comes from *skiff*, a small, light boat.
+
+## Pull, create and run with the Docker CLI
+
+**Linux 0.25.0-dev.1** · [Standalone trial and setup](validation/v0250/README.md)
+
+On Debian 13.8 amd64, the original Docker CLI 29.9.3 pulled BusyBox
+1.37.0-musl from Docker Hub through Skifflet and ran it without a Docker
+daemon. A foreground job printed `skifflet` while a detached job ran.
+The client also reported exit code 1 for `false`.
+
+Follow the [isolated guest setup](validation/v0250/README.md#reproduce-on-a-fresh-isolated-guest)
+first. The operator enables the pull and execution phases separately.
+
+```sh
+image=busybox@sha256:47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a
+docker --context skifflet-jobs pull "$image"
+# After the operator restores isolation and enables execution
+docker --context skifflet-jobs create --name sample "$image" true
+docker --context skifflet-jobs start sample
+docker --context skifflet-jobs wait sample
+docker --context skifflet-jobs rm sample
+docker --context skifflet-jobs run "$image" echo skifflet
+```
+
+The [standalone endpoint](docs/adr/0063-docker-pull-create-run.md) accepts
+one pinned image and five commands: `true`, `false`, `echo skifflet`, `id -u`
+and `sleep 8`. It retains up to two single-use containers. Each runs offline
+with a read-only root, one CPU, 64 MiB of memory and a limit of 32 tasks.
+The trial excludes interactive shells, arbitrary images and the Docker Compose plugin.
+
+## Docker CLI trials
+
+Each trial uses an explicit context. The [packaged alpha](packaging/deb/NOTES.md)
+has a separate, fixed workload profile.
+
+| Linux preview | Context | Verified operations |
+| --- | --- | --- |
+| [0.25](validation/v0250/README.md) | `skifflet-jobs` | Pull, create, start, wait, run, run detached, inspect and remove standalone containers |
+| [0.24](validation/v0240/README.md) | `skifflet-control` | Stop, start, restart and remove individual project containers |
+| [0.23](validation/v0230/README.md) | `skifflet` | Inspect containers, read logs and stats, list images, networks and volumes |
+| [0.22](validation/v0220/README.md) | `skifflet` | List and filter containers in one project |
+
+## Earlier Linux previews
+
 **Linux 0.21.0-dev.1** · [Compare the same Compose shop on two engines](validation/v0210/README.md).
 Both Linux guests retained an invoice across API replacement, a cache
 restart and ordinary teardown. Guest port publication and anonymous
-volume retention differed. The Docker CLI adapter remains untested.
+volume retention differed. Each engine used its own CLI for this comparison.
 
 **Linux 0.20.0-dev.1** · [Plan and reconcile a four-service application](validation/v0200/README.md).
 Upgrade one API behind Nginx while PostgreSQL, Redis and a second project
@@ -70,11 +118,6 @@ Set the HTTP response and Redis memory limit, wait for a healthy dependency
 and observe automatic retries with `skifflet compose ps`. The
 [guest trial](validation/v060/RESULTS.md) covers the reviewed server
 project in an isolated deployment. The published package is unchanged.
-
-Skifflet is a proposed Rust container engine for Linux. It explores how
-systemd could supervise OCI workloads without a resident shim per container
-and how operators could trace a service across restarts, replicas and hosts.
-The name comes from *skiff*, a small, light boat.
 
 **Linux 0.5.0-dev.1** · [Run a two-service HTTP counter](validation/v050/README.md)
 with `skifflet compose up`, `ps`, `logs` and `down`. The
@@ -185,29 +228,6 @@ package downloads. The default shell stays offline and unprivileged.
 
 The [offline smoke test](experiments/macos/results/README.md) still runs
 three fixed workloads. These trials are separate from the amd64 evaluation.
-
-## Pull, create and run with the Docker CLI
-
-**Linux 0.25.0-dev.1** · [Standalone trial and setup](validation/v0250/README.md)
-
-The unmodified Docker CLI 29.9.3 can import an approved BusyBox
-platform manifest and run reviewed commands against a dedicated
-Skifflet endpoint. The operator separates download and execution.
-
-```sh
-image=busybox@sha256:47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a
-docker --context skifflet-jobs pull "$image"
-# After the operator restores isolation and enables execution
-docker --context skifflet-jobs create --name sample "$image" true
-docker --context skifflet-jobs start sample
-docker --context skifflet-jobs wait sample
-docker --context skifflet-jobs rm sample
-docker --context skifflet-jobs run "$image" echo skifflet
-```
-
-This guest profile permits two single-use containers with offline,
-read-only roots. The original Compose plugin, interactive input and
-general image execution are outside this Docker compatibility trial.
 
 ## Control a container with the original Docker CLI
 
@@ -345,8 +365,8 @@ against reconciled execution records with and without a reader.
 for seven hosts at a fixed time.
 [Stage 11](experiments/stage11/results/README.md) tests caller impact with
 authenticated traffic between dedicated fixture services on isolated VMs.
-Registry access, image builds, general container networking and orchestration
-stay outside the Linux experiment.
+Later Linux previews add scoped Docker Hub pulls and private project networks.
+The Docker CLI trials do not cover image builds or general orchestration.
 The [decision index](docs/adr/README.md) separates project policy from open
 technical questions.
 
