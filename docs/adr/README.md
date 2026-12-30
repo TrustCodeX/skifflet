@@ -94,6 +94,8 @@ The [v0.22.0 report](../../validation/v0220/README.md) for the
 starts the original-client suite with Docker container listings.
 [ADR 0061](0061-observe-docker-project.md) extends the suite with
 [project observations](../../validation/v0230/README.md) through the same client.
+[ADR 0062](0062-docker-container-lifecycle.md) introduces a distinct
+[control grant](../../validation/v0240/README.md) for individual members.
 
 ## Product architecture after the limited alpha
 
