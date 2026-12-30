@@ -57,5 +57,7 @@ unexpected execution, duplicate launches or elevated access.
 The [v0.25 Linux trial](../../validation/v0250/README.md) reports the
 exact client profile, image, grants and observed results. The read-only
 standalone importer represents verified final-layer aliases as relative
-links. The ordinary application importer keeps its copy accounting. No release or general Compose
-client qualification follows from this experiment.
+links. The ordinary application importer keeps its copy accounting. No release or
+general Compose client qualification follows from this experiment.
+[ADR 0064](0064-public-docker-jobs.md) proposes a distinct opt-in
+profile for public references and custom commands.

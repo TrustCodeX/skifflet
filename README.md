@@ -5,6 +5,29 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Run custom commands with the Docker CLI
+
+**Linux 0.26.0-dev.1** · [Trial, setup and limits](validation/v0260/README.md)
+
+The [public job profile](docs/adr/0064-public-docker-jobs.md) accepts
+official and namespaced Docker Hub repositories under operator policy.
+After the [guest setup](validation/v0260/README.md#reproduce-in-a-disposable-guest),
+use the original Docker CLI with the dedicated context. This leaves the
+default context unchanged.
+
+```sh
+docker --context skifflet-jobs pull alpine:3.22
+# The operator closes registry access and approves the local digest.
+docker --context skifflet-jobs run --name identity alpine:3.22 id -u
+docker --context skifflet-jobs rm identity
+```
+
+The command printed `65532`. The same build ran BusyBox by platform
+digest. Each offline job accepts explicit arguments, runs for at most
+12 seconds after startup and returns up to 4 KiB per stream after exit.
+Use separate grants for project observation and lifecycle control.
+Docker Compose plugin compatibility remains untested.
+
 ## Pull, create and run with the Docker CLI
 
 **Linux 0.25.0-dev.1** · [Standalone trial and setup](validation/v0250/README.md)
@@ -28,7 +51,7 @@ docker --context skifflet-jobs rm sample
 docker --context skifflet-jobs run "$image" echo skifflet
 ```
 
-The [standalone endpoint](docs/adr/0063-docker-pull-create-run.md) accepts
+The [0.25 standalone endpoint](docs/adr/0063-docker-pull-create-run.md) accepts
 one pinned image and five commands: `true`, `false`, `echo skifflet`, `id -u`
 and `sleep 8`. It retains up to two single-use containers. Each runs offline
 with a read-only root, one CPU, 64 MiB of memory and a limit of 32 tasks.
@@ -41,6 +64,7 @@ has a separate, fixed workload profile.
 
 | Linux preview | Context | Verified operations |
 | --- | --- | --- |
+| [0.26](validation/v0260/README.md) | `skifflet-jobs` | Pull by tag or platform digest, run custom commands and capture stdout, stderr and exit status |
 | [0.25](validation/v0250/README.md) | `skifflet-jobs` | Pull, create, start, wait, run, run detached, inspect and remove standalone containers |
 | [0.24](validation/v0240/README.md) | `skifflet-control` | Stop, start, restart and remove individual project containers |
 | [0.23](validation/v0230/README.md) | `skifflet` | Inspect containers, read logs and stats, list images, networks and volumes |

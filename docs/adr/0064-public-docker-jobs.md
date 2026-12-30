@@ -57,3 +57,13 @@ Verify argument boundaries, shell selection, separate streams, nonzero
 exit, identity and cleanup. Reject unauthorized repositories, malformed
 references, extra privileges, download after activation and cross-object
 output. Record unsupported behavior explicitly.
+
+## Outcome
+
+The [Linux trial](../../validation/v0260/README.md) exercised tag and
+platform digest imports with the original client. It verified grant
+revocation between create and start, byte limits, independent stderr,
+exit status and timeout. The tested profile permits up to 4 KiB per
+channel and a 12-second service runtime. The operator approves each
+canonical source and resolved digest together. General Docker Engine
+and Compose compatibility remain open.

@@ -100,6 +100,8 @@ starts the original-client suite with Docker container listings.
 [control grant](../../validation/v0240/README.md) for individual members.
 [ADR 0063](0063-docker-pull-create-run.md) adds the
 [standalone pull, create and run trial](../../validation/v0250/README.md).
+[ADR 0064](0064-public-docker-jobs.md) extends the standalone profile to
+[public Hub jobs with custom arguments](../../validation/v0260/README.md).
 
 ## Product architecture after the limited alpha
 
