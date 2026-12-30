@@ -133,6 +133,7 @@ fn service(name: &str, v: &Value) -> Result<Service> {
             "depends_on",
             "ports",
             "volumes",
+            "secrets",
             "healthcheck",
             "environment",
             "restart",
@@ -256,7 +257,7 @@ fn parse_settings(text: &str, project_name: Option<&str>, settings: &str) -> Res
     settings::resolve(&mut doc, settings)?;
     fields(
         &doc,
-        &["name", "services", "volumes", "networks"],
+        &["name", "services", "volumes", "networks", "secrets"],
         "project",
     )?;
     let name = project_name

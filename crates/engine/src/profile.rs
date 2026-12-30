@@ -13,7 +13,7 @@ fn extension(mode: &str) -> bool {
 fn extra_path(mode: &str) -> &'static Path {
     Path::new(if network::enabled(mode) { NET } else { INIT })
 }
-fn init_digest(path: &Path) -> Result<String> {
+pub(crate) fn init_digest(path: &Path) -> Result<String> {
     let m = immutable(path)?;
     ensure!(
         m.is_file() && m.mode() & 0o777 == 0o555 && m.len() < 2 << 20,
@@ -340,6 +340,12 @@ impl Tree {
                     && ((self.extension.is_some_and(|t| name == t))
                         || self.extra.is_some_and(|t| name == t)
                         || self.targets.iter().any(|t| name == t.as_str()))
+                {
+                    continue;
+                }
+                if rel == Path::new("run")
+                    && name == "secrets"
+                    && self.targets.iter().any(|t| t == "run/secrets")
                 {
                     continue;
                 }

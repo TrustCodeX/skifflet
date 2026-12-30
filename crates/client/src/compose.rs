@@ -13,6 +13,7 @@ struct Model {
     networks: BTreeMap<String, Value>,
     #[serde(default)]
     volumes: BTreeMap<String, Value>,
+    secrets: Option<Value>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,11 +38,13 @@ struct Service {
     #[serde(default)]
     volumes: Vec<Value>,
     healthcheck: Option<Value>,
+    secrets: Option<Vec<String>>,
 }
 pub fn compose_bind() -> Value {
     json!({"type":"bind","source":"/srv/skifflet-v0150/input","target":"/input","read_only":true,"bind":{"create_host_path":false}})
 }
 pub struct Job {
+    pub secret: Option<String>,
     pub mounts: BTreeMap<String, String>,
     pub bind: bool,
     pub uid: u32,
@@ -92,6 +95,7 @@ impl OciProject {
             mut services,
             networks,
             mut volumes,
+            secrets,
         } = serde_json::from_value(value.clone()).context("invalid OCI Compose fields")?;
         ensure!(
             key(&name) && (1..=2).contains(&services.len()),
@@ -274,7 +278,15 @@ impl OciProject {
                             && !a.chars().any(char::is_control))),
                 "expected literal command list"
             );
+            let secret = match s.secrets {
+                None => None,
+                Some(list) => {
+                    ensure!(list.len() == 1, "expected one secret");
+                    list.into_iter().next()
+                }
+            };
             jobs.push(Job {
+                secret,
                 name: id,
                 image: s.image,
                 command: s.command.unwrap_or_default(),
@@ -289,6 +301,48 @@ impl OciProject {
                 wait_healthy,
                 retries,
             });
+        }
+        if secrets.is_some() || jobs.iter().any(|j| j.secret.is_some()) {
+            ensure!(
+                secrets == Some(json!({"password":{"external":true},"pgpass":{"external":true}})),
+                "unknown secret declarations"
+            );
+            let [db, web] = jobs.as_slice() else {
+                anyhow::bail!("credential profile requires two services")
+            };
+            ensure!(
+                name == "billing"
+                    && db.image == web.image
+                    && db.name == "db"
+                    && web.name == "web"
+                    && db.secret.as_deref() == Some("password")
+                    && web.secret.as_deref() == Some("pgpass")
+                    && db.uid == 70
+                    && web.uid == 65532
+                    && db.shell_entry
+                    && web.shell_entry
+                    && db.command == ["-ec", "exec /bin/sh /input/init.sh"]
+                    && web.command == ["-ec", "exec /skifflet-app"]
+                    && db.bind
+                    && !web.bind
+                    && db.mounts.len() == 1
+                    && db.volume.as_deref() == Some("billing_database")
+                    && web.mounts.is_empty()
+                    && !db.writable
+                    && !web.writable
+                    && db.options.publish.is_none()
+                    && web.options.target()? == Some(8080)
+                    && db.options.env.is_empty()
+                    && web.options.keys().eq(["SITE_NAME"])
+                    && web.options.env[0]
+                        .strip_prefix("SITE_NAME=")
+                        .is_some_and(|v| (1..=32).contains(&v.len())
+                            && v.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
+                    && db.retries == 0
+                    && web.retries == 0,
+                "unapproved credential consumer"
+            );
         }
         ensure!(volumes.is_empty(), "unused volume declaration");
         Ok(Self {
