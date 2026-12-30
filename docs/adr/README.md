@@ -81,7 +81,7 @@ new capability independently. The version labels describe review targets.
 | [v0.18.0](../../validation/v0180/README.md) | [Network policy](0056-project-network-policy.md) | Verify permitted and forbidden paths from each caller. Qualify controlled egress separately. |
 | [v0.19.0](../../validation/v0190/README.md) | [Storage lifetimes](0057-container-storage.md) | Observe distinct markers across restart, recreation and down. |
 | [v0.20.0](../../validation/v0200/README.md) | [Reconciliation](0058-project-reconciliation.md) | Update a single service, recover interrupted operations and compare the same four-service project on two engines. |
-| v0.21.0 | [Native comparison](0059-compose-reference-trial.md) | Compare unchanged project inputs and application behavior in separate Linux guests. |
+| [v0.21.0](../../validation/v0210/README.md) | [Native comparison](0059-compose-reference-trial.md) | Compare unchanged project inputs and application behavior in separate Linux guests. |
 
 Track the [comparison](0038-docker-conformance.md#four-service-comparison)
 separately from original Docker client support, Mac behavior and

@@ -30,7 +30,8 @@ for both guests. Keep credential contents, paths from private machines,
 raw observations and daemon sockets out of the public report.
 
 For any file secret support, limit the initial profile to a documented
-operator-owned location. Resolve relative paths against the project.
+operator-owned location. Reject relative sources in this preview. Future relative paths must
+resolve against the project before the same admission checks.
 Never accept a client-selected host path in a privileged operation.
 Retain the [credential grant](0054-compose-service-policy.md) checks.
 Report differences in reference file ownership and delivery separately.
@@ -76,5 +77,8 @@ cost more setup but allow independent observation of the same inputs.
 
 ## Outcome
 
-Proposed for the v0.21 Linux developer preview. No compatibility verdict
-follows from this proposal alone.
+The [Linux v0.21 comparison](../../validation/v0210/README.md) verified
+the shop lifecycle and SQL retention twice. Interoperability is partial.
+The reference guest had no active loopback mapping and retained extra
+anonymous volumes. File secret delivery differed. Keep the guest network
+profile explicit and repeat those checks before widening this claim.
