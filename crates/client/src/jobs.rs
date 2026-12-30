@@ -21,6 +21,16 @@ pub enum Request {
         terminal: Option<[u16; 2]>,
     },
     List,
+    ExecCreate {
+        target: String,
+    },
+    ExecStart {
+        id: String,
+        size: [u16; 2],
+    },
+    ExecInspect {
+        id: String,
+    },
     Attach {
         id: String,
     },

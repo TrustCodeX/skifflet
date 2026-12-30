@@ -31,13 +31,23 @@ pub fn reexec() -> io::Result<()> {
     }
     let mut cmd = Command::new(format!("/proc/self/fd/{fd}"));
     cmd.args(env::args_os().skip(1)).env_clear();
-    for name in [
-        "STAGE1_ID",
-        "STAGE1_CASE",
-        "STAGE1_FIXTURE",
-        "INVOCATION_ID",
-        "NOTIFY_SOCKET",
-    ] {
+    let names = if env::args().nth(1).as_deref() == Some("tenant") {
+        &[
+            "STAGE1_ID",
+            "STAGE1_CASE",
+            "STAGE1_FIXTURE",
+            "SKIFFLET_EXEC_KEY",
+        ][..]
+    } else {
+        &[
+            "STAGE1_ID",
+            "STAGE1_CASE",
+            "STAGE1_FIXTURE",
+            "INVOCATION_ID",
+            "NOTIFY_SOCKET",
+        ][..]
+    };
+    for name in names {
         cmd.env(name, env::var_os(name).expect("missing unit environment"));
     }
     Err(cmd.exec())

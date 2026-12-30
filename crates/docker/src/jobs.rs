@@ -72,7 +72,8 @@ fn receive(s: &mut UnixStream) -> Result<Http> {
         ensure!(
             h["upgrade"] == "tcp"
                 && h.get("connection") == Some(&"Upgrade")
-                && path.ends_with("/attach")
+                && (path.ends_with("/attach")
+                    || (path.starts_with("/v1.56/exec/") && path.ends_with("/start")))
         );
     } else {
         ensure!(h
@@ -83,7 +84,9 @@ fn receive(s: &mut UnixStream) -> Result<Http> {
     if size > 0 {
         ensure!(
             method == "POST"
-                && path == "/v1.56/containers/create"
+                && (path == "/v1.56/containers/create"
+                    || (path.starts_with("/v1.56/containers/") && path.ends_with("/exec"))
+                    || (path.starts_with("/v1.56/exec/") && path.ends_with("/start") && upgrade))
                 && h.get("content-type") == Some(&"application/json")
         );
     }
@@ -359,6 +362,19 @@ fn pull(s: &mut UnixStream, image: String) -> Result<()> {
     }
 }
 
+fn exec_body(body: &[u8], start: bool) -> Result<[u16; 2]> {
+    let v: Value = serde_json::from_slice(body)?;
+    ensure!(unique(body, &v));
+    let size = dimensions(&v["ConsoleSize"])?;
+    let expected = if start {
+        json!({"Detach":false,"Tty":true,"ConsoleSize":size})
+    } else {
+        json!({"User":"","Privileged":false,"Tty":true,"ConsoleSize":size,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","Env":null,"WorkingDir":"","Cmd":["sh"]})
+    };
+    ensure!(v == expected);
+    Ok(size)
+}
+
 fn inspect(v: &Value) -> Value {
     json!({"Id":v["id"],"Created":v["created"].as_u64().map(|t|resources::timestamp(t.saturating_mul(1000000000))),"Name":format!("/{}",v["name"].as_str().unwrap_or_default()),
         "Config":{"Image":v["image"],"Cmd":v["argv"],"Tty":v["tty"],"User":"65532:65532"},
@@ -413,6 +429,32 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
         let r = call(req)?;
         return reply(s, status(&r), json!({"Id":r["id"],"Warnings":[]}));
     }
+    if let Some((id, op)) = path.strip_prefix("exec/").and_then(|x| x.split_once('/')) {
+        if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return reject(s, 400);
+        }
+        return match (method, op) {
+            ("POST", "start") if h.upgrade && args.is_empty() => {
+                let Ok(size) = exec_body(&h.body, true) else {
+                    return reject(s, 400);
+                };
+                interactive(
+                    s,
+                    Request::ExecStart {
+                        id: id.into(),
+                        size,
+                    },
+                    committed,
+                )
+            }
+            ("GET", "json") if args.is_empty() => {
+                let r = call(Request::ExecInspect { id: id.into() })?;
+                reply(s, status(&r), r)
+            }
+            ("POST", "resize") => resize(s, id, &args),
+            _ => reject(s, 400),
+        };
+    }
     let Some(key) = path.strip_prefix("containers/") else {
         return reject(s, 404);
     };
@@ -436,6 +478,19 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
         ("DELETE", "") if args.is_empty() => {
             let r = member(target, Action::Remove)?;
             reply(s, status(&r), Value::Null)
+        }
+        ("POST", "exec") if args.is_empty() => {
+            if exec_body(&h.body, false).is_err() {
+                return reject(s, 400);
+            }
+            let r = member(target, Action::Inspect)?;
+            if status(&r) != 200 {
+                return reject(s, status(&r));
+            }
+            let result = call(Request::ExecCreate {
+                target: r["id"].as_str().context("container")?.into(),
+            })?;
+            reply(s, status(&result), json!({"Id":result["id"]}))
         }
         ("POST", "resize") => resize(s, target, &args),
         ("POST", "start") if args.is_empty() => {
@@ -521,6 +576,35 @@ pub(super) fn serve(mut s: UnixStream) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exec_is_an_explicit_closed_profile() -> Result<()> {
+        let mut v = json!({"User":"","Privileged":false,"Tty":true,"ConsoleSize":[24,80],"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","Env":null,"WorkingDir":"","Cmd":["sh"]});
+        let parse = |v: &Value, start| exec_body(v.to_string().as_bytes(), start);
+        assert_eq!(parse(&v, false)?, [24, 80]);
+        for (k, value) in [
+            ("User", json!("0")),
+            ("Privileged", json!(true)),
+            ("Env", json!(["A=B"])),
+            ("Cmd", json!(["sh", "-c", "true"])),
+            ("AttachStdin", json!(false)),
+            ("WorkingDir", json!("/tmp")),
+            ("extra", json!(null)),
+        ] {
+            let mut bad = v.clone();
+            bad[k] = value;
+            assert!(parse(&bad, false).is_err());
+        }
+        v = json!({"Detach":false,"Tty":true,"ConsoleSize":[30,90]});
+        assert_eq!(parse(&v, true)?, [30, 90]);
+        v["Detach"] = json!(true);
+        assert!(parse(&v, true).is_err());
+        assert!(exec_body(
+            br#"{"Detach":false,"Tty":false,"Tty":true,"ConsoleSize":[30,90]}"#,
+            true
+        )
+        .is_err());
+        Ok(())
+    }
     #[test]
     fn terminal_create_requires_matching_flags() -> Result<()> {
         let mut v: Value = serde_json::from_str(include_str!("create-defaults.json"))?;
