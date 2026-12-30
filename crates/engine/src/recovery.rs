@@ -112,13 +112,13 @@ impl Jobs {
         if Instant::now() < deadline {
             return Ok(());
         }
-        // Activation is recreated by the operator on every boot.
-        let Some(marker) = activation()? else {
+        // Reopen the operator policy on every admission, including boot recovery.
+        let Some(marker) = activation(hub::policy().context("missing policy")?)? else {
             return Ok(());
         };
         let result = (|| -> Result<()> {
             ensure!(
-                hub::current() && self.scope.approved(&marker, j),
+                hub::current() && self.scope.allows(&marker, j),
                 "service grant changed"
             );
             ensure!(e.active()?.len() < profile::capacity());

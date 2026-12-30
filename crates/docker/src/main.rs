@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SOCKET: &str = "/run/skifflet-v0310-docker/api.sock";
+const SOCKET: &str = "/run/skifflet-v0320-docker/api.sock";
 const VERSION: &str = "1.56";
 
 fn snapshot() -> Result<Snapshot> {
@@ -145,10 +145,11 @@ fn handle(request: &[u8], uid: u32, read: impl FnOnce() -> Result<Snapshot>) -> 
 }
 
 fn serve(mut s: UnixStream, uid: u32) -> Result<()> {
-    api::require_uid(&s, uid)?;
     if uid == api::jobs::UID {
+        api::require_uid(&s, api::jobs::CLIENT_UID)?;
         return jobs::serve(s);
     }
+    api::require_uid(&s, uid)?;
     let mut buf = [0; 8192];
     let mut used = 0;
     let until = Instant::now() + Duration::from_secs(2);
@@ -222,19 +223,27 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (uid, socket) = match args.as_slice() {
         [] => (UID, SOCKET),
-        [flag] if flag == "--control" => (api::control::UID, "/run/skifflet-v0310-writer/api.sock"),
-        [flag] if flag == "--jobs" => (api::jobs::UID, "/run/skifflet-v0310-standalone/api.sock"),
+        [flag] if flag == "--control" => (api::control::UID, "/run/skifflet-v0320-writer/api.sock"),
+        [flag] if flag == "--jobs" => (api::jobs::UID, "/run/skifflet-v0320-standalone/api.sock"),
         _ => anyhow::bail!("expected no arguments, --jobs or --control"),
     };
     ensure!(unsafe { libc::geteuid() } == uid);
     let path = Path::new(socket);
     let dir = path.parent().unwrap().symlink_metadata()?;
-    ensure!(dir.is_dir() && dir.uid() == uid && dir.mode() & 0o7777 == 0o700);
+    ensure!(dir.is_dir() && dir.uid() == uid);
+    let mode = if uid == api::jobs::UID {
+        ensure!(dir.gid() == api::jobs::CLIENT_UID && dir.mode() & 0o7777 == 0o710);
+        ensure!(unsafe { libc::getegid() } == api::jobs::CLIENT_UID);
+        0o660
+    } else {
+        ensure!(dir.mode() & 0o7777 == 0o700);
+        0o600
+    };
     unsafe {
         libc::umask(0o077);
     }
     let (_lock, listener) = bind(path)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
     for s in listener.incoming() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static WORKERS: AtomicUsize = AtomicUsize::new(0);
