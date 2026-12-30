@@ -62,3 +62,14 @@ Allow at most two containers as UID and GID 65532, one CPU, 64 MiB and
 context and fresh state. Exclude credentials, host shares, registry
 traffic, firewall changes, reboot and release. Remove only the trial
 volume after verifying its identity, contents and lack of references.
+
+## Outcome
+
+The [Linux trial](../../validation/v0280/README.md) passed with the
+original CLI. A BusyBox HTTP server returned the configured value and
+Alpine read the same bytes after container removal. A real port conflict
+left the object eligible for retry. The controller requires exclusive
+use of the volume until container removal, including for readers.
+The resource grant excludes the interactive profile. Broader port
+ranges, concurrent readers and volume administration through the Docker
+API remain open.

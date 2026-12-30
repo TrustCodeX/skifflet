@@ -135,4 +135,7 @@ custom arguments and bounded stdout and stderr in a separate
 [public Hub trial](../../validation/v0260/README.md).
 [ADR 0065](0065-docker-interactive-terminal.md) covers a dedicated
 [terminal profile](../../validation/v0270/README.md) for interactive run and exec.
+[ADR 0066](0066-docker-run-resources.md) adds a separate
+[Docker run trial](../../validation/v0280/README.md) for named volume reuse,
+environment assignments and loopback publication.
 The original Compose plugin remains untested.

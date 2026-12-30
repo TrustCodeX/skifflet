@@ -107,6 +107,9 @@ starts the original-client suite with Docker container listings.
 [ADR 0065](0065-docker-interactive-terminal.md) adds a separate
 [interactive terminal trial](../../validation/v0270/README.md) for run and exec.
 
+[ADR 0066](0066-docker-run-resources.md) covers [standalone job resources](../../validation/v0280/README.md)
+for named storage, explicit environment assignments and TCP publication.
+
 ## Product architecture after the limited alpha
 
 Start with [component ownership](0033-product-architecture.md) and follow
