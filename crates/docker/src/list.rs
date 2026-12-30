@@ -68,13 +68,7 @@ pub struct Options {
 
 impl Options {
     pub fn parse(query: &str) -> Result<Self> {
-        let mut args = BTreeMap::new();
-        if !query.is_empty() {
-            for part in query.split('&') {
-                let (key, val) = part.split_once('=').context("key=value required")?;
-                ensure!(args.insert(decode(key)?, decode(val)?).is_none());
-            }
-        }
+        let args = query_args(query)?;
         let flag = |k: &str| -> Result<bool> {
             match args.get(k).map(String::as_str) {
                 None | Some("0" | "false") => Ok(false),
@@ -160,12 +154,24 @@ impl Options {
                 continue;
             }
             result.push(
-                json!({"Id":r.id,"Names":[name],"Image":r.image,"Command":r.executable,
+                json!({"Id":r.id,"Names":[name],"Image":r.image,"Command":r.executable,"ImageID":r.details.config,
+                "NetworkSettings":super::resources::settings(&r),"Mounts":super::resources::mounts(&r),
                 "Created":r.created,"State":state,"Status":status,"Labels":labels,"Ports":[]}),
             );
         }
         Value::Array(result)
     }
+}
+
+pub(super) fn query_args(query: &str) -> Result<BTreeMap<String, String>> {
+    let mut args = BTreeMap::new();
+    if !query.is_empty() {
+        for part in query.split('&') {
+            let (key, val) = part.split_once('=').context("key=value required")?;
+            ensure!(args.insert(decode(key)?, decode(val)?).is_none());
+        }
+    }
+    Ok(args)
 }
 
 #[cfg(test)]
