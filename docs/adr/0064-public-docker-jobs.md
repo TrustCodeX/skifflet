@@ -66,4 +66,5 @@ revocation between create and start, byte limits, independent stderr,
 exit status and timeout. The tested profile permits up to 4 KiB per
 channel and a 12-second service runtime. The operator approves each
 canonical source and resolved digest together. General Docker Engine
-and Compose compatibility remain open.
+and Compose compatibility remain open. [ADR 0065](0065-docker-interactive-terminal.md)
+introduces a separate offline terminal grant.

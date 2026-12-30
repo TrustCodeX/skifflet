@@ -132,5 +132,7 @@ records [standalone client evidence](../../validation/v0250/README.md)
 for a digest pull, creation, non-TTY output, execution and wait.
 [ADR 0064](0064-public-docker-jobs.md) qualifies tag resolution,
 custom arguments and bounded stdout and stderr in a separate
-[public Hub trial](../../validation/v0260/README.md). The original
-Compose plugin remains untested.
+[public Hub trial](../../validation/v0260/README.md).
+[ADR 0065](0065-docker-interactive-terminal.md) covers a dedicated
+[terminal profile](../../validation/v0270/README.md) for interactive run and exec.
+The original Compose plugin remains untested.

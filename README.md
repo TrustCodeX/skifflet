@@ -5,6 +5,30 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Open a Linux shell with the Docker CLI
+
+**Linux 0.27.0-dev.1** · [Interactive trial, setup and limits](validation/v0270/README.md)
+
+The original Docker CLI can start a foreground shell or open one inside
+a running standalone job. Use a prepared Linux guest, the dedicated
+terminal grant and the offline images described in the trial.
+
+```sh
+docker --context skifflet-jobs run -it --name shell alpine:3.22 sh
+# Exit the foreground shell before continuing.
+docker --context skifflet-jobs rm shell
+docker --context skifflet-jobs run -d --name worker alpine:3.22 sleep 45
+docker --context skifflet-jobs exec -it worker sh
+# Exit the additional shell. The original sleep continues independently.
+docker --context skifflet-jobs wait worker
+docker --context skifflet-jobs rm worker
+```
+
+This opt-in profile supports one terminal per container, an explicit
+`sh` command and a 60-second job lifetime. Exec shares the remaining
+lifetime and the resource limits of its target. The default Docker
+context and the packaged alpha are unchanged.
+
 ## Run custom commands with the Docker CLI
 
 **Linux 0.26.0-dev.1** · [Trial, setup and limits](validation/v0260/README.md)
@@ -64,6 +88,7 @@ has a separate, fixed workload profile.
 
 | Linux preview | Context | Verified operations |
 | --- | --- | --- |
+| [0.27](validation/v0270/README.md) | `skifflet-jobs` | Start an interactive shell, enter a running job, resize and disconnect |
 | [0.26](validation/v0260/README.md) | `skifflet-jobs` | Pull by tag or platform digest, run custom commands and capture stdout, stderr and exit status |
 | [0.25](validation/v0250/README.md) | `skifflet-jobs` | Pull, create, start, wait, run, run detached, inspect and remove standalone containers |
 | [0.24](validation/v0240/README.md) | `skifflet-control` | Stop, start, restart and remove individual project containers |
