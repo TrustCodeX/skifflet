@@ -1,9 +1,13 @@
 # Skifflet
 
+**Linux 0.26.0-dev.1** · [Use the original Docker CLI for public Hub jobs](validation/v0260/README.md).
+Pull by tag or platform digest, then run custom arguments against reviewed
+local content. The operator separates import and offline execution.
+
 **Linux 0.21.0-dev.1** · [Compare the same Compose shop on two engines](validation/v0210/README.md).
 Both Linux guests retained an invoice across API replacement, a cache
 restart and ordinary teardown. Guest port publication and anonymous
-volume retention differed. The Docker CLI adapter remains untested.
+volume retention differed. That comparison used the native Skifflet CLI.
 
 **Linux 0.20.0-dev.1** · [Plan and reconcile a four-service application](validation/v0200/README.md).
 Upgrade one API behind Nginx while PostgreSQL, Redis and a second project
@@ -185,6 +189,28 @@ package downloads. The default shell stays offline and unprivileged.
 
 The [offline smoke test](experiments/macos/results/README.md) still runs
 three fixed workloads. These trials are separate from the amd64 evaluation.
+
+## Run custom commands with the Docker CLI
+
+**Linux 0.26.0-dev.1** · [Trial, setup and limits](validation/v0260/README.md)
+
+The optional Linux adapter accepts official and namespaced public Hub
+repositories under operator policy. Point the original client at the
+dedicated context for one command at a time. The default context stays
+unchanged.
+
+```sh
+docker --context skifflet-jobs pull alpine:3.22
+# The operator closes registry access and approves the local digest.
+docker --context skifflet-jobs run --name identity alpine:3.22 id -u
+docker --context skifflet-jobs rm identity
+```
+
+The verified command printed `65532`. The guest also ran BusyBox by
+digest. Each offline job accepts explicit arguments, runs for at most
+12 seconds after startup and returns up to 4 KiB per stream after exit.
+Use separate grants for project observation and lifecycle control.
+Docker Compose plugin compatibility remains untested.
 
 ## Pull, create and run with the Docker CLI
 

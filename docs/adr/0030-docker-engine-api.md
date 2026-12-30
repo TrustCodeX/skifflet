@@ -129,5 +129,8 @@ private native interface. [ADR 0062](0062-docker-container-lifecycle.md)
 adds an independent [lifecycle trial](../../validation/v0240/README.md)
 for start, stop, restart and removal. [ADR 0063](0063-docker-pull-create-run.md)
 records [standalone client evidence](../../validation/v0250/README.md)
-for a digest pull, creation, non-TTY output, execution and wait. Original
-Compose support is untested.
+for a digest pull, creation, non-TTY output, execution and wait.
+[ADR 0064](0064-public-docker-jobs.md) qualifies tag resolution,
+custom arguments and bounded stdout and stderr in a separate
+[public Hub trial](../../validation/v0260/README.md). The original
+Compose plugin remains untested.
