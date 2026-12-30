@@ -248,6 +248,7 @@ pub fn run_profile(
         base,
         verify,
         executable,
+        false,
         None,
         None,
         [
@@ -262,6 +263,7 @@ pub fn run_profile_console(
     base: &str,
     verify: fn(&str, &str) -> Result<PathBuf>,
     executable: &str,
+    capture: bool,
     console: Option<PathBuf>,
     handoff: Option<&str>,
     controls: [(&str, String); 3],
@@ -358,6 +360,24 @@ pub fn run_profile_console(
     #[cfg(feature = "arm64-guest")]
     let builder = if matches!(case.as_str(), "alpine-tty" | "alpine-net") {
         builder.with_console_socket(Some(env::current_dir()?.join("console.sock")))
+    } else {
+        builder
+    };
+    // Only descriptors 1 and 2 enter the init. Keep supervisor diagnostics
+    // on the journal. All paths are relative to the private invocation.
+    let builder = if capture {
+        use std::os::unix::fs::OpenOptionsExt;
+        assert!(console.is_none());
+        let stream = |name: &str| {
+            File::options()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(name)
+        };
+        builder
+            .with_stdout(stream("stdout")?)
+            .with_stderr(stream("stderr")?)
     } else {
         builder
     };

@@ -162,7 +162,7 @@ fn call(req: Request) -> Result<Value> {
     api::send(&mut s, &req, api::jobs::MAX)?;
     api::receive(
         &mut s,
-        api::jobs::MAX,
+        api::jobs::REPLY,
         Instant::now() + Duration::from_secs(8),
     )
 }
@@ -218,6 +218,16 @@ fn poll(id: &str, action: Action, ready: impl Fn(&Value) -> bool) -> Result<Valu
         std::thread::sleep(Duration::from_millis(100));
     }
     anyhow::bail!("job timeout")
+}
+
+fn frame(s: &mut impl Write, kind: u8, bytes: &[u8]) -> Result<()> {
+    ensure!(bytes.len() <= api::jobs::STREAM);
+    if !bytes.is_empty() {
+        s.write_all(&[kind, 0, 0, 0])?;
+        s.write_all(&(bytes.len() as u32).to_be_bytes())?;
+        s.write_all(bytes)?;
+    }
+    Ok(())
 }
 
 fn pull(s: &mut UnixStream, image: String) -> Result<()> {
@@ -363,12 +373,10 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
             *committed = true;
             if attach {
                 s.write_all(b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\n\r\n")?;
-                let result = poll(id, Action::Output, |v| v["stdout"].is_string())?;
-                let bytes = result["stdout"].as_str().context("stdout")?.as_bytes();
-                if !bytes.is_empty() {
-                    s.write_all(&[1, 0, 0, 0])?;
-                    s.write_all(&(bytes.len() as u32).to_be_bytes())?;
-                    s.write_all(bytes)?;
+                let mut result = poll(id, Action::Output, |v| v["stdout"].is_array())?;
+                for (kind, field) in [(1, "stdout"), (2, "stderr")] {
+                    let bytes: Vec<u8> = serde_json::from_value(result[field].take())?;
+                    frame(s, kind, &bytes)?;
                 }
             } else {
                 s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n")?;
@@ -398,6 +406,19 @@ pub(super) fn serve(mut s: UnixStream) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preserve_bytes_and_channels() -> Result<()> {
+        let mut out = vec![];
+        frame(&mut out, 1, &[0, 255])?;
+        frame(&mut out, 1, &[])?;
+        frame(&mut out, 2, b"x")?;
+        assert_eq!(
+            out,
+            [1, 0, 0, 0, 0, 0, 0, 2, 0, 255, 2, 0, 0, 0, 0, 0, 0, 1, b'x']
+        );
+        assert!(frame(&mut out, 1, &[0; api::jobs::STREAM + 1]).is_err());
+        Ok(())
+    }
     #[test]
     fn client_defaults_are_closed() -> Result<()> {
         let mut config: Value = serde_json::from_str(include_str!("create-defaults.json"))?;

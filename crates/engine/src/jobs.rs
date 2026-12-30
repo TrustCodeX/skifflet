@@ -91,6 +91,26 @@ fn activation() -> Result<Option<String>> {
         Err(e) => Err(e.into()),
     }
 }
+fn exit_code(result: &Value) -> Result<i64> {
+    match result["kind"].as_str() {
+        Some("exited") => result["code"].as_i64().context("missing status"),
+        Some("killed" | "dumped") => {
+            let status = result["status"].as_str().context("missing signal")?;
+            let number = match status {
+                "KILL" => libc::SIGKILL,
+                "TERM" => libc::SIGTERM,
+                "XFSZ" => libc::SIGXFSZ,
+                "SEGV" => libc::SIGSEGV,
+                "ABRT" => libc::SIGABRT,
+                "SYS" => libc::SIGSYS,
+                _ => status.parse::<i32>()?,
+            };
+            ensure!((1..=64).contains(&number));
+            Ok(128 + i64::from(number))
+        }
+        _ => anyhow::bail!("unconfirmed termination"),
+    }
+}
 fn intent(job: &Job) -> Result<Intent> {
     let key = hub::by_source(&job.image)
         .context("missing image")?
@@ -101,6 +121,7 @@ fn intent(job: &Job) -> Result<Intent> {
         "image revision changed"
     );
     let mut i = Intent::new(&format!("job-{}", &job.id[..24]), key, None)?;
+    i.capture = true;
     i.options.cpu_millis = 1000;
     i.options.validate()?;
     i.process = Some(store::process(key, &job.argv, false, &i.options)?);
@@ -194,26 +215,20 @@ impl Engine {
             });
             view["clean"] = json!(p.clean);
             if let Some(result) = &p.result {
-                ensure!(result["source"] == "main" && result["kind"] == "exited");
-                view["code"] = json!(result["code"].as_i64().context("exit code")?);
-                if output {
-                    let expected = match j.argv[0].as_str() {
-                        "echo" => Some("skifflet"),
-                        "id" => Some("65532"),
-                        _ => None,
-                    };
-                    if let Some(line) = expected {
-                        let log = host::logs(&i, &p.manager()?)?;
-                        if log["lines"]
-                            .as_array()
-                            .context("lines")?
-                            .iter()
-                            .any(|v| v == line)
-                        {
-                            view["stdout"] = json!(format!("{line}\n"));
-                        }
-                    } else {
-                        view["stdout"] = json!("");
+                ensure!(result["source"] == "main" && i.capture);
+                view["code"] = json!(exit_code(result)?);
+                if output && p.clean {
+                    for stream in ["stdout", "stderr"] {
+                        let path = i.dir().join(stream);
+                        let file = path.symlink_metadata()?;
+                        ensure!(
+                            file.is_file()
+                                && file.uid() == 0
+                                && file.nlink() == 1
+                                && file.mode() & 0o777 == 0o600
+                                && file.len() <= api::jobs::STREAM as u64
+                        );
+                        view[stream] = json!(fs::read(path)?);
                     }
                 }
             }
@@ -235,7 +250,7 @@ impl Jobs {
             json!({"status":503})
         });
         if s.set_nonblocking(true).is_ok() {
-            let _ = api::send(&mut s, &reply, MAX);
+            let _ = api::send(&mut s, &reply, api::jobs::REPLY);
         }
     }
 
@@ -395,6 +410,16 @@ impl Jobs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exits_are_not_inferred_from_output() {
+        assert_eq!(exit_code(&json!({"kind":"exited","code":37})).unwrap(), 37);
+        assert_eq!(
+            exit_code(&json!({"kind":"killed","status":"KILL"})).unwrap(),
+            137
+        );
+        assert!(exit_code(&json!({"kind":"killed","status":"0"})).is_err());
+        assert!(exit_code(&json!({"kind":"exited"})).is_err());
+    }
     #[test]
     fn public_requires_policy_and_exact_review() {
         let mut p:hub::Policy=serde_json::from_str(r#"{"repositories":["*"],"require_digest":false,"allow_defaults":false,"allow_commands":true,"allow_terminal":false}"#).unwrap();

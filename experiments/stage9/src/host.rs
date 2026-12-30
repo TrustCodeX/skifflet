@@ -103,6 +103,8 @@ pub fn launch(i: &Intent) -> Result<()> {
     #[cfg(feature = "network")]
     if i.terminal.is_some() {
         c.args(["-p", "RuntimeMaxSec=600s"]);
+    } else if i.capture {
+        c.args(["-p", "RuntimeMaxSec=12s"]);
     }
     output(c.arg(BIN))?;
     Ok(())
@@ -252,6 +254,8 @@ pub fn live(i: &Intent, child: &Fields, waiting: bool) -> Result<()> {
     #[cfg(feature = "network")]
     let runtime = if i.terminal.is_some() {
         "10min"
+    } else if i.capture {
+        "12s"
     } else {
         runtime
     };
