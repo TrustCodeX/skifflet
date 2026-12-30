@@ -1,0 +1,14 @@
+{
+  "repositories": ["library/alpine", "library/busybox"],
+  "require_digest": false,
+  "allow_defaults": false,
+  "allow_commands": true,
+  "allow_terminal": false,
+  "allow_private_network": true,
+  "allow_loopback_publish": true,
+  "job_volumes": {"boot-data": "/data"},
+  "job_ports": [{"host": 18080, "target": 8080}],
+  "allow_services": true,
+  "allow_job_restart": true,
+  "allow_job_init": true
+}
