@@ -65,6 +65,7 @@ would change the decision. The first record establishes the process.
 | [0057](0057-container-storage.md) | Which writes survive restart, recreation and ordinary teardown? | Proposed |
 | [0058](0058-project-reconciliation.md) | How do updates and recovery preserve confirmed ownership and committed data? | Proposed |
 | [0059](0059-compose-reference-trial.md) | How can two Linux engines run the same four-service project with comparable evidence? | Proposed |
+| [0060](0060-read-only-docker-inventory.md) | How can the original Docker CLI list one project without mutation authority? | Proposed |
 
 ## Linux Compose review sequence
 
@@ -85,6 +86,9 @@ new capability independently. The version labels describe review targets.
 Track the [comparison](0038-docker-conformance.md#four-service-comparison)
 separately from original Docker client support, Mac behavior and
 [release qualification](0024-alpha-release-criteria.md).
+
+The v0.22.0 [read-only adapter trial](0060-read-only-docker-inventory.md)
+starts the original-client suite with Docker container listings.
 
 ## Product architecture after the limited alpha
 
