@@ -9,8 +9,8 @@ use recovery::Lifecycle;
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::{cell::RefCell, collections::HashMap};
 
-const DRAIN: &str = "/run/skifflet-v0300/drain";
-const ENABLE: &str = "/run/skifflet-v0300/execution-enabled";
+const DRAIN: &str = "/run/skifflet-v0310/drain";
+const ENABLE: &str = "/run/skifflet-v0310/execution-enabled";
 const SQL: &str = "
 CREATE TABLE IF NOT EXISTS standalone(
  id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,revision TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,terminal TEXT NOT NULL,

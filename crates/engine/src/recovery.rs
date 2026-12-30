@@ -27,9 +27,15 @@ impl Lifecycle {
     }
 }
 
+fn restartable_exit(p: &Progress, policy: Restart, drained: bool) -> bool {
+    p.phase == "exited"
+        && p.clean
+        && (!p.stop || drained || (p.route_lost && policy == Restart::UnlessStopped))
+}
+
 impl Job {
     pub(super) fn pending(&self, e: &Engine, i: &Intent, p: &Progress) -> Result<bool> {
-        if !i.service || p.phase != "exited" || !p.clean || (p.stop && !self.life.drained) {
+        if !i.service || !restartable_exit(p, self.resources.restart, self.life.drained) {
             return Ok(false);
         }
         let result = p.result.as_ref().context("missing exit evidence")?;
@@ -56,9 +62,19 @@ impl Jobs {
         self.retries
             .borrow_mut()
             .retain(|id, _| jobs.iter().any(|j| j.invocation.as_ref() == Some(id)));
+        let mut complete = true;
         for j in &jobs {
             if let Err(err) = self.reconcile_job(e, j, drain) {
+                complete = false;
                 eprintln!("service {} requires review: {err:#}", j.id);
+            }
+        }
+        // The shutdown barrier waits for durable stop intent, never for
+        // manager stop jobs that are ordered after the barrier itself.
+        if drain && complete {
+            let ack = Path::new(DRAIN).with_extension("ack");
+            if !ack.try_exists()? {
+                fs::File::create_new(ack)?;
             }
         }
         Ok(())
@@ -125,6 +141,27 @@ impl Jobs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn route_loss_is_not_a_manual_stop_or_an_application_failure() {
+        let mut p = Progress {
+            phase: "exited".into(),
+            stop: true,
+            clean: true,
+            ..Default::default()
+        };
+        assert!(!restartable_exit(&p, Restart::UnlessStopped, false));
+        p.route_lost = true;
+        assert!(!restartable_exit(&p, Restart::OnFailure(2), false));
+        assert!(!restartable_exit(&p, Restart::No, false));
+        assert!(restartable_exit(&p, Restart::UnlessStopped, false));
+        p.clean = false;
+        assert!(!restartable_exit(&p, Restart::UnlessStopped, false));
+        p.clean = true;
+        for phase in ["stopping", "unknown", "interrupted", "quarantine"] {
+            p.phase = phase.into();
+            assert!(!restartable_exit(&p, Restart::UnlessStopped, false));
+        }
+    }
     #[test]
     fn retries_are_bounded_and_manual_stop_wins() {
         let mut l = Lifecycle::default();

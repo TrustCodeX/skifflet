@@ -52,7 +52,7 @@ pub struct Mount {
     pub readonly: bool,
 }
 pub const UID: u32 = 65524;
-pub const SOCKET: &str = "/run/skifflet-v0300-jobs/native.sock";
+pub const SOCKET: &str = "/run/skifflet-v0310-jobs/native.sock";
 pub const MAX: usize = 4096;
 pub const STREAM: usize = 4096;
 // JSON byte arrays need at most four characters per byte, plus object metadata.

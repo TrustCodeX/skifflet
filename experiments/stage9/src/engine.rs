@@ -130,6 +130,9 @@ impl Intent {
 struct Progress {
     phase: String,
     stop: bool,
+    #[cfg(feature = "network")]
+    #[serde(default)]
+    route_lost: bool,
     remove: bool,
     clean: bool,
     events: BTreeMap<String, String>,
@@ -455,7 +458,13 @@ impl Engine {
                 // A dead main also closes the relay. Wait for its exit evidence
                 // instead of recording a synthetic operator stop.
                 if current && !waiting && self.network.lost(&i) {
-                    // A restarted controller must never recreate an old publication.
+                    // A lost listener requires a fresh lease and invocation.
+                    // Persist the cause before signalling the verified old owner.
+                    if i.service && !p.stop && p.phase == "running" {
+                        p.route_lost = true;
+                        p.stop = true;
+                        self.save(&i, &p)?;
+                    }
                     p.stop = true;
                 }
                 if current && waiting && !d.join("observed").try_exists()? {
