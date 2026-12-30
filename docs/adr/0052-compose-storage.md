@@ -88,3 +88,8 @@ artifacts after verifying persistence. No reboot, release or package update.
 
 Open for review. This proposal establishes no general Docker Compose
 compatibility claim.
+
+The [v0.14 report](../../validation/v0140/RESULTS.md) verified two
+named volumes, an immutable input and retention under `/work`.
+[ADR 0057](0057-container-storage.md) proposes a separate test of the
+full writable root, authorized bind writes and tmpfs lifetimes.

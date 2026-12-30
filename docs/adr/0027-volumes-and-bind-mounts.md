@@ -67,6 +67,14 @@ expose a Mac folder implicitly. Moving a Compose project between engines
 requires explicit backup, restore and verification of data. Keep each
 engine's private storage layout inaccessible to the other.
 
+### Qualify storage by lifetime
+
+The [PostgreSQL trial](../../validation/v0140/RESULTS.md) establishes
+retention for a mounted working directory. Use the
+[container storage proposal](0057-container-storage.md) to test writes
+outside that mount, bounded tmpfs and explicitly writable binds. A pass
+for one target cannot qualify arbitrary paths or shared writers.
+
 ## Alternatives and consequences
 
 Treating every mount as a bind reduces bookkeeping but loses volume

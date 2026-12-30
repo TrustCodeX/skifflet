@@ -55,6 +55,14 @@ file ownership. Removing a client or metapackage must preserve other selected
 components. Retain engine state, named volumes and VM disks by default.
 Data deletion is a separate, explicit operation.
 
+### Keep upgrades distinct from project recovery
+
+Qualify the [state transition](0058-project-reconciliation.md) for each
+supported upgrade pair. Installing a new binary cannot authorize schema
+migration, import of an experiment directory or workload restart.
+A package downgrade needs a compatible schema or verified restoration
+plan. Keep the existing alpha installation outside this path.
+
 ## Alternatives and consequences
 
 One installer simplifies discovery but couples server upgrades to a desktop

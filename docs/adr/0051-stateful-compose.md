@@ -92,3 +92,9 @@ unexpected retries, lost committed data or leftover resources.
 ## Outcome
 
 Open for review. No guest reboot, release or package update is included.
+
+The [v0.13 report](../../validation/v0130/RESULTS.md) observed an
+HTTP readiness gate and two bounded retries with a fresh working root.
+[ADR 0054](0054-compose-service-policy.md) generalizes check admission.
+[ADR 0058](0058-project-reconciliation.md) distinguishes retry, restart
+and revision replacement for retained containers.

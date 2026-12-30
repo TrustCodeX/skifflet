@@ -99,3 +99,9 @@ orphaned helpers, leaked workloads or any guest network drift.
 
 Open for review. The proposed experiment includes no guest reboot, package
 publication, release or merge.
+
+The [v0.12 report](../../validation/v0120/RESULTS.md) observed two
+projects in sequence, including refusal of concurrent ownership.
+[ADR 0055](0055-concurrent-compose-projects.md) proposes concurrent
+projects. [ADR 0056](0056-project-network-policy.md) separately reviews
+more than one network and host publication.

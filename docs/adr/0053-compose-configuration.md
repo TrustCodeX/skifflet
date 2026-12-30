@@ -89,3 +89,10 @@ package update or release.
 ## Outcome
 
 Open for review. This experiment covers a constrained Compose subset.
+
+The [v0.15 report](../../validation/v0150/RESULTS.md) observed separate
+credential files, a negative authentication check, a held consumer and
+recovery of the same web invocation. The approved identities and command
+vectors were specific to that application. [ADR 0054](0054-compose-service-policy.md)
+proposes moving those decisions into operator policy and testing a
+different application with unchanged binaries.

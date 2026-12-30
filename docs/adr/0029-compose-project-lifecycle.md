@@ -88,6 +88,16 @@ a provider Interface required for a caller. A running database behind a
 healthy check can still be unreachable from web. Keep this distinction
 in [impact analysis](0009-consumer-reachability-and-impact.md).
 
+### Qualify concurrency before live updates
+
+[ADR 0055](0055-concurrent-compose-projects.md) proposes replacing the
+single active project restriction with scoped reservations. Every
+prerequisite must be evaluated by provider identity, independent of its
+position in the plan. [ADR 0058](0058-project-reconciliation.md) then
+uses the recorded service revisions to distinguish a no-op update, a
+restart and replacement. A partially applied revision must expose each
+service's actual generation and the remaining actions.
+
 ## Alternatives and consequences
 
 Generating systemd dependencies for the whole project would couple

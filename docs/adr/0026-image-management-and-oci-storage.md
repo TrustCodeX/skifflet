@@ -65,6 +65,15 @@ rechecking references from stopped containers, concurrent pulls, builds
 and pending operations. Quarantine inconsistent metadata. Preserve existing
 roots and refuse new allocations when space is insufficient.
 
+### Share content across projects
+
+[Concurrent projects](0055-concurrent-compose-projects.md) may reference
+one verified digest. Track references from pending plans and retained
+containers independently of live processes. Refuse removal while any
+reference remains. The [container storage trial](0057-container-storage.md)
+would allocate private writable content per container. A tag change
+cannot modify an existing container's resolved image.
+
 ## Alternatives and consequences
 
 Docker-managed storage would require another daemon and couple cleanup to
