@@ -1,0 +1,9 @@
+[Unit]
+Description=Limit the Skifflet policy trial on each boot
+
+[Timer]
+OnActiveSec=12min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

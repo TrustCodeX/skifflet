@@ -1,0 +1,6 @@
+[Unit]
+Description=Revoke Skifflet trial access and stop verified test invocations
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/skifflet-v0320/guard.py

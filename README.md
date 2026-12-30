@@ -5,6 +5,30 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Use an installed Docker endpoint
+
+**Linux 0.32.0-dev.1** · [Install and configure](packaging/v0320/README.md) · [Guest results](validation/v0320/README.md)
+
+The original Docker CLI can use an installed Skifflet adapter through a
+private Unix socket. The controller checks an operator policy at create,
+start and automatic replacement. A rule must match the image digest,
+command and resources together. New installations deny execution until
+the operator installs a policy.
+
+With the offline demo enabled, run these commands in the guest.
+The client launcher selects the dedicated `skifflet` context without
+changing the default Docker context.
+
+```sh
+sudo /opt/skifflet-v0320/client run --name demo alpine:3.22 id
+sudo /opt/skifflet-v0320/client ps -a
+sudo /opt/skifflet-v0320/client rm demo
+```
+
+The command prints `uid=65532 gid=65532`. The demo admits no additional
+arguments, shell, volumes or ports. This preview supports a subset of
+the Docker API. It does not install a Docker daemon.
+
 ## Recover from controller and application failures
 
 **Linux 0.31.0-dev.1** · [Install the systemd service](packaging/v0310/README.md) · [Read the guest results](validation/v0310/README.md)
@@ -159,6 +183,7 @@ has a separate, fixed workload profile.
 
 | Linux preview | Context | Verified operations |
 | --- | --- | --- |
+| [0.32](validation/v0320/README.md) | `skifflet` | Use an installed adapter and persist exact execution rules across boots |
 | [0.31](validation/v0310/README.md) | `skifflet-jobs` | Recover HTTP after controller and application failures and an automatic systemd drain |
 | [0.30](validation/v0300/README.md) | `skifflet-jobs` | Forward TERM with `--init`, retry failed commands and recover services after an orderly reboot |
 | [0.29](validation/v0290/README.md) | `skifflet-jobs` | Run, inspect, wait for and stop detached services with multiple volumes and ports |
