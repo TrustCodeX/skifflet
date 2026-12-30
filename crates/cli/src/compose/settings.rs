@@ -70,3 +70,43 @@ mod tests {
         }
     }
 }
+#[cfg(test)]
+mod billing {
+    use super::*;
+    const INPUT: &str = include_str!("../../../../validation/v0150/compose.yaml");
+    const SETTINGS: &str = include_str!("../../../../validation/v0150/public.env");
+
+    fn model(text: &str) -> Result<Value> {
+        Ok(serde_json::to_value(parse_settings(text, None, SETTINGS)?)?)
+    }
+
+    #[test]
+    fn credentials_and_checks_are_role_bound() {
+        assert!(parse_settings(INPUT, None, "").is_err());
+        let plan = model(INPUT).unwrap();
+        let project = skifflet_client::OciProject::parse(&plan).unwrap();
+        assert_eq!(project.jobs[0].uid, 70);
+        assert!(project.jobs[1].wait_healthy);
+        assert_eq!(project.jobs[1].options.env, ["SITE_NAME=ledger-demo"]);
+        for (old, new) in [
+            ("65532:65532", "0:0"),
+            ("70:70", "70:71"),
+            ("70:70", "postgres"),
+            ("secrets: [pgpass]", "secrets: [password]"),
+            ("external: true", "file: /tmp/key"),
+            ("service_healthy", "service_started"),
+            ("exec /skifflet-app", "cat /run/secrets/pgpass"),
+            ("pg_isready", "psql"),
+            ("CMD", "CMD-SHELL"),
+            ("timeout: 1s", "timeout: 9s"),
+        ] {
+            assert!(INPUT.contains(old));
+            assert!(
+                model(&INPUT.replace(old, new))
+                    .and_then(|m| skifflet_client::OciProject::parse(&m))
+                    .is_err(),
+                "{old}"
+            );
+        }
+    }
+}
