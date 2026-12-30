@@ -39,7 +39,7 @@ struct Service {
     healthcheck: Option<Value>,
 }
 pub fn compose_bind() -> Value {
-    json!({"type":"bind","source":"/srv/skifflet-v0140/input","target":"/input","read_only":true,"bind":{"create_host_path":false}})
+    json!({"type":"bind","source":"/srv/skifflet-v0150/input","target":"/input","read_only":true,"bind":{"create_host_path":false}})
 }
 pub struct Job {
     pub mounts: BTreeMap<String, String>,

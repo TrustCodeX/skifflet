@@ -3,6 +3,7 @@ mod impact;
 pub mod lifecycle;
 pub mod plan;
 mod resources;
+mod settings;
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -228,7 +229,12 @@ impl Project {
     }
 }
 
+#[cfg(test)]
 fn parse_named(text: &str, project_name: Option<&str>) -> Result<Project> {
+    parse_settings(text, project_name, "")
+}
+
+fn parse_settings(text: &str, project_name: Option<&str>, settings: &str) -> Result<Project> {
     ensure!(
         text.len() <= MAX_BYTES as usize,
         "Compose input exceeds 64 KiB"
@@ -245,8 +251,9 @@ fn parse_named(text: &str, project_name: Option<&str>) -> Result<Project> {
     options.merge_keys = MergeKeyPolicy::Error;
     options.reject_unsupported_tags = true;
     options.with_snippet = false;
-    let doc: Value = serde_saphyr::from_str_with_options(text, options)
+    let mut doc: Value = serde_saphyr::from_str_with_options(text, options)
         .map_err(|_| anyhow::anyhow!("invalid or unsupported Compose YAML"))?;
+    settings::resolve(&mut doc, settings)?;
     fields(
         &doc,
         &["name", "services", "volumes", "networks"],
@@ -277,7 +284,7 @@ fn parse_named(text: &str, project_name: Option<&str>) -> Result<Project> {
     Ok(project)
 }
 
-pub fn load(path: &str, project_name: Option<&str>) -> Result<Project> {
+fn read_file(path: &str, limit: u64) -> Result<String> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -287,8 +294,16 @@ pub fn load(path: &str, project_name: Option<&str>) -> Result<Project> {
         "expected a regular Compose file"
     );
     let mut text = String::new();
-    file.take(MAX_BYTES + 1).read_to_string(&mut text)?;
-    parse_named(&text, project_name).with_context(|| format!("Compose file {path:?}"))
+    file.take(limit + 1).read_to_string(&mut text)?;
+    Ok(text)
+}
+pub fn load(path: &str, project_name: Option<&str>, settings: Option<&str>) -> Result<Project> {
+    let text = read_file(path, MAX_BYTES)?;
+    let public = settings
+        .map(|s| read_file(s, 4096))
+        .transpose()?
+        .unwrap_or_default();
+    parse_settings(&text, project_name, &public).with_context(|| format!("Compose file {path:?}"))
 }
 
 #[cfg(test)]

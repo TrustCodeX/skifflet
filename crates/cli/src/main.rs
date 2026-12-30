@@ -10,11 +10,11 @@ use std::{
 };
 
 const HELP: &str = "skifflet info | images | ps [-a [--before INVOCATION]]
-skifflet compose [-f FILE] up [-d] [--request KEY] | down [--request KEY]
-skifflet compose [-f FILE] ps | logs [SERVICE]
-skifflet compose [-p PROJECT] -f FILE config [--format json | --volumes]
-skifflet compose [-p PROJECT] -f FILE plan [--local]
-skifflet compose [-p PROJECT] -f FILE impact TARGET [--from CONSUMER]
+skifflet compose [--env-file FILE] [-f FILE] up [-d] [--request KEY] | down [--request KEY]
+skifflet compose [--env-file FILE] [-f FILE] ps | logs [SERVICE]
+skifflet compose [--env-file FILE] [-p PROJECT] -f FILE config [--format json | --volumes]
+skifflet compose [--env-file FILE] [-p PROJECT] -f FILE plan [--local]
+skifflet compose [--env-file FILE] [-p PROJECT] -f FILE impact TARGET [--from CONSUMER]
 skifflet volume ls | volume (create|inspect) NAME | volume rm NAME --id ID
 skifflet image inspect IMAGE
 skifflet pull IMAGE | rmi IMAGE
@@ -72,13 +72,17 @@ fn main() -> Result<()> {
             return Ok(());
         }
         ["compose", rest @ ..] => {
+            let (settings, rest) = match rest {
+                ["--env-file", file, tail @ ..] => (Some(*file), tail),
+                _ => (None, rest),
+            };
             let (project, path, command) = match rest {
                 ["-p", project, "-f", path, command @ ..] => (Some(*project), *path, command),
                 ["-f", path, command @ ..] => (None, *path, command),
                 ["up" | "down" | "ps" | "logs", ..] => (None, "compose.yaml", rest),
                 _ => bail!("{HELP}"),
             };
-            let load = || compose::load(path, project);
+            let load = || compose::load(path, project, settings);
             let output = match command {
                 ["up" | "ps" | "logs" | "down", ..] => {
                     return compose::lifecycle::execute(load()?, command, json)
