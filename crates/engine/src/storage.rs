@@ -314,7 +314,11 @@ impl Intent {
             match root.symlink_metadata() {
                 Ok(m) => {
                     ensure!(m.is_dir() && m.uid() == 0 && m.mode() & 0o7777 == 0o555);
-                    fs::remove_dir_all(root)?;
+                    if let Some(mounts) = self.mounts.as_ref().filter(|m| m.writable()) {
+                        mounts.retain(&root)?;
+                    } else {
+                        fs::remove_dir_all(root)?;
+                    }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e.into()),

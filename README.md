@@ -1,5 +1,7 @@
 # Skifflet
 
+**Linux 0.19.0-dev.1** · [Keep a private writable root across retries](validation/v0190/README.md).
+
 **Linux 0.18.0-dev.1** · [Isolate two network segments and publish multiple TCP ports](validation/v0180/README.md).
 
 **Linux 0.17.0-dev.1** · [Run independent Compose projects under one controller](validation/v0170/README.md).

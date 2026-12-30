@@ -108,6 +108,13 @@ fn prepare(
     revision: &str,
 ) -> Result<Vec<(Intent, Option<mounts::Secret>)>> {
     ensure!(fs2_available()? > 1 << 30, "low disk space");
+    if model
+        .jobs
+        .iter()
+        .any(|j| j.writable || !j.mounts.is_empty())
+    {
+        mounts::supported(Path::new(BASE))?;
+    }
     let mut jobs = vec![];
     for job in &model.jobs {
         ensure!(
@@ -145,11 +152,32 @@ fn prepare(
             "private resolver unavailable"
         );
         let root = root.parent().unwrap();
+        if job.output {
+            ensure!(
+                Some(mounts::output_identity(job.uid)?) == grant.output,
+                "output not authorized"
+            );
+        }
+        for target in job.mounts.keys() {
+            let source = root.join(&target[1..]);
+            match source.symlink_metadata() {
+                Ok(m) => {
+                    ensure!(m.is_dir());
+                    if !job.nocopy.contains(target) {
+                        volume::check_seed(&source)?;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
+            }
+        }
         for target in job
-            .mounts
-            .keys()
-            .map(|s| &s[1..])
-            .chain(job.writable.then_some("work"))
+            .writable
+            .then_some("work")
+            .into_iter()
+            .chain(job.writable.then_some("state"))
+            .chain(job.output.then_some("export"))
+            .chain(job.tmpfs.then_some("scratch"))
             .chain(job.bind.then_some("input"))
         {
             ensure!(
@@ -381,6 +409,13 @@ impl Engine {
                         return Ok(reject("identity unavailable"));
                     };
                     job.uid = *uid;
+                }
+                if model.jobs.iter().any(|j|j.output)&&self.db.query_row("SELECT EXISTS(SELECT 1 FROM oci_members m JOIN oci_projects p USING(generation) JOIN attempts a ON m.invocation=a.id WHERE p.phase!='down' AND json_extract(a.intent,'$.mounts.output') IS NOT NULL)",[],|r|r.get::<_,bool>(0))? {
+                    return Ok(conflict("output bind already reserved"));
+                }
+                let copies = model.jobs.iter().filter(|j| j.writable).count() as u64;
+                if copies > 0 && fs2_available()? < (1 << 30) + copies * (384 << 20) {
+                    return Ok(reject("snapshot budget"));
                 }
                 let mut prepared = match prepare(&model, grant, &revision) {
                     Ok(v) => v,

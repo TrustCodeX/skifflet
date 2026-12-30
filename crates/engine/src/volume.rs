@@ -233,7 +233,19 @@ fn create_owned(engine: &Engine, name: &str, uid: u32) -> Result<Value> {
 }
 
 pub fn for_service(engine: &Engine, project: &str, service: &str, name: &str) -> Result<Volume> {
-    provision(engine, project, service, name, "sqlite", OWNER)
+    provision(engine, project, service, name, "sqlite", OWNER, None)
+}
+pub fn check_seed(path: &Path) -> Result<()> {
+    let m = path.symlink_metadata()?;
+    ensure!(m.is_dir() && m.uid() == 0 && m.mode() & 0o222 == 0);
+    let mut bytes = 0;
+    for (n, item) in fs::read_dir(path)?.enumerate() {
+        let m = item?.path().symlink_metadata()?;
+        ensure!(n < 64 && m.is_file() && m.uid() == 0 && m.mode() & 0o222 == 0);
+        bytes += m.len();
+        ensure!(bytes <= 1 << 20);
+    }
+    Ok(())
 }
 pub fn preflight(engine: &Engine, model: &api::OciProject) -> Result<()> {
     let current = objects(engine)?;
@@ -263,11 +275,24 @@ pub fn provision(
     name: &str,
     target: &str,
     uid: u32,
+    seed: Option<&Path>,
 ) -> Result<Volume> {
     let tx = engine.db.unchecked_transaction()?;
     if lookup(engine, name)?.is_none() {
         let created = create_owned(engine, name, uid)?;
         let id = created["id"].as_str().context("cannot provision volume")?;
+        if let Some(src) = seed {
+            let dst = root().join(id);
+            for entry in fs::read_dir(src)? {
+                let entry = entry?;
+                let path = dst.join(entry.file_name());
+                fs::copy(entry.path(), &path)?;
+                chown(&path, Some(uid), Some(uid))?;
+                fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+                fs::File::open(path)?.sync_all()?;
+            }
+            fs::File::open(dst)?.sync_all()?;
+        }
         tx.execute(
             "INSERT INTO oci_volumes VALUES(?,?,?,?,?)",
             params![id, name, project, service, target],
