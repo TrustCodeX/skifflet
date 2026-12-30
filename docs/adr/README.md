@@ -68,6 +68,7 @@ would change the decision. The first record establishes the process.
 | [0060](0060-read-only-docker-inventory.md) | How can the original Docker CLI list one project without mutation authority? | Proposed |
 | [0061](0061-observe-docker-project.md) | How can the Docker CLI inspect one project, its resources, logs and live usage? | Proposed |
 | [0062](0062-docker-container-lifecycle.md) | How can an authorized Docker client change a single container without affecting its siblings? | Proposed |
+| [0063](0063-docker-pull-create-run.md) | How can a scoped Docker client import, create and run standalone containers? | Proposed |
 
 ## Linux Compose review sequence
 
