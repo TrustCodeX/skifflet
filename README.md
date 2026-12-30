@@ -186,6 +186,29 @@ package downloads. The default shell stays offline and unprivileged.
 The [offline smoke test](experiments/macos/results/README.md) still runs
 three fixed workloads. These trials are separate from the amd64 evaluation.
 
+## Pull, create and run with the Docker CLI
+
+**Linux 0.25.0-dev.1** · [Standalone trial and setup](validation/v0250/README.md)
+
+The unmodified Docker CLI 29.9.3 can import an approved BusyBox
+platform manifest and run reviewed commands against a dedicated
+Skifflet endpoint. The operator separates download and execution.
+
+```sh
+image=busybox@sha256:47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a
+docker --context skifflet-jobs pull "$image"
+# After the operator restores isolation and enables execution
+docker --context skifflet-jobs create --name sample "$image" true
+docker --context skifflet-jobs start sample
+docker --context skifflet-jobs wait sample
+docker --context skifflet-jobs rm sample
+docker --context skifflet-jobs run "$image" echo skifflet
+```
+
+This guest profile permits two single-use containers with offline,
+read-only roots. The original Compose plugin, interactive input and
+general image execution are outside this Docker compatibility trial.
+
 ## Control a container with the original Docker CLI
 
 **Linux 0.24.0-dev.1** · [Lifecycle trial and setup](validation/v0240/README.md)
