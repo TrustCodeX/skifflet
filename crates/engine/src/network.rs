@@ -283,7 +283,8 @@ impl Network {
             } else {
                 None
             };
-            view["network"] = json!({"name":name,"alias":i.options.name,"generation":i.network,
+            let links = lan::links(i);
+            view["network"] = json!({"attachments":links.map(|l|&l.networks),"publications":links.map(|l|&l.ports),"name":name,"alias":i.options.name,"generation":i.network,
                 "address":address,"attached":address.is_some(),"requested":i.options.publish,
                 "published":address.and(i.options.publish.as_ref()).map(|_|LOCAL)});
             return;

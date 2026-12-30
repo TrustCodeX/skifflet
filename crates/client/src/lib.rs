@@ -9,7 +9,7 @@ use std::{
 };
 
 mod compose;
-pub use compose::{account, compose_bind, Job as ComposeJob, OciProject, Probe};
+pub use compose::{account, compose_bind, Job as ComposeJob, Links, OciProject, Probe};
 mod launch;
 pub use launch::{cpu, valid_name, Launch};
 pub const SOCKET: &str = "/run/skifflet-v0160/api.sock";

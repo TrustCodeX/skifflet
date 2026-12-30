@@ -168,17 +168,42 @@ pub(super) fn service_fields(v: &Value) -> Result<Map<String, Value>> {
             v.get("network_mode").is_none(),
             "network_mode conflicts with networks"
         );
-        let name = match networks {
-            Value::Array(a) if a.len() == 1 => a[0].as_str(),
-            Value::Object(m) if m.len() == 1 => m
-                .iter()
-                .find(|(_, v)| v.is_null() || **v == json!({}))
-                .map(|(k, _)| k.as_str()),
-            _ => None,
+        let mut attached = Map::new();
+        match networks {
+            Value::Array(names) => {
+                for key in names {
+                    let key = key.as_str().context("network name")?;
+                    ensure!(
+                        name_ok(key) && attached.insert(key.into(), Value::Null).is_none(),
+                        "invalid or repeated network"
+                    );
+                }
+            }
+            Value::Object(map) => {
+                for (key, settings) in map {
+                    ensure!(name_ok(key), "invalid network");
+                    let value = if settings.is_null() || *settings == json!({}) {
+                        Value::Null
+                    } else {
+                        let aliases = settings["aliases"].as_array().context("expected aliases")?;
+                        ensure!(
+                            settings == &json!({"aliases":aliases})
+                                && (1..=4).contains(&aliases.len())
+                                && aliases.iter().all(|s| s.as_str().is_some_and(name_ok)),
+                            "invalid aliases"
+                        );
+                        settings.clone()
+                    };
+                    attached.insert(key.clone(), value);
+                }
+            }
+            _ => bail!("expected network list or map"),
         }
-        .filter(|n| name_ok(n))
-        .context("expected one named network")?;
-        out.insert("networks".into(), json!({(name):null}));
+        ensure!(
+            (1..=2).contains(&attached.len()),
+            "expected one or two networks"
+        );
+        out.insert("networks".into(), Value::Object(attached));
     } else if let Some(mode) = v.get("network_mode") {
         ensure!(
             mode == "none",
@@ -308,23 +333,32 @@ pub(super) fn project_fields(
     if let Some(nets) = doc.get("networks") {
         let map = nets
             .as_object()
-            .filter(|m| m.len() == 1)
-            .context("expected one network declaration")?;
-        let (key, definition) = map.iter().next().unwrap();
+            .filter(|m| (1..=2).contains(&m.len()))
+            .context("expected one or two networks")?;
+        let mut normalized = Map::new();
         ensure!(
-            name_ok(key)
-                && (*definition == json!({"internal":true})
-                    || *definition == json!({"internal":true,"driver":"bridge"})),
-            "expected an internal bridge"
+            links.iter().all(|link| link
+                .as_object()
+                .is_some_and(|m| m.keys().all(|n| map.contains_key(n)))),
+            "undeclared network"
         );
-        ensure!(
-            !links.is_empty() && links.iter().all(|m| m.get(key).is_some()),
-            "network not declared or unused"
-        );
-        out.insert("networks".into(),json!({(key):{"name":format!("{name}_{key}"),"ipam":{},"driver":"bridge","internal":true}}));
+        for (key, definition) in map {
+            ensure!(
+                name_ok(key)
+                    && (*definition == json!({"internal":true})
+                        || *definition == json!({"internal":true,"driver":"bridge"})),
+                "expected an internal bridge"
+            );
+            ensure!(links.iter().any(|m| m.get(key).is_some()), "unused network");
+            normalized.insert(
+                key.clone(),
+                json!({"name":format!("{name}_{key}"),"ipam":{},"driver":"bridge","internal":true}),
+            );
+        }
+        out.insert("networks".into(), Value::Object(normalized));
     } else if !links.is_empty() {
         ensure!(
-            links.iter().all(|m| m.get("default").is_some()),
+            links.iter().all(|m| **m == json!({"default":null})),
             "undeclared network"
         );
         out.insert(

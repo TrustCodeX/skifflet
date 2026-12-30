@@ -1,6 +1,7 @@
 """Fixed Linux namespace setup and privilege-separated DNS/HTTP relay."""
 
 import ctypes
+import json
 import os
 import resource
 import select
@@ -268,54 +269,101 @@ def answer(packet, source, records):
     )
 
 
+def no_forwarding():
+    with open("/proc/sys/net/ipv4/ip_forward", encoding="ascii") as status:
+        if status.read().strip() != "0":
+            raise RuntimeError("forwarding enabled")
+
+
+def join_segments(target, bridge, slot, networks):
+    expected = {"lo"}
+    for key in networks:
+        if key not in ("0", "1") or not 2 <= slot <= 7:
+            raise RuntimeError("invalid attachment")
+        peer, nic = f"p{key}s{slot}", f"eth{key}"
+        ip("link", "add", peer, "type", "veth", "peer", "name", nic)
+        try:
+            ip("link", "set", peer, "master", f"br{key}", "up")
+            ip("link", "set", nic, "netns", f"/proc/{os.getpid()}/fd/{target}")
+            os.setns(target, NS)
+            no_forwarding()
+            ip("link", "set", nic, "address", f"02:00:0a:2a:0{key}:0{slot}")
+            ip("addr", "add", f"10.42.{key}.{slot}/24", "dev", nic)
+            ip("link", "set", nic, "up")
+            ip("link", "set", "lo", "up")
+            expected.add(nic)
+            isolated(expected)
+            os.setns(bridge, NS)
+        except Exception:
+            os.setns(bridge, NS)
+            ip("link", "del", peer)
+            raise
+
+
+def visible(source, members):
+    visible_names = {}
+    for client, (segments, _) in members.items():
+        if source not in {f"10.42.{n}.{client}" for n in segments}:
+            continue
+        for slot, (nets, _) in members.items():
+            for key in sorted(segments.keys() & nets.keys()):
+                for label in nets[key]:
+                    visible_names.setdefault(
+                        label.encode("ascii"), f"10.42.{key}.{slot}"
+                    )
+        break
+    return visible_names
+
+
 def resolver(parent):
     os.unshare(NS)
+    no_forwarding()
     inode = os.stat("/proc/self/ns/net").st_ino
-    ip("link", "add", "br0", "type", "bridge", "forward_delay", "0")
-    ip("link", "set", "br0", "address", "02:00:0a:2a:00:01")
-    ip("addr", "add", BRIDGE + "/24", "dev", "br0")
-    ip("link", "set", "br0", "up")
-    isolated({"lo", "br0"})
-    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    udp.bind((BRIDGE, 53))
-    udp.setblocking(False)
+    sockets = []
+    for key in ("0", "1"):
+        bridge, gateway = f"br{key}", f"10.42.{key}.1"
+        ip("link", "add", bridge, "type", "bridge", "forward_delay", "0")
+        ip("link", "set", bridge, "address", f"02:00:0a:2a:0{key}:01")
+        ip("addr", "add", gateway + "/24", "dev", bridge)
+        ip("link", "set", bridge, "up")
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp.bind((gateway, 53))
+        udp.setblocking(False)
+        sockets.append(udp)
+    isolated({"lo", "br0", "br1"})
     drop_privileges()
     print(inode, flush=True)
     members = {}
     while True:
         watches = [fd for _, fds in members.values() for fd in fds]
-        ready = select.select([parent, 0, udp, *watches], [], [])[0]
+        ready = select.select([parent, 0, *sockets, *watches], [], [])[0]
         if parent in ready:
             return
-        for label, (_, fds) in list(members.items()):
+        for slot, (_, fds) in list(members.items()):
             if select.select(fds, [], [], 0)[0]:
                 for fd in fds:
                     os.close(fd)
-                del members[label]
+                del members[slot]
         if 0 in ready:
-            line = sys.stdin.buffer.readline(128)
+            line = sys.stdin.buffer.readline(1024)
             if not line:
                 return
-            label, addr, helper, main_pid = line.split()
-            address = addr.decode("ascii")
-            if (
-                label in members
-                or address not in ROLES
-                or any(a == address for a, _ in members.values())
-            ):
+            slot, helper, main_pid, data = line.split()
+            slot = int(slot)
+            if slot in members or not 2 <= slot <= 7:
                 raise RuntimeError("duplicate endpoint")
             fds = [os.pidfd_open(int(pid)) for pid in (helper, main_pid)]
-            members[label] = (address, fds)
+            members[slot] = (json.loads(data), fds)
             print(inode, flush=True)
-        if udp in ready:
-            try:
-                packet, peer = udp.recvfrom(513)
-                records = {label: a for label, (a, _) in members.items()}
-                response = answer(packet, peer[0], records)
-                if response:
-                    udp.sendto(response, peer)
-            except OSError:
-                continue
+        for udp in sockets:
+            if udp in ready:
+                try:
+                    packet, peer = udp.recvfrom(513)
+                    response = answer(packet, peer[0], visible(peer[0], members))
+                    if response:
+                        udp.sendto(response, peer)
+                except OSError:
+                    continue
 
 
 def forward(listener, destination, watches):
@@ -353,21 +401,27 @@ def application():
         raise RuntimeError("controller gone")
     if sys.argv[2:] == ["resolver"]:
         return resolver(parent)
-    invocation, pid, start, owner, inode, address, port = sys.argv[2:]
+    invocation, pid, start, owner, inode, address, port, published, registration = (
+        sys.argv[2:]
+    )
     workload, target, host = pinned(invocation, pid, start)
     bridge = netfd(owner)
     if os.fstat(bridge).st_ino != int(inode) or int(inode) == host:
         raise RuntimeError("stale bridge")
     watches = [parent, workload, os.pidfd_open(int(owner))]
     os.setns(bridge, NS)
-    attach(target, bridge, ROLES[address])
+    if registration:
+        join_segments(
+            target, bridge, int(address.split(".")[-1]), json.loads(registration)
+        )
     os.close(target)
     os.close(bridge)
     listener = None
     if port != "0":
         listener = socket.socket(fileno=0)
         if (
-            listener.getsockname() != LOCAL
+            listener.getsockname() != ("127.0.0.1", int(published))
+            or not 1024 <= int(published) <= 65535
             or not listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
             or not 1024 <= int(port) <= 65535
         ):
