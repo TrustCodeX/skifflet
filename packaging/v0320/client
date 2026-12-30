@@ -1,0 +1,9 @@
+#!/bin/sh
+# Keep the packaged Docker CLI and its context independent of the caller.
+set -eu
+test "$(id -u)" = 0
+cd /
+exec /usr/bin/setpriv --reuid=65522 --regid=65522 --clear-groups \
+    --no-new-privs --bounding-set=-all /usr/bin/env -i \
+    PATH=/usr/bin:/bin HOME=/nonexistent DOCKER_CONFIG=/etc/skifflet-v0320-client \
+    /opt/skifflet-v0320/docker --context skifflet "$@"
