@@ -206,6 +206,16 @@ impl Mounts {
             .collect();
         json!({"uid":self.uid,"volumes":named,"read_only":self.readonly,"output":self.output.is_some(),"tmpfs":self.tmpfs,"layer":self.work.as_ref().map(|w|&w.id),"input_read_only":self.input.is_some(),"work":self.work.as_ref().map(|w|&w.id)})
     }
+    pub fn inventory(&self) -> Vec<api::inventory::Mount> {
+        self.named
+            .iter()
+            .map(|(target, v)| api::inventory::Mount {
+                name: v.name.clone(),
+                target: target.clone(),
+                writable: !self.readonly.contains(target),
+            })
+            .collect()
+    }
     pub fn writable(&self) -> bool {
         self.work.is_some()
     }

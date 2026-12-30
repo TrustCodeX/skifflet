@@ -1,5 +1,10 @@
 //! Optional read-only controller projection. No client-selected subject or operation.
 use super::*;
+use api::inventory::{Details, Messages, Network, LOGS};
+#[path = "counters.rs"]
+mod counters;
+#[path = "messages.rs"]
+mod messages;
 use api::inventory::{Entry, Snapshot, MAX, SOCKET, UID};
 use std::os::unix::fs::{chown, FileTypeExt, PermissionsExt};
 
@@ -20,7 +25,12 @@ impl Engine {
             .ok()
             .filter(|s| project_name(s))
             .context("invalid inventory project")?;
-        let path = Path::new(SOCKET);
+        Ok(Some((Self::bind_reader(Path::new(SOCKET))?, project)))
+    }
+    pub(crate) fn log_listener(&self) -> Result<UnixListener> {
+        Self::bind_reader(Path::new(LOGS))
+    }
+    fn bind_reader(path: &Path) -> Result<UnixListener> {
         let parent = path
             .parent()
             .context("reader directory")?
@@ -40,7 +50,7 @@ impl Engine {
         listener.set_nonblocking(true)?;
         chown(path, None, Some(UID))?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o660))?;
-        Ok(Some((listener, project)))
+        Ok(listener)
     }
 
     pub(crate) fn serve_inventory(&self, listener: &UnixListener, project: &str) -> Result<()> {
@@ -59,10 +69,27 @@ impl Engine {
             &mut stream,
             &Snapshot {
                 project: project.into(),
+                volumes: self.project_volumes(project)?,
                 entries,
             },
             MAX,
         )
+    }
+
+    fn project_volumes(&self, project: &str) -> Result<Vec<String>> {
+        let mut q = self
+            .db
+            .prepare("SELECT name,id FROM oci_volumes WHERE project=? ORDER BY name LIMIT 17")?;
+        let mut rows = q.query([project])?;
+        let mut result = vec![];
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(0)?;
+            let v = volume::lookup(self, &name)?.context("missing volume")?;
+            ensure!(result.len() < 16 && v.id == row.get::<_, String>(1)?);
+            v.verify()?;
+            result.push(name);
+        }
+        Ok(result)
     }
 
     fn inventory(&self, project: &str) -> Result<Vec<Entry>> {
@@ -73,6 +100,8 @@ impl Engine {
             matches!(group.phase.as_str(), "running" | "stopped"),
             "project in transition"
         );
+        let model = self.model(&group.revision)?;
+        let networks = model["networks"].as_object().context("networks")?;
         let mut entries = Vec::new();
         for m in self.members(&group)? {
             let process = m.intent.process.as_ref().context("process")?;
@@ -81,6 +110,7 @@ impl Engine {
                 recipe.links.ports.is_empty(),
                 "published ports not supported"
             );
+            let mut sample = None;
             let exit = if group.phase == "stopped" {
                 ensure!(m.progress.clean && m.progress.phase == "exited");
                 Some(
@@ -99,9 +129,49 @@ impl Engine {
                         .context("missing process")?,
                 )?;
                 host::live(&m.intent, &child, false)?;
+                sample = counters::read(&m.intent, child["pid"].parse()?).ok();
+                host::live(&m.intent, &child, false)?;
                 None
             };
+            let (config, compressed) = store::summary(&m.intent.profile)?;
+            let mut view = m.progress.view(&m.intent);
+            self.network.inspect(&m.intent, &mut view);
+            let mut attached = vec![];
+            for index in recipe.links.networks.keys() {
+                let (_, net) = networks.iter().nth(*index as usize).context("segment")?;
+                let name = net["name"].as_str().context("network name")?.to_owned();
+                let address = view["network"]["bindings"]
+                    .as_array()
+                    .and_then(|a| a.iter().find(|b| b["segment"] == *index))
+                    .and_then(|b| b["address"].as_str())
+                    .map(str::to_owned);
+                ensure!(address.is_some() || exit.is_some());
+                attached.push(Network {
+                    id: digest(format!("{}:network:{name}", group.generation)),
+                    name,
+                    address,
+                });
+            }
+            let options = &m.intent.options;
             entries.push(Entry {
+                details: Details {
+                    instance: digest(&m.intent.id),
+                    config,
+                    compressed,
+                    uid: recipe.uid,
+                    cpu_millis: options.cpu_millis,
+                    memory: u64::from(options.memory_mib) << 20,
+                    pids: options.pids,
+                    readonly: !m.intent.mounts.as_ref().is_some_and(|x| x.writable()),
+                    mounts: m
+                        .intent
+                        .mounts
+                        .as_ref()
+                        .map(|x| x.inventory())
+                        .unwrap_or_default(),
+                    networks: attached,
+                    sample,
+                },
                 id: digest(format!("skifflet:container:{}", recipe.container)),
                 service: m.name.clone(),
                 image: m.image.clone(),

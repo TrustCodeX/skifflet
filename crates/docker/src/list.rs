@@ -175,12 +175,14 @@ mod tests {
     fn sample(query: &str) -> Value {
         Options::parse(query).unwrap().render(Snapshot {
             project: "inventory".into(),
+            volumes: vec![],
             entries: ["cache", "queue"]
                 .iter()
                 .enumerate()
                 .map(|(i, s)| Entry {
                     id: if i == 0 { "a" } else { "b" }.repeat(64),
                     service: s.to_string(),
+                    details: Default::default(),
                     image: "image".into(),
                     executable: "/server".into(),
                     created: 10,
