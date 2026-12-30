@@ -230,6 +230,31 @@ fn frame(s: &mut impl Write, kind: u8, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+// Docker puts both tags and platform digests in the tag parameter.
+// Reject selector smuggling before passing the reference to native policy.
+fn pull_reference(repo: &str, selector: &str) -> Option<String> {
+    if repo.is_empty() || repo.contains(['@', ':']) || repo.starts_with("localhost/") {
+        return None;
+    }
+    if let Some(pin) = selector.strip_prefix("sha256:") {
+        if pin.len() == 64
+            && pin
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Some(format!("{repo}@{selector}"));
+        }
+    } else if (1..=128).contains(&selector.len())
+        && selector
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| b.is_ascii_alphanumeric() || b == b'_' || (i > 0 && b".-".contains(&b)))
+    {
+        return Some(format!("{repo}:{selector}"));
+    }
+    None
+}
+
 fn pull(s: &mut UnixStream, image: String) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(100);
     let mut poll = None;
@@ -291,13 +316,13 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
         return reject(s, 404);
     };
     if method == "POST" && path == "images/create" {
-        let (Some(repo), Some(digest)) = (args.get("fromImage"), args.get("tag")) else {
+        let (Some(repo), Some(selector)) = (args.get("fromImage"), args.get("tag")) else {
             return reject(s, 400);
         };
-        if args.len() != 2 || !digest.starts_with("sha256:") {
+        let Some(reference) = pull_reference(repo, selector).filter(|_| args.len() == 2) else {
             return reject(s, 400);
-        }
-        return pull(s, format!("{repo}@{digest}"));
+        };
+        return pull(s, reference);
     }
     if method == "POST" && path == "containers/create" {
         if args.keys().any(|k| k != "name") {
@@ -406,6 +431,29 @@ pub(super) fn serve(mut s: UnixStream) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pull_selectors_stay_separate() {
+        let pin = format!("sha256:{}", "a".repeat(64));
+        assert_eq!(
+            pull_reference("example/app", "Rc-1.2").as_deref(),
+            Some("example/app:Rc-1.2")
+        );
+        assert_eq!(
+            pull_reference("alpine", &pin),
+            Some(format!("alpine@{pin}"))
+        );
+        for (r, t) in [
+            ("x", ""),
+            ("x", "sha256:abc"),
+            ("x", "-bad"),
+            ("x", "v@sha256:bad"),
+            ("x:y", "v"),
+            ("localhost/x", "v"),
+            ("x", "../y"),
+        ] {
+            assert!(pull_reference(r, t).is_none());
+        }
+    }
     #[test]
     fn preserve_bytes_and_channels() -> Result<()> {
         let mut out = vec![];
