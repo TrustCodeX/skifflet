@@ -129,7 +129,7 @@ impl Project {
                     json!({"project":self.name,"mode":"review","execution_supported":blocked.is_empty(),
                     "inventory_checked":inventory.is_some(),"admission":"requires controller policy and port reservation",
                     "start_order":order,"shutdown_order":order.iter().rev().collect::<Vec<_>>(),"services":services,
-                    "blocked_services":blocked,"volumes":self.volume_plan()?,"runtime_policy":{"requires_mount_grant":extended,"read_only":read_only,"requires_stateful_grant":stateful,"network":project.network,"max_active":2}}),
+                    "blocked_services":blocked,"volumes":self.volume_plan()?,"runtime_policy":{"requires_mount_grant":extended,"read_only":read_only,"requires_stateful_grant":stateful,"network":project.network,"max_active":6,"max_projects":2}}),
                 );
             }
         }

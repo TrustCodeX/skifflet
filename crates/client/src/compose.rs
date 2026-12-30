@@ -140,7 +140,7 @@ pub struct Job {
     pub writable: bool,
     pub probe: Option<Probe>,
     pub inherit_probe: bool,
-    pub wait_healthy: bool,
+    pub dependencies: BTreeMap<String, String>,
     pub retries: u8,
 }
 pub struct OciProject {
@@ -182,8 +182,8 @@ impl OciProject {
             secrets,
         } = serde_json::from_value(value.clone()).context("invalid OCI Compose fields")?;
         ensure!(
-            key(&name) && (1..=2).contains(&services.len()),
-            "expected a named project with one or two services"
+            key(&name) && (1..=6).contains(&services.len()),
+            "expected a named project with one to six services"
         );
         ensure!(networks.len() == 1, "expected one project network");
         let (net, decl) = networks.into_iter().next().unwrap();
@@ -209,7 +209,7 @@ impl OciProject {
                 .map(|(id, _)| id.clone())
                 .context("missing or cyclic service dependency")?;
             let s = services.remove(&id).unwrap();
-            let mut wait_healthy = false;
+            let mut dependencies = BTreeMap::new();
             for (provider, edge) in s.depends_on {
                 if edge == json!({"condition":"service_healthy","required":true}) {
                     ensure!(
@@ -217,13 +217,15 @@ impl OciProject {
                             .any(|j| j.name == provider && (j.probe.is_some() || j.inherit_probe)),
                         "service_healthy requires a monitored provider"
                     );
-                    wait_healthy = true;
                 } else {
                     ensure!(
-                        edge == json!({"condition":"service_started","required":true}),
+                        edge == json!({"condition":"service_started","required":true})
+                            || edge
+                                == json!({"condition":"service_completed_successfully","required":true}),
                         "unsupported dependency"
                     );
                 }
+                dependencies.insert(provider, edge["condition"].as_str().unwrap().to_owned());
             }
             ensure!(
                 s.networks == json!({(net.clone()):null}),
@@ -378,7 +380,7 @@ impl OciProject {
                 writable: !s.read_only,
                 probe,
                 inherit_probe: s.healthcheck.is_none(),
-                wait_healthy,
+                dependencies,
                 retries,
             });
         }
@@ -425,7 +427,11 @@ mod tests {
         api["restart"] = json!("on-failure:2");
         api["read_only"] = json!(false);
         let m = OciProject::parse(&model).unwrap();
-        assert!(m.stateful() && m.jobs[1].writable && m.jobs[1].wait_healthy);
+        assert!(
+            m.stateful()
+                && m.jobs[1].writable
+                && m.jobs[1].dependencies["store"] == "service_healthy"
+        );
         assert_eq!(m.jobs[0].volume.as_deref(), Some("demo_db"));
         assert_eq!(m.jobs[1].retries, 2);
         for (path, bad) in [
