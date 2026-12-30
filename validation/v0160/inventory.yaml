@@ -1,0 +1,31 @@
+name: warehouse
+services:
+  stock:
+    image: "fixture/inventory@sha256:1bbb6cfc41859bc749c899d02564d2c9d4c8e84b3a8ff3bc37c9d4f5166fb70d"
+    pull_policy: never
+    env_file: [defaults.env, quantities.env]
+    read_only: true
+    networks: [private]
+  report:
+    image: "fixture/inventory@sha256:1bbb6cfc41859bc749c899d02564d2c9d4c8e84b3a8ff3bc37c9d4f5166fb70d"
+    pull_policy: never
+    command: ["report"]
+    user: "65529:65529"
+    environment: {SITE_NAME: "${LABEL}"}
+    env_file: defaults.env
+    depends_on:
+      stock:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD","/skifflet-init","probe-http","8080"]
+      interval: 2s
+      timeout: 1s
+      retries: 3
+      start_period: 1s
+    ports: ["127.0.0.1:18080:8080"]
+    read_only: true
+    networks: [private]
+networks:
+  private:
+    driver: bridge
+    internal: true

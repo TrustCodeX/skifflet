@@ -1,0 +1,55 @@
+name: billing
+services:
+  db:
+    image: "fixture/billing@sha256:5cc075b712ead2d2004e2a970b8f6c94c1598275da46d7c1387aaec9219e0330"
+    pull_policy: never
+    user: "postgres:postgres"
+    entrypoint: ["/bin/sh"]
+    command: ["-ec", "exec /bin/sh /init.sh"]
+    secrets: [password]
+    read_only: true
+    volumes:
+      - database:/data
+    mem_limit: 256m
+    cpus: "1"
+    pids_limit: 64
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+      interval: 1s
+      timeout: 1s
+      retries: 2
+  web:
+    image: "fixture/billing@sha256:5cc075b712ead2d2004e2a970b8f6c94c1598275da46d7c1387aaec9219e0330"
+    pull_policy: never
+    user: "65532:65532"
+    entrypoint: ["/bin/sh"]
+    command: ["-ec", "exec /billing"]
+    environment:
+      SITE_NAME: "${SITE_NAME}"
+    secrets: [pgpass]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/skifflet-init", "probe-http", "8080"]
+      interval: 1s
+      timeout: 1s
+      retries: 2
+    read_only: true
+    ports: ["127.0.0.1:18080:8080"]
+    mem_limit: 96m
+    cpus: "0.5"
+    pids_limit: 16
+    networks: [private]
+networks:
+  private:
+    driver: bridge
+    internal: true
+volumes:
+  database: {}
+secrets:
+  password:
+    external: true
+  pgpass:
+    external: true
