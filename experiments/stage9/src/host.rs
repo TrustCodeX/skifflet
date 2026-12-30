@@ -238,6 +238,9 @@ pub fn live(i: &Intent, child: &Fields, waiting: bool) -> Result<()> {
     ensure!(pid > 1);
     let proc = PathBuf::from(format!("/proc/{pid}"));
     let cg = format!("/skifflet.slice/{}", i.unit());
+    #[cfg(feature = "network")]
+    let unit = crate::manager::snapshot(&i.unit()).or_else(|_| state(i))?;
+    #[cfg(not(feature = "network"))]
     let unit = state(i)?;
     let stat = fs::read_to_string(proc.join("stat"))?;
     let parts: Vec<_> = stat

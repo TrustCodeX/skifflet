@@ -17,6 +17,7 @@ stage8 = []
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("alpha", "catalog", "arm64-guest"))'] }
 
 [dependencies]
+dbus = { version = "0.9.12", features = ["vendored"] }
 skifflet-client = { path = "../client" }
 anyhow.workspace = true
 serde.workspace = true

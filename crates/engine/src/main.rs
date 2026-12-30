@@ -6,6 +6,7 @@ mod engine;
 #[path = "../../../experiments/stage9/src/host.rs"]
 mod host;
 mod hub;
+mod manager;
 mod lan;
 #[path = "../../../experiments/stage1/src/main.rs"]
 mod launcher;
