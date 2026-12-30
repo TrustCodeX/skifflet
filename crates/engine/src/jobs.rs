@@ -3,26 +3,62 @@ use super::*;
 use api::jobs::{Action, Request, MAX, SOCKET, UID};
 use std::sync::mpsc::{sync_channel, Receiver};
 
-const ENABLE: &str = "/run/skifflet-v0250/execution-enabled";
+const ENABLE: &str = "/run/skifflet-v0260/execution-enabled";
 const SQL: &str = "
 CREATE TABLE IF NOT EXISTS standalone(
- id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,
+ id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,revision TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,
  invocation TEXT UNIQUE REFERENCES attempts(id),retired INTEGER NOT NULL DEFAULT 0);
 CREATE UNIQUE INDEX IF NOT EXISTS standalone_name ON standalone(name) WHERE retired=0;";
 
 pub(crate) struct Jobs {
-    image: String,
+    scope: Scope,
     inbox: Receiver<(Instant, UnixStream, Request)>,
 }
 struct Job {
     id: String,
     name: String,
     image: String,
+    revision: String,
     argv: Vec<String>,
     created: u64,
     invocation: Option<String>,
 }
 
+// A wildcard enables the public profile, never a repository policy override.
+enum Scope {
+    Fixed(String),
+    Public,
+}
+impl Scope {
+    fn source(&self, policy: &hub::Policy, input: &str) -> Option<String> {
+        let source = policy.canonical(input).ok()?;
+        match self {
+            Self::Fixed(pin) if pin != &source => None,
+            _ => Some(source),
+        }
+    }
+    fn permits(&self, policy: &hub::Policy, argv: &[String]) -> bool {
+        match self {
+            Self::Fixed(_) => allowed(argv),
+            Self::Public => {
+                !argv.is_empty()
+                    && policy.permits(&argv.iter().map(String::as_str).collect::<Vec<_>>())
+            }
+        }
+    }
+    fn approved(&self, marker: &str, job: &Job) -> bool {
+        match self {
+            Self::Fixed(pin) => {
+                marker.is_empty()
+                    && pin == &job.image
+                    && pin.ends_with(&format!("@{}", job.revision))
+            }
+            Self::Public => marker
+                .lines()
+                .any(|s| s.split_once(' ') == Some((job.image.as_str(), job.revision.as_str()))),
+        }
+    }
+}
 fn allowed(argv: &[String]) -> bool {
     matches!(
         argv.iter()
@@ -39,19 +75,31 @@ fn valid(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
 }
-fn enabled() -> Result<bool> {
+fn activation() -> Result<Option<String>> {
     match fs::symlink_metadata(ENABLE) {
         Ok(m) => {
-            ensure!(m.is_file() && m.uid() == 0 && m.mode() & 0o7777 == 0o400 && m.len() == 0);
-            Ok(true)
+            ensure!(
+                m.is_file()
+                    && m.uid() == 0
+                    && m.mode() & 0o7777 == 0o400
+                    && m.nlink() == 1
+                    && m.len() <= 4096
+            );
+            Ok(Some(fs::read_to_string(ENABLE)?))
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
     }
 }
 fn intent(job: &Job) -> Result<Intent> {
-    ensure!(allowed(&job.argv));
-    let key = store::resolve(&job.image).context("missing image")?;
+    let key = hub::by_source(&job.image)
+        .context("missing image")?
+        .key
+        .as_str();
+    ensure!(
+        profile::revision(key)? == job.revision,
+        "image revision changed"
+    );
     let mut i = Intent::new(&format!("job-{}", &job.id[..24]), key, None)?;
     i.options.cpu_millis = 1000;
     i.options.validate()?;
@@ -66,10 +114,16 @@ impl Engine {
             return Ok(None);
         };
         let policy = hub::policy().context("job policy")?;
-        let image = policy.canonical(image.to_str().context("image")?)?;
+        let scope = match image.to_str().context("image")? {
+            "*" => Scope::Public,
+            raw => {
+                let pin = policy.canonical(raw)?;
+                ensure!(pin.contains("@sha256:"));
+                Scope::Fixed(pin)
+            }
+        };
         ensure!(
-            image.contains("@sha256:")
-                && hub::current()
+            hub::current()
                 && policy.allow_commands
                 && !policy.allow_private_network
                 && !policy.allow_terminal
@@ -93,10 +147,10 @@ impl Engine {
                     }
                 }
             })?;
-        Ok(Some(Jobs { image, inbox }))
+        Ok(Some(Jobs { scope, inbox }))
     }
-    fn jobs(&self, scope: &str) -> Result<Vec<Job>> {
-        let mut stmt=self.db.prepare("SELECT id,name,image,argv,invocation,created FROM standalone WHERE retired=0 ORDER BY rowid LIMIT 3")?;
+    fn jobs(&self, scope: &Scope, policy: &hub::Policy) -> Result<Vec<Job>> {
+        let mut stmt=self.db.prepare("SELECT id,name,image,argv,invocation,created,revision FROM standalone WHERE retired=0 ORDER BY rowid LIMIT 3")?;
         let mut rows = stmt.query([])?;
         let mut jobs = vec![];
         while let Some(row) = rows.next()? {
@@ -107,13 +161,14 @@ impl Engine {
                 argv: serde_json::from_str(&row.get::<_, String>(3)?)?,
                 invocation: row.get(4)?,
                 created: row.get(5)?,
+                revision: row.get(6)?,
             };
             ensure!(
-                j.image == scope
+                scope.source(policy, &j.image).as_ref() == Some(&j.image)
                     && j.id.len() == 64
                     && j.id.bytes().all(|b| b.is_ascii_hexdigit())
                     && valid(&j.name)
-                    && allowed(&j.argv)
+                    && scope.permits(policy, &j.argv)
             );
             jobs.push(j);
         }
@@ -122,13 +177,10 @@ impl Engine {
     }
 
     fn job_view(&self, j: &Job, output: bool) -> Result<Value> {
-        let mut view = json!({"status":200,"id":j.id,"name":j.name,"image":j.image,"argv":j.argv,"state":"created","created":j.created});
+        let mut view = json!({"status":200,"id":j.id,"name":j.name,"image":j.image,"revision":j.revision,"argv":j.argv,"state":"created","created":j.created});
         if let Some(id) = &j.invocation {
             let (i, p) = self.load(id)?.context("missing attempt")?;
-            ensure!(
-                i.workload == format!("job-{}", &j.id[..24])
-                    && j.image.ends_with(&format!("@{}", i.revision))
-            );
+            ensure!(i.workload == format!("job-{}", &j.id[..24]) && j.revision == i.revision);
             ensure!(!matches!(
                 p.phase.as_str(),
                 "unknown" | "quarantine" | "interrupted"
@@ -189,25 +241,27 @@ impl Jobs {
 
     fn apply(&self, e: &Engine, pulls: &mut store::Pulls, req: Request) -> Result<Value> {
         ensure!(hub::current());
-        let granted = |image: &str| {
-            hub::policy().and_then(|p| p.canonical(image).ok()).as_ref() == Some(&self.image)
-        };
-        let jobs = e.jobs(&self.image)?;
+        let policy = hub::policy().context("missing policy")?;
+        let jobs = e.jobs(&self.scope, policy)?;
+        let activation = activation()?;
+        if activation.is_some() && pulls.busy() {
+            return Ok(json!({"status":409}));
+        }
         let denied = json!({"status":403});
         let conflict = json!({"status":409});
         match req {
             Request::Pull { image, poll } => {
-                if enabled()? || !jobs.is_empty() || !granted(&image) {
+                let Some(source) = self.scope.source(policy, &image) else {
+                    return Ok(denied);
+                };
+                if activation.is_some() || !jobs.is_empty() {
                     return Ok(denied);
                 }
-                let result = pulls.request(&self.image, poll.as_deref())?;
+                let result = pulls.request(&source, poll.as_deref())?;
                 Ok(match result["outcome"].as_str() {
-                    Some("ok")
-                        if self.image.ends_with(&format!(
-                            "@{}",
-                            result["digest"].as_str().context("digest")?
-                        )) =>
-                    {
+                    Some("ok") => {
+                        let entry = hub::by_source(&source).context("missing publication")?;
+                        ensure!(result["digest"] == profile::revision(&entry.key)?);
                         json!({"status":200,"digest":result["digest"]})
                     }
                     Some("pending") => json!({"status":202,"poll":result["pull"]}),
@@ -216,12 +270,18 @@ impl Jobs {
                 })
             }
             Request::Create { image, name, argv } => {
-                if !enabled()? || !granted(&image) || !allowed(&argv) {
+                let Some(source) = self.scope.source(policy, &image) else {
+                    return Ok(denied);
+                };
+                let Some(marker) = activation else {
+                    return Ok(denied);
+                };
+                if !self.scope.permits(policy, &argv) {
                     return Ok(denied);
                 }
-                if store::resolve(&self.image).is_none() {
+                let Some(entry) = hub::by_source(&source) else {
                     return Ok(json!({"status":404}));
-                }
+                };
                 let id = digest(uuid()?);
                 let name = name.unwrap_or_else(|| format!("job-{}", &id[..12]));
                 if !valid(&name) {
@@ -233,7 +293,8 @@ impl Jobs {
                 let job = Job {
                     id,
                     name,
-                    image: self.image.clone(),
+                    image: source,
+                    revision: profile::revision(&entry.key)?,
                     argv,
                     invocation: None,
                     created: std::time::SystemTime::now()
@@ -241,13 +302,17 @@ impl Jobs {
                         .as_secs(),
                 };
                 // Verify the same root, process and limits now and again on start.
+                if !self.scope.approved(&marker, &job) {
+                    return Ok(denied);
+                }
                 intent(&job)?;
                 e.db.execute(
-                    "INSERT INTO standalone(id,name,image,argv,created) VALUES(?,?,?,?,?)",
+                    "INSERT INTO standalone(id,name,image,revision,argv,created) VALUES(?,?,?,?,?,?)",
                     params![
                         job.id,
                         job.name,
                         job.image,
+                        job.revision,
                         serde_json::to_string(&job.argv)?,
                         job.created
                     ],
@@ -291,7 +356,10 @@ impl Jobs {
                         Ok(json!({"status":204}))
                     }
                     Action::Start => {
-                        if !enabled()? {
+                        if !activation
+                            .as_ref()
+                            .is_some_and(|m| self.scope.approved(m, j))
+                        {
                             return Ok(denied);
                         }
                         if j.invocation.is_some() || e.active()?.len() >= profile::capacity() {
@@ -327,6 +395,37 @@ impl Jobs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn public_requires_policy_and_exact_review() {
+        let mut p:hub::Policy=serde_json::from_str(r#"{"repositories":["*"],"require_digest":false,"allow_defaults":false,"allow_commands":true,"allow_terminal":false}"#).unwrap();
+        let scope = Scope::Public;
+        assert_eq!(
+            scope.source(&p, "docker.io/example/tool:1").as_deref(),
+            Some("example/tool:1")
+        );
+        assert!(scope.source(&p, "example.org/tool:1").is_none());
+        let job = Job {
+            id: String::new(),
+            name: String::new(),
+            image: "library/alpine:3.22".into(),
+            revision: format!("sha256:{}", "a".repeat(64)),
+            argv: vec!["sh".into(), "-c".into(), "echo custom".into()],
+            invocation: None,
+            created: 0,
+        };
+        let marker = format!("{} {}\n", job.image, job.revision);
+        assert!(scope.approved(&marker, &job));
+        assert!(!scope.approved("", &job));
+        assert!(!scope.approved(&marker.replace("alpine", "other"), &job));
+        assert!(!scope.approved(&marker.replace("aaaa", "bbbb"), &job));
+        assert!(scope.permits(&p, &job.argv));
+        assert!(!scope.permits(&p, &[]));
+        assert!(!scope.permits(&p, &["echo".into(), "a\nb".into()]));
+        assert!(!scope.permits(&p, &["x".repeat(257)]));
+        assert!(!Scope::Fixed(job.image.clone()).permits(&p, &job.argv));
+        p.allow_commands = false;
+        assert!(!scope.permits(&p, &job.argv));
+    }
     #[test]
     fn literal_commands_and_names() {
         assert!(allowed(&["echo".into(), "skifflet".into()]));

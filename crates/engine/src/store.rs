@@ -5,8 +5,8 @@ use std::os::unix::fs::{lchown, PermissionsExt};
 use std::process::{Child, Command, Stdio};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v0250/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v0250/blobs";
+const WORKER: &str = "/opt/skifflet-v0260/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v0260/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
     if let Some(e) = hub::by_key(name) {
@@ -419,6 +419,10 @@ impl Pulls {
         Ok(Self::default())
     }
 
+    pub fn busy(&self) -> bool {
+        self.jobs.values().any(|j| j.child.is_some())
+    }
+
     pub fn tick(&mut self) {
         for (name, job) in &mut self.jobs {
             let Some(child) = job.child.as_mut() else {
@@ -556,7 +560,7 @@ impl Pulls {
         {
             return Ok(json!({"outcome":"unavailable","reason":"offline controller"}));
         }
-        if self.jobs.values().any(|j| j.child.is_some()) {
+        if self.busy() {
             return Ok(json!({"outcome":"conflict","reason":"image worker busy"}));
         }
         let present = match hub::by_source(source) {

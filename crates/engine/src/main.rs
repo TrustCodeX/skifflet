@@ -36,9 +36,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v0250/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v0250";
-const CONTROLLER: &str = "/system.slice/skifflet-v0250.service";
+const BIN: &str = "/opt/skifflet-v0260/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v0260";
+const CONTROLLER: &str = "/system.slice/skifflet-v0260.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 // Only the explicitly instrumented guest build checks root-owned, one-shot
