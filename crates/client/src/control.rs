@@ -1,7 +1,7 @@
 //! Dedicated principal and protocol. No native operator commands or caller-supplied project.
 use serde::{Deserialize, Serialize};
 pub const UID: u32 = 65525;
-pub const SOCKET: &str = "/run/skifflet-v0240-control/lifecycle.sock";
+pub const SOCKET: &str = "/run/skifflet-v0250-control/lifecycle.sock";
 pub const MAX: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
