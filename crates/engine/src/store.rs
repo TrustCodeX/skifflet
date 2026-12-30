@@ -629,6 +629,9 @@ impl Pulls {
         if env::var_os("SKIFFLET_OFFLINE").as_deref() == Some(std::ffi::OsStr::new("1")) {
             cmd.args(["--offline", OFFLINE]);
         }
+        if env::var_os("SKIFFLET_JOB_IMAGE").is_some() {
+            cmd.env("SKIFFLET_READONLY_ALIASES", "1");
+        }
         let child = cmd.spawn().inspect_err(|_| {
             let _ = fs::remove_dir(&stage);
         })?;

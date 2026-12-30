@@ -6,7 +6,7 @@ use std::sync::mpsc::{sync_channel, Receiver};
 const ENABLE: &str = "/run/skifflet-v0250/execution-enabled";
 const SQL: &str = "
 CREATE TABLE IF NOT EXISTS standalone(
- id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,argv TEXT NOT NULL,
+ id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,
  invocation TEXT UNIQUE REFERENCES attempts(id),retired INTEGER NOT NULL DEFAULT 0);
 CREATE UNIQUE INDEX IF NOT EXISTS standalone_name ON standalone(name) WHERE retired=0;";
 
@@ -19,6 +19,7 @@ struct Job {
     name: String,
     image: String,
     argv: Vec<String>,
+    created: u64,
     invocation: Option<String>,
 }
 
@@ -95,7 +96,7 @@ impl Engine {
         Ok(Some(Jobs { image, inbox }))
     }
     fn jobs(&self, scope: &str) -> Result<Vec<Job>> {
-        let mut stmt=self.db.prepare("SELECT id,name,image,argv,invocation FROM standalone WHERE retired=0 ORDER BY rowid LIMIT 3")?;
+        let mut stmt=self.db.prepare("SELECT id,name,image,argv,invocation,created FROM standalone WHERE retired=0 ORDER BY rowid LIMIT 3")?;
         let mut rows = stmt.query([])?;
         let mut jobs = vec![];
         while let Some(row) = rows.next()? {
@@ -105,6 +106,7 @@ impl Engine {
                 image: row.get(2)?,
                 argv: serde_json::from_str(&row.get::<_, String>(3)?)?,
                 invocation: row.get(4)?,
+                created: row.get(5)?,
             };
             ensure!(
                 j.image == scope
@@ -120,7 +122,7 @@ impl Engine {
     }
 
     fn job_view(&self, j: &Job, output: bool) -> Result<Value> {
-        let mut view = json!({"status":200,"id":j.id,"name":j.name,"image":j.image,"argv":j.argv,"state":"created"});
+        let mut view = json!({"status":200,"id":j.id,"name":j.name,"image":j.image,"argv":j.argv,"state":"created","created":j.created});
         if let Some(id) = &j.invocation {
             let (i, p) = self.load(id)?.context("missing attempt")?;
             ensure!(
@@ -234,16 +236,20 @@ impl Jobs {
                     image: self.image.clone(),
                     argv,
                     invocation: None,
+                    created: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_secs(),
                 };
                 // Verify the same root, process and limits now and again on start.
                 intent(&job)?;
                 e.db.execute(
-                    "INSERT INTO standalone(id,name,image,argv) VALUES(?,?,?,?)",
+                    "INSERT INTO standalone(id,name,image,argv,created) VALUES(?,?,?,?,?)",
                     params![
                         job.id,
                         job.name,
                         job.image,
-                        serde_json::to_string(&job.argv)?
+                        serde_json::to_string(&job.argv)?,
+                        job.created
                     ],
                 )?;
                 Ok(json!({"status":201,"id":job.id}))

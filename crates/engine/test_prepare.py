@@ -35,6 +35,16 @@ class Preparation(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.apply_layer({}, archive("file"), 10)
 
+        p.apply_layer(
+            entries, archive("file"), 10, final_aliases=True, application=True
+        )
+        self.assertTrue(entries[PurePosixPath("alias")][0].issym())
+        for bad in ("../file", "missing", "/file"):
+            with self.assertRaises(ValueError):
+                p.apply_layer(
+                    {}, archive(bad), 10, final_aliases=True, application=True
+                )
+
     def test_application_links_are_charged_as_copies(self):
         data = io.BytesIO()
         with tarfile.open(fileobj=data, mode="w") as tar:
