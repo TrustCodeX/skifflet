@@ -97,6 +97,8 @@ starts the original-client suite with Docker container listings.
 [project observations](../../validation/v0230/README.md) through the same client.
 [ADR 0062](0062-docker-container-lifecycle.md) introduces a distinct
 [control grant](../../validation/v0240/README.md) for individual members.
+[ADR 0063](0063-docker-pull-create-run.md) adds the
+[standalone pull, create and run trial](../../validation/v0250/README.md).
 
 ## Product architecture after the limited alpha
 

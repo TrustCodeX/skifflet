@@ -54,5 +54,8 @@ unexpected execution, duplicate launches or elevated access.
 
 ## Outcome
 
-Proposed for the v0.25 Linux preview. No release or general Compose
+The [v0.25 Linux trial](../../validation/v0250/README.md) reports the
+exact client profile, image, grants and observed results. The read-only
+standalone importer represents verified final-layer aliases as relative
+links. The ordinary application importer keeps its copy accounting. No release or general Compose
 client qualification follows from this experiment.
