@@ -129,8 +129,21 @@ fn unique(raw: &[u8], v: &Value) -> bool {
     keys(v) == count
 }
 
-fn bindings() -> Value {
-    json!({"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]})
+fn parse_port(value: &str) -> Result<u16> {
+    let port = value.parse::<u16>()?;
+    ensure!(port >= 1024 && value == port.to_string());
+    Ok(port)
+}
+
+fn bindings(ports: &[api::jobs::Port]) -> (Value, Value) {
+    let mut bindings = json!({});
+    let mut exposed = json!({});
+    for p in ports {
+        let key = format!("{}/tcp", p.target);
+        bindings[&key] = json!([{"HostIp":"127.0.0.1","HostPort":p.host.to_string()}]);
+        exposed[key] = json!({});
+    }
+    (bindings, exposed)
 }
 
 fn run_resources(v: &Value, defaults: &mut Value) -> Result<Resources> {
@@ -146,32 +159,45 @@ fn run_resources(v: &Value, defaults: &mut Value) -> Result<Resources> {
     }
     let binds = &v["HostConfig"]["Binds"];
     if !binds.is_null() {
-        let [spec]: [String; 1] = serde_json::from_value(binds.clone())?;
-        let (name, target) = spec.split_once(':').context("named volume required")?;
-        ensure!(
-            (1..=63).contains(&name.len())
-                && name.as_bytes()[0].is_ascii_alphanumeric()
-                && name
-                    .bytes()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"-_".contains(&c))
-                && matches!(target, "/data" | "/data:rw" | "/data:ro")
-        );
-        resources.volumes.push(Mount {
-            target: "/data".into(),
-            name: name.into(),
-            readonly: target == "/data:ro",
-        });
+        let specs: Vec<String> = serde_json::from_value(binds.clone())?;
+        ensure!((1..=2).contains(&specs.len()));
+        for spec in specs {
+            let (name, path) = spec.split_once(':').context("named volume required")?;
+            let (target, mode) = path.split_once(':').unwrap_or((path, "rw"));
+            ensure!(
+                (1..=63).contains(&name.len())
+                    && name.as_bytes()[0].is_ascii_alphanumeric()
+                    && name.bytes().all(|c| c.is_ascii_lowercase()
+                        || c.is_ascii_digit()
+                        || b"-_".contains(&c))
+                    && matches!(target, "/data" | "/assets")
+                    && matches!(mode, "rw" | "ro")
+            );
+            resources.volumes.push(Mount {
+                name: name.into(),
+                target: target.into(),
+                readonly: mode == "ro",
+            });
+        }
         defaults["HostConfig"]["Binds"] = binds.clone();
     }
-    if v["HostConfig"]["PortBindings"] == bindings() {
-        ensure!(v["HostConfig"]["NetworkMode"] == "default");
-        defaults["HostConfig"]["PortBindings"] = bindings();
-        defaults["ExposedPorts"] = json!({"8080/tcp":{}});
-        resources.ports.push(api::jobs::Port {
-            host: 18080,
-            target: 8080,
-        });
+    let map = v["HostConfig"]["PortBindings"]
+        .as_object()
+        .context("ports")?;
+    if !map.is_empty() {
+        ensure!(map.len() <= 2 && v["HostConfig"]["NetworkMode"] == "default");
+        for (key, items) in map {
+            let target = parse_port(key.strip_suffix("/tcp").context("TCP only")?)?;
+            let host = parse_port(items[0]["HostPort"].as_str().context("explicit port")?)?;
+            resources.ports.push(api::jobs::Port { host, target });
+        }
+        // Rebuild the entire allowed shape. The final equality check excludes
+        // extra addresses, wildcard bindings, unknown keys and missing exposures.
+        let (published, exposed) = bindings(&resources.ports);
+        defaults["HostConfig"]["PortBindings"] = published;
+        defaults["ExposedPorts"] = exposed;
     }
+    ensure!(resources.distinct());
     Ok(resources)
 }
 
@@ -212,7 +238,8 @@ fn create(body: &[u8], name: Option<String>) -> Result<Request> {
         defaults["HostConfig"]["NetworkMode"] = json!("none");
         defaults["NetworkingConfig"] = json!({"EndpointsConfig":{}});
     }
-    let resources = run_resources(&v, &mut defaults)?;
+    let mut resources = run_resources(&v, &mut defaults)?;
+    resources.detached = attached == false;
     ensure!(v == defaults && (terminal.is_none() || resources == Resources::default()));
     Ok(Request::Create {
         image,
@@ -307,6 +334,7 @@ fn reply(s: &mut UnixStream, status: u16, data: Value) -> Result<()> {
         200 => ("OK", ""),
         201 => ("Created", ""),
         204 => ("No Content", ""),
+        304 => ("Not Modified", ""),
         400 => ("Bad Request", "unsupported options or malformed request"),
         403 => ("Forbidden", "outside standalone grant"),
         404 => ("Not Found", "unknown image, object or route"),
@@ -316,7 +344,7 @@ fn reply(s: &mut UnixStream, status: u16, data: Value) -> Result<()> {
             "unconfirmed operation, inspect state before retrying",
         ),
     };
-    let body = if status == 204 || (status == 200 && data.is_null()) {
+    let body = if matches!(status, 204 | 304) || (status == 200 && data.is_null()) {
         String::new()
     } else if status >= 400 {
         json!({"message":reason}).to_string()
@@ -325,7 +353,7 @@ fn reply(s: &mut UnixStream, status: u16, data: Value) -> Result<()> {
     } else {
         data.to_string() + "\n"
     };
-    let length = if status == 204 {
+    let length = if matches!(status, 204 | 304) {
         String::new()
     } else {
         format!("Content-Length: {}\r\n", body.len())
@@ -348,6 +376,57 @@ fn poll(id: &str, action: Action, ready: impl Fn(&Value) -> bool) -> Result<Valu
         std::thread::sleep(Duration::from_millis(100));
     }
     anyhow::bail!("job timeout")
+}
+
+// Waiting for an already running service has no batch deadline. Keep
+// worker capacity for stop and release disconnected client slots promptly.
+fn wait_for_exit(s: &mut UnixStream, id: &str, committed: &mut bool) -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static WAITERS: AtomicUsize = AtomicUsize::new(0);
+    struct Slot;
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            WAITERS.fetch_sub(1, Ordering::Release);
+        }
+    }
+    if WAITERS
+        .try_update(Ordering::Acquire, Ordering::Relaxed, |n| {
+            (n < 4).then_some(n + 1)
+        })
+        .is_err()
+    {
+        return reply(s, 503, Value::Null);
+    }
+    let _slot = Slot;
+    *committed = true;
+    s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n")?;
+    let deadline = Instant::now() + Duration::from_secs(75);
+    s.set_read_timeout(Some(Duration::from_millis(200)))?;
+    loop {
+        let v = member(id, Action::Inspect)?;
+        ensure!(status(&v) == 200);
+        if v["clean"] == true && v["code"].is_i64() {
+            writeln!(s, "{}", json!({"StatusCode":v["code"]}))?;
+            return Ok(());
+        }
+        ensure!(
+            Instant::now() < deadline
+                || (v["resources"]["detached"] == true && v["state"] != "created"),
+            "wait timeout"
+        );
+        // This endpoint accepts exactly one request per connection.
+        match s.read(&mut [0u8; 1]) {
+            Ok(_) => return Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
+                ) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 fn frame(s: &mut impl Write, kind: u8, bytes: &[u8]) -> Result<()> {
@@ -423,33 +502,28 @@ fn exec_body(body: &[u8], start: bool) -> Result<[u16; 2]> {
     Ok(size)
 }
 
-fn published(v: &Value) -> bool {
-    v["resources"]["ports"]
-        .as_array()
-        .is_some_and(|a| !a.is_empty())
-        && v["state"] == "running"
-}
 fn ports(v: &Value) -> Value {
-    if published(v) {
-        json!([{"IP":"127.0.0.1","PrivatePort":8080,"PublicPort":18080,"Type":"tcp"}])
-    } else {
-        json!([])
+    let mut rows = vec![];
+    if v["state"] == "running" {
+        for p in v["resources"]["ports"].as_array().into_iter().flatten() {
+            rows.push(json!({"IP":"127.0.0.1","PrivatePort":p["target"],"PublicPort":p["host"],"Type":"tcp"}));
+        }
     }
+    json!(rows)
 }
 fn inspect(v: &Value) -> Value {
     let r = &v["resources"];
-    let volume = &r["volumes"][0];
-    let mounts = if volume.is_null() {
-        json!([])
-    } else {
-        json!([{"Type":"volume","Name":volume["name"],"Destination":"/data","Driver":"local","RW":volume["readonly"]==false}])
-    };
-    let requested = r["ports"].as_array().is_some_and(|a| !a.is_empty());
+    let mounts=r["volumes"].as_array().into_iter().flatten().map(|m|
+        json!({"Type":"volume","Name":m["name"],"Destination":m["target"],"Driver":"local","RW":m["readonly"]==false})).collect::<Vec<_>>();
+    let ports: Vec<api::jobs::Port> =
+        serde_json::from_value(r["ports"].clone()).unwrap_or_default();
+    let requested = !ports.is_empty();
+    let (published, exposed) = bindings(&ports);
     json!({"Id":v["id"],"Created":v["created"].as_u64().map(|t|resources::timestamp(t.saturating_mul(1000000000))),"Name":format!("/{}",v["name"].as_str().unwrap_or_default()),
         "Mounts":mounts,
-        "NetworkSettings":{"Ports":if published(v) {bindings()} else {json!({})}},
-        "Config":{"Env":r["env"],"ExposedPorts":if requested{json!({"8080/tcp":{}})}else{json!({})},"Image":v["image"],"Cmd":v["argv"],"Tty":v["tty"],"User":"65532:65532"},
-        "HostConfig":{"ReadonlyRootfs":true,"NetworkMode":if requested {"private"}else{"none"},"PortBindings":if requested{bindings()}else{json!({})},"Memory":67108864,"PidsLimit":32,"NanoCpus":1000000000},
+        "NetworkSettings":{"Ports":if v["state"]=="running" {published.clone()} else {json!({})}},
+        "Config":{"Env":r["env"],"ExposedPorts":exposed,"Image":v["image"],"Cmd":v["argv"],"Tty":v["tty"],"User":"65532:65532"},
+        "HostConfig":{"ReadonlyRootfs":true,"NetworkMode":if requested {"private"}else{"none"},"PortBindings":published,"Memory":67108864,"PidsLimit":32,"NanoCpus":1000000000},
         "State":{"Status":v["state"],"Running":v["state"]=="running","ExitCode":v["code"]}})
 }
 
@@ -564,6 +638,16 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
             reply(s, status(&result), json!({"Id":result["id"]}))
         }
         ("POST", "resize") => resize(s, target, &args),
+        ("POST", "stop") if args.is_empty() => {
+            let r = member(target, Action::Stop)?;
+            if status(&r) != 202 {
+                return reject(s, status(&r));
+            }
+            poll(r["id"].as_str().context("id")?, Action::Inspect, |v| {
+                v["state"] == "exited" && v["clean"] == true
+            })?;
+            reject(s, 204)
+        }
         ("POST", "start") if args.is_empty() => {
             let r = member(target, Action::Start)?;
             if status(&r) != 202 {
@@ -611,20 +695,17 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
             if attach && args.contains_key("stdin") {
                 return reject(s, 400);
             }
+            if !attach {
+                return wait_for_exit(s, id, committed);
+            }
             *committed = true;
-            if attach {
+            {
                 s.write_all(b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\n\r\n")?;
                 let mut result = poll(id, Action::Output, |v| v["stdout"].is_array())?;
                 for (kind, field) in [(1, "stdout"), (2, "stderr")] {
                     let bytes: Vec<u8> = serde_json::from_value(result[field].take())?;
                     frame(s, kind, &bytes)?;
                 }
-            } else {
-                s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n")?;
-                let result = poll(id, Action::Inspect, |v| {
-                    v["clean"] == true && v["code"].is_i64()
-                })?;
-                writeln!(s, "{}", json!({"StatusCode":result["code"]}))?;
             }
             Ok(())
         }
@@ -768,7 +849,8 @@ mod tests {
         v["AttachStderr"] = json!(false);
         v["Env"] = json!(["MESSAGE=a=b"]);
         v["HostConfig"]["Binds"] = json!(["demo-data:/data:ro"]);
-        v["HostConfig"]["PortBindings"] = bindings();
+        v["HostConfig"]["PortBindings"] =
+            json!({"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]});
         v["ExposedPorts"] = json!({"8080/tcp":{}});
         let parse = |x: &Value| create(x.to_string().as_bytes(), None);
         let Request::Create { resources: r, .. } = parse(&v)? else {
@@ -780,7 +862,10 @@ mod tests {
         assert_eq!(inspect(&state)["Mounts"][0]["RW"], false);
         assert_eq!(inspect(&state)["NetworkSettings"]["Ports"], json!({}));
         state["state"] = json!("running");
-        assert_eq!(inspect(&state)["NetworkSettings"]["Ports"], bindings());
+        assert_eq!(
+            inspect(&state)["NetworkSettings"]["Ports"],
+            v["HostConfig"]["PortBindings"]
+        );
         for (path, bad) in [
             ("/HostConfig/Binds", json!(["/tmp:/data"])),
             ("/HostConfig/Binds", json!(["vol:/data", "other:/data"])),
@@ -800,6 +885,51 @@ mod tests {
             let mut changed = v.clone();
             *changed.pointer_mut(path).unwrap() = bad;
             assert!(parse(&changed).is_err(), "{path}");
+        }
+        Ok(())
+    }
+    #[test]
+    fn two_mappings_round_trip_and_collisions_fail_closed() -> Result<()> {
+        let mut v: Value = serde_json::from_str(include_str!("create-defaults.json"))?;
+        v["Image"] = json!("busybox");
+        v["Cmd"] = json!(["httpd", "-f"]);
+        v["AttachStdout"] = json!(false);
+        v["AttachStderr"] = json!(false);
+        v["Env"] = json!(["MESSAGE=one", "ASSET=two"]);
+        v["HostConfig"]["Binds"] = json!(["demo-assets:/assets:ro", "demo-data:/data:rw"]);
+        v["HostConfig"]["PortBindings"] = json!({"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18081"}],"8081/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]});
+        v["ExposedPorts"] = json!({"8080/tcp":{},"8081/tcp":{}});
+        let parse = |x: &Value| create(x.to_string().as_bytes(), None);
+        let Request::Create { resources: r, .. } = parse(&v)? else {
+            panic!()
+        };
+        assert!(r.detached && r.volumes[0].readonly && !r.volumes[1].readonly);
+        let state = json!({"state":"running","resources":r});
+        assert_eq!(
+            inspect(&state)["NetworkSettings"]["Ports"],
+            v["HostConfig"]["PortBindings"]
+        );
+        assert_eq!(ports(&state).as_array().unwrap().len(), 2);
+        for (path, bad) in [
+            (
+                "/HostConfig/PortBindings/8081~1tcp/0/HostPort",
+                json!("18081"),
+            ),
+            (
+                "/HostConfig/PortBindings/8080~1tcp/0/HostPort",
+                json!("018080"),
+            ),
+            (
+                "/HostConfig/PortBindings/8080~1tcp",
+                json!([{"HostIp":"127.0.0.1","HostPort":"18081"},{}]),
+            ),
+            ("/HostConfig/Binds/1", json!("demo-assets:/data")),
+            ("/HostConfig/Binds/1", json!("demo-data:/assets")),
+            ("/HostConfig/Binds/1", json!("demo-data:/data:ro,z")),
+        ] {
+            let mut bad_request = v.clone();
+            *bad_request.pointer_mut(path).unwrap() = bad;
+            assert!(parse(&bad_request).is_err(), "{path}");
         }
         Ok(())
     }
