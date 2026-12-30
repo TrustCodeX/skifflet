@@ -1,5 +1,10 @@
 # Skifflet
 
+**Linux 0.21.0-dev.1** · [Compare the same Compose shop on two engines](validation/v0210/README.md).
+Both Linux guests retained an invoice across API replacement, a cache
+restart and ordinary teardown. Guest port publication and anonymous
+volume retention differed. The Docker CLI adapter remains untested.
+
 **Linux 0.20.0-dev.1** · [Plan and reconcile a four-service application](validation/v0200/README.md).
 Upgrade one API behind Nginx while PostgreSQL, Redis and a second project
 keep their identities. Inspect live bindings, restart a service or stop

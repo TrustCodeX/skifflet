@@ -109,4 +109,6 @@ or an adapter that silently forwards unsupported calls.
 ## Outcome
 
 Open for review. The [reference configuration check](0025-compose-compatibility.md#outcome)
-is evidence for the input only. No Skifflet conformance row is verified here.
+is evidence for the input only. The [Linux shop trial](../../validation/v0210/README.md)
+adds paired native execution evidence for one project. Port publication
+and volume inventory differed. Original-client compatibility is untested.
