@@ -5,6 +5,33 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Serve a file from a named volume with Docker run
+
+**Linux 0.28.0-dev.1** · [Docker run trial and setup](validation/v0280/README.md)
+
+In the dedicated offline profile, the original Docker CLI can pass a
+message to BusyBox, mount a named volume and publish a loopback TCP port.
+Run these commands inside the prepared guest. The HTTP server stays up
+for seven seconds. The replacement Alpine container reads the file after
+the server container is removed.
+
+```sh
+image=busybox@sha256:47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a
+docker --context skifflet-jobs run -d --name web -v demo-data:/data \
+  -e MESSAGE=skifflet -p 127.0.0.1:18080:8080/tcp "$image" sh -c \
+  'printf "%s" "$MESSAGE" > /data/index.html || exit 2; timeout 7 httpd -f -p 8080 -h /data; test "$?" -eq 143'
+curl --fail --retry 2 --retry-connrefused http://127.0.0.1:18080/index.html
+docker --context skifflet-jobs wait web
+docker --context skifflet-jobs rm web
+docker --context skifflet-jobs run --name reader -v demo-data:/data:ro alpine:3.22 cat /data/index.html
+docker --context skifflet-jobs rm reader
+```
+
+This example retains the file. Use only synthetic values and a fresh
+trial volume. The grant covers one volume, one environment key and one
+port mapping. It is separate from the terminal profile below. The
+packaged alpha is unchanged.
+
 ## Open a Linux shell with the Docker CLI
 
 **Linux 0.27.0-dev.1** · [Interactive trial, setup and limits](validation/v0270/README.md)
@@ -88,6 +115,7 @@ has a separate, fixed workload profile.
 
 | Linux preview | Context | Verified operations |
 | --- | --- | --- |
+| [0.28](validation/v0280/README.md) | `skifflet-jobs` | Pass environment values, retain a named volume and publish a loopback HTTP service |
 | [0.27](validation/v0270/README.md) | `skifflet-jobs` | Start an interactive shell, enter a running job, resize and disconnect |
 | [0.26](validation/v0260/README.md) | `skifflet-jobs` | Pull by tag or platform digest, run custom commands and capture stdout, stderr and exit status |
 | [0.25](validation/v0250/README.md) | `skifflet-jobs` | Pull, create, start, wait, run, run detached, inspect and remove standalone containers |

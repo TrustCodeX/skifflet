@@ -1,0 +1,11 @@
+{
+  "repositories": ["library/alpine","library/busybox"],
+  "require_digest": false,
+  "allow_defaults": false,
+  "allow_commands": true,
+  "allow_terminal": false,
+  "allow_private_network": true,
+  "allow_loopback_publish": true,
+  "environment": ["MESSAGE"],
+  "job_volume": "demo-data"
+}
