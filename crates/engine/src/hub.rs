@@ -4,7 +4,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-const FILE: &str = "/opt/skifflet-v0250/hub.json";
+const FILE: &str = "/opt/skifflet-v0260/hub.json";
 static EPOCH: OnceLock<String> = OnceLock::new();
 pub fn epoch() -> Option<&'static str> {
     EPOCH.get().map(String::as_str)
