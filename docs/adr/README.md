@@ -59,6 +59,30 @@ would change the decision. The first record establishes the process.
 | [0051](0051-stateful-compose.md) | How can OCI Compose preserve data, gate startup on health and bound replacements? | Proposed |
 | [0052](0052-compose-storage.md) | How do multiple volumes, a read-only bind and writable state behave across retries and recreation? | Proposed |
 | [0053](0053-compose-configuration.md) | How do public settings, file secrets, numeric users and executable probes interact in Compose? | Proposed |
+| [0054](0054-compose-service-policy.md) | Which operator grants allow a new Compose application to run without changing Skifflet? | Proposed |
+| [0055](0055-concurrent-compose-projects.md) | How can projects share a controller while retaining independent resources and progress? | Proposed |
+| [0056](0056-project-network-policy.md) | Which peers, listeners and outbound destinations can each network attachment reach? | Proposed |
+| [0057](0057-container-storage.md) | Which writes survive restart, recreation and ordinary teardown? | Proposed |
+| [0058](0058-project-reconciliation.md) | How do updates and recovery preserve confirmed ownership and committed data? | Proposed |
+
+## Linux Compose review sequence
+
+The [v0.15 guest report](../../validation/v0150/RESULTS.md) covers one
+reviewed application. Use these proposed milestones to evaluate each
+new capability independently. The version labels describe review targets.
+[ADR 0001](0001-record-decisions-first.md) still governs each experiment.
+
+| Target | Review | Evidence required before expanding the claim |
+| --- | --- | --- |
+| v0.16.0 | [Service policy](0054-compose-service-policy.md) | A different application runs under new grants with the same binaries. Direct API calls cannot bypass them. |
+| v0.17.0 | [Concurrent projects](0055-concurrent-compose-projects.md) | One project progresses while another is blocked. Names, receipts and cleanup stay scoped. |
+| v0.18.0 | [Network policy](0056-project-network-policy.md) | Verify permitted and forbidden paths from each caller. Qualify controlled egress separately. |
+| v0.19.0 | [Storage lifetimes](0057-container-storage.md) | Observe distinct markers across restart, recreation and down. |
+| v0.20.0 | [Reconciliation](0058-project-reconciliation.md) | Update a single service, recover interrupted operations and compare the same four-service project on two engines. |
+
+Track the [comparison](0038-docker-conformance.md#four-service-comparison)
+separately from original Docker client support, Mac behavior and
+[release qualification](0024-alpha-release-criteria.md).
 
 ## Product architecture after the limited alpha
 

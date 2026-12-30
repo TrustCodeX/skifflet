@@ -59,6 +59,15 @@ retry a mutation with a new key after a disconnect. Bound pages, streams
 and deadlines. Mark gaps, discard stale cursors and refresh a snapshot
 after a restart. Cancelling a read releases only that subscription.
 
+### Negotiate project capabilities independently
+
+Expose limits on the normalized model and distinguish support for
+[service fields](0054-compose-service-policy.md) from an authorization
+to use them. Report the current policy revision without disclosing
+credential contents. For [project updates](0058-project-reconciliation.md),
+return per-action progress under the original receipt so a reconnecting
+client can distinguish a blocked service from a completed operation.
+
 ## Alternatives and consequences
 
 A private shared crate is cheaper to maintain but makes client upgrades

@@ -53,6 +53,17 @@ a compatibility report. Use synthetic values in normalization comparisons.
 A redacted preview cannot count as byte-equivalent CLI output. Revalidate
 inputs and resource ownership when applying a previously reviewed plan.
 
+### Generalize one Linux capability at a time
+
+Use the [service policy](0054-compose-service-policy.md) for the next
+bounded subset. Record interpolation sources, service environment files
+and external secret references independently. Follow the
+[Linux review sequence](README.md#linux-compose-review-sequence) through
+multi-project isolation, network and storage lifetimes and reconciliation.
+Keep the counter below as a small regression case. Require the separate
+[four-service comparison](0038-docker-conformance.md#four-service-comparison)
+before extending a claim to a complete application.
+
 ### Publish a compatibility matrix
 
 Use one row per feature, command and interacting option set. Record the

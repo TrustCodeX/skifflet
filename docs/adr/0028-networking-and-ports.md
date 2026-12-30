@@ -67,6 +67,14 @@ route. Neither implies readiness or consumer authorization. A Mac profile
 also needs explicit host-to-guest forwarding and independent checks on
 both sides of the VM boundary.
 
+### Separate the first network claims
+
+The [OCI project trial](../../validation/v0120/RESULTS.md) exercised a
+single guest listener. [ADR 0056](0056-project-network-policy.md) proposes
+multiple attachments and publications. Require separate evidence for
+peer DNS, listener exposure and controlled egress. Importer connectivity
+grants no outbound access to a service.
+
 ## Alternatives and consequences
 
 Kernel forwarding can avoid a resident process per mapping but needs

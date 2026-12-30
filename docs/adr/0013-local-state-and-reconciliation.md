@@ -105,6 +105,14 @@ admissions on storage failure. A full disk can still lose a result.
 5. On a new boot, preserve completed results and mark unresolved old attempts
    interrupted with unknown status. Require explicit review before replacement.
 
+### Extend the ledger to project operations
+
+The [reconciliation proposal](0058-project-reconciliation.md) adds
+project revisions, per-service actions and durable resource reservations
+above these invocation records. Require a supported schema and verified
+installation identity before resuming the writer. A change of boot
+invalidates live evidence independently of a change of schema.
+
 ## Alternatives and consequences
 
 A single database shared by all helpers simplifies querying but ties exit

@@ -49,6 +49,36 @@ for these future tests. Never change the user's current context or replace a Doc
    granted paths, host access and recovery after guest restart. Use synthetic
    data and no private projects or credentials.
 
+### Four-service comparison
+
+For the [v0.20 review](0058-project-reconciliation.md), compare native
+Compose behavior on two independent Linux guests before considering
+the adapter. Use one unchanged public project, the same synthetic inputs,
+pinned platform images preloaded on both hosts and explicit loopback
+publication. Keep the candidate free of Docker services. Put application
+code in the API image. Any required YAML edit or engine-specific image
+invalidates the unchanged-project claim.
+
+| Fixture | Positive observation | Negative control |
+| --- | --- | --- |
+| Nginx | Guest loopback reaches the API through the proxy | No direct database path from the front network |
+| API | Waits for healthy dependencies and commits an invoice | A delayed required provider holds startup |
+| PostgreSQL | The committed total survives API replacement and ordinary teardown | No guest database listener or duplicate writer |
+| Redis | A repeat read produces an observable cache hit | Clearing disposable cache entries leaves the SQL total intact |
+
+Record initial startup, repeat `up`, API-only revision, collected
+identities, restart, ordinary `down` and fresh `up` in the same order.
+Compare observable results rather than internal identifiers. Record
+controller interruption and boot recovery as separate fault cases.
+Keep secret delivery or operator grants that lack an equivalent reference
+path in separate rows. Never silently remove them from a failing case.
+
+Propose unprivileged normalization and policy regression tests for each
+pull request. Reserve privileged comparisons for separately approved
+disposable guests. Record skipped cases as untested. Keep the smaller
+[acceptance project](0025-compose-compatibility.md#first-acceptance-project)
+to diagnose regressions without the full application.
+
 ### Publish the limits
 
 Record the host and guest profiles, client, plugin, reference Engine,
