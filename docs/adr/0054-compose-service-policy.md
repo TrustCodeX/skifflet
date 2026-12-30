@@ -95,4 +95,9 @@ application-specific code change.
 
 ## Outcome
 
-Proposed for Linux v0.16.0. Implementation and validation remain open.
+The [Linux v0.16 preview](../../validation/v0160/README.md) exercises
+a bounded subset of this proposal. The decision remains under review.
+
+Two applications used one set of binaries with different users,
+commands and health probes. The grant covers an exact normalized model
+under one private operator. Live secret rotation remains outside the trial.

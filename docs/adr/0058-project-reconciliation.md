@@ -104,4 +104,10 @@ silent partial success, cross-project disruption or loss of committed data.
 
 ## Outcome
 
-Proposed for Linux v0.20.0. Implementation and validation remain open.
+The [Linux v0.20 preview](../../validation/v0200/README.md) exercises
+a bounded subset of this proposal. The decision remains under review.
+
+The development controller supports changes within a fixed graph.
+Service correction is explicit. The boot and schema exercises used
+private copies. Real reboot, automatic recovery and upgrade from a
+previous distribution remain unverified.

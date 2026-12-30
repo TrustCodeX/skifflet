@@ -74,11 +74,11 @@ new capability independently. The version labels describe review targets.
 
 | Target | Review | Evidence required before expanding the claim |
 | --- | --- | --- |
-| v0.16.0 | [Service policy](0054-compose-service-policy.md) | A different application runs under new grants with the same binaries. Direct API calls cannot bypass them. |
-| v0.17.0 | [Concurrent projects](0055-concurrent-compose-projects.md) | One project progresses while another is blocked. Names, receipts and cleanup stay scoped. |
-| v0.18.0 | [Network policy](0056-project-network-policy.md) | Verify permitted and forbidden paths from each caller. Qualify controlled egress separately. |
-| v0.19.0 | [Storage lifetimes](0057-container-storage.md) | Observe distinct markers across restart, recreation and down. |
-| v0.20.0 | [Reconciliation](0058-project-reconciliation.md) | Update a single service, recover interrupted operations and compare the same four-service project on two engines. |
+| [v0.16.0](../../validation/v0160/README.md) | [Service policy](0054-compose-service-policy.md) | A different application runs under new grants with the same binaries. Direct API calls cannot bypass them. |
+| [v0.17.0](../../validation/v0170/README.md) | [Concurrent projects](0055-concurrent-compose-projects.md) | One project progresses while another is blocked. Names, receipts and cleanup stay scoped. |
+| [v0.18.0](../../validation/v0180/README.md) | [Network policy](0056-project-network-policy.md) | Verify permitted and forbidden paths from each caller. Qualify controlled egress separately. |
+| [v0.19.0](../../validation/v0190/README.md) | [Storage lifetimes](0057-container-storage.md) | Observe distinct markers across restart, recreation and down. |
+| [v0.20.0](../../validation/v0200/README.md) | [Reconciliation](0058-project-reconciliation.md) | Update a single service, recover interrupted operations and compare the same four-service project on two engines. |
 
 Track the [comparison](0038-docker-conformance.md#four-service-comparison)
 separately from original Docker client support, Mac behavior and

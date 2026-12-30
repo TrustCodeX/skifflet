@@ -16,7 +16,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def build(src, dest, role, seed=False):
+def build(src, dest, role, seed=False, init=None):
     def read(key):
         data = (src / key).read_bytes()
         assert sha(data) == key
@@ -36,7 +36,7 @@ def build(src, dest, role, seed=False):
     raw = io.BytesIO()
     files = {role: (dest.parent / role).read_bytes()}
     if role == "billing":
-        files["init.sh"] = (HERE.parent / "v0150/init.sh").read_bytes()
+        files["init.sh"] = init or (HERE.parent / "v0150/init.sh").read_bytes()
         config["config"]["Entrypoint"] = ["/billing"]
         config["config"]["Cmd"] = []
     else:

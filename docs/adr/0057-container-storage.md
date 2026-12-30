@@ -82,4 +82,10 @@ mount, changed host ownership, shared root mutations or foreign cleanup.
 
 ## Outcome
 
-Proposed for Linux v0.19.0. Implementation and validation remain open.
+The [Linux v0.19 preview](../../validation/v0190/README.md) exercises
+a bounded subset of this proposal. The decision remains under review.
+
+The guest exercised ext4 copies, retained roots, separate named volumes,
+a pinned output directory and bounded tmpfs. See the [interruption
+trial](../../validation/v0200/README.md) for incomplete population.
+The host filesystem has no workload-specific live block quota.

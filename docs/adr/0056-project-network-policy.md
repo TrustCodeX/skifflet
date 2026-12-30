@@ -80,4 +80,9 @@ stale answer beyond its lifetime, leaked rule or orphaned listener.
 
 ## Outcome
 
-Proposed for Linux v0.18.0. Implementation and validation remain open.
+The [Linux v0.18 preview](../../validation/v0180/README.md) exercises
+a bounded subset of this proposal. The decision remains under review.
+
+Two private segments and several loopback TCP publications were
+exercised with overlapping names. Outbound access stays disabled. A
+separate gateway trial still requires review.
