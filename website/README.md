@@ -1,9 +1,20 @@
 # Skifflet website
 
-The [project site](https://skifflet.com/) presents the proposed design and
-measurements from the Linux prototype. The catalog and impact simulations
+The [project site](https://skifflet.com/) covers the Linux developer preview
+through 0.24.0-dev.1. The Docker CLI examples require separate observation
+and control accounts. The interactive Compose diagram describes the 0.21
+shop trial with each engine’s native CLI. The Stage 5 measurements refer
+to the earlier Python controller. The catalog and impact simulations
 use fictional data. The site makes no calls to a runtime, catalog or
 telemetry service.
+
+## Preview checks
+
+Select each service in the shop diagram and check its result against
+the linked trial. Expand the differences table and the Docker reader
+details. Verify that the Linux source build and packaged alpha link to
+their respective instructions. Keep trial links pinned to the reviewed
+revision when updating the page.
 
 ## Stage 5 benchmark
 

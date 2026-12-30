@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Skifflet — A lighter way to run Linux containers</title>
-  <meta name="description" content="Compare Skifflet and Docker Engine with up to 100 sleeping containers, then explore the proposed service catalog and simulate a host drain.">
+  <meta name="description" content="Explore Skifflet, an experimental Rust engine for Linux containers. See tested Docker CLI commands, a four-service Compose trial and live traffic results.">
   <meta name="theme-color" content="#fbf9f2">
   <link rel="canonical" href="https://skifflet.com/">
   <meta property="og:title" content="Skifflet — A lighter way to run Linux containers">
-  <meta property="og:description" content="See how Skifflet and Docker Engine handled 100 sleeping containers. Explore the service catalog and simulate a host drain.">
+  <meta property="og:description" content="Explore Skifflet, an experimental Rust engine for Linux containers. See tested Docker CLI commands, a four-service Compose trial and live traffic results.">
   <meta property="og:url" content="https://skifflet.com/">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://skifflet.com/social.png">
@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/impact.css">
   <link rel="stylesheet" href="/benchmark.css">
   <script type="module" src="/benchmark.js"></script>
+  <script defer src="/shop.js"></script>
   <script defer src="/catalog.js"></script>
   <script defer src="/impact.js"></script>
 </head>
@@ -28,8 +29,8 @@
     <div class="wrap nav">
       <a class="brand" href="#top"><img src="/mark.svg" alt="" width="40" height="40">Skifflet</a>
       <nav aria-label="Main">
-        <a href="#design"><span>Architecture</span><span class="compact">Design</span></a><a href="#benchmark">Benchmark</a><a href="#catalog"><span>Service </span>catalog</a>
-        <a href="#impact">Impact<span> analysis</span></a><a href="#decisions">Decisions</a>
+        <a href="#docker">Docker<span> CLI</span></a><a href="#compose">Compose</a>
+        <a href="#benchmark">Benchmark</a><a href="#impact">Impact</a><a href="#preview">Try<span> Skifflet</span></a>
       </nav>
       <a class="github" href="https://github.com/TrustCodeX/skifflet">
         <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="currentColor" d="M12 .7a11.5 11.5 0 0 0-3.64 22.41c.57.1.78-.25.78-.55v-2.14c-3.18.69-3.86-1.35-3.86-1.35-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.95.1-.74.4-1.25.74-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.98 10.98 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.42.36.78 1.06.78 2.14v3.14c0 .31.21.66.79.55A11.5 11.5 0 0 0 12 .7Z"/></svg>
@@ -40,15 +41,69 @@
   <main id="main">
     <section class="wrap hero">
       <div class="copy">
-        <div class="eyebrow stage">Open source <i></i> Proof of concept</div>
+        <div class="eyebrow stage">Open source <i></i> Developer preview</div>
         <h1>A lighter way to<br>run containers<span>.</span></h1>
-        <p>Skifflet is a proposed Rust engine for Linux containers. Its design pairs systemd supervision with a live service catalog to show who could lose access during maintenance.</p>
+        <p>Skifflet is an experimental Rust engine for Linux containers. Run OCI applications, manage multi-service Compose projects and use selected Docker CLI commands without a Docker daemon.</p>
         <div class="actions">
-          <a class="primary" href="#impact">Simulate a drain <span aria-hidden="true">↓</span></a>
-          <a class="secondary" href="#benchmark">See the benchmark <span aria-hidden="true">↓</span></a>
+          <a class="primary" href="#docker">Explore what works <span aria-hidden="true">↓</span></a>
+          <a class="secondary" href="#benchmark">Compare with Docker <span aria-hidden="true">↓</span></a>
         </div>
       </div>
       <img class="ship" width="700" height="530" src="/skiff.svg" alt="A small cargo ship carrying six containers across the water" fetchpriority="high">
+    </section>
+
+    <section class="wrap feature" id="docker">
+      <div>
+        <div class="eyebrow stage">Linux amd64 <i></i> v0.22–0.24</div>
+        <h2>Use the Docker CLI you already know<span>.</span></h2>
+        <p>We tested the original Docker CLI 29.9.3 against Skifflet’s optional adapter. A reader can inspect one project. A separate account can stop, start or restart individual containers and remove stopped ones.</p>
+        <details>
+          <summary>Which read commands were tested?</summary>
+          <p>Start with <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/validation/v0220/README.md">ps and filters ↗</a>. The <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/validation/v0230/README.md">observation trial ↗</a> covers inspect, images, logs, stats, network ls and volume ls with selected options.</p>
+        </details>
+        <a class="report" href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/validation/v0240/README.md">See the control commands ↗</a>
+      </div>
+      <div class="terminal">
+        <div class="eyebrow">Example commands <i></i> API 1.56</div>
+        <pre><code><em># Read one project</em>
+<b>$</b> docker --context skifflet ps
+<b>$</b> docker --context skifflet stats --no-stream
+<b>$</b> docker --context skifflet logs --tail 1 inventory-cache-1
+
+<em># Control one approved container</em>
+<b>$</b> docker --context skifflet-control restart inventory-cache-1</code></pre>
+        <p>Requires lab setup and a project created with Skifflet. The trials exclude Docker run, build, exec and the Docker Compose plugin.</p>
+      </div>
+    </section>
+
+    <section class="wrap shop" id="compose">
+      <div class="eyebrow stage">Compose trial <i></i> v0.21</div>
+      <h2>One Compose file. Two engines<span>.</span></h2>
+      <p class="lead">We ran the same invoice shop on Skifflet and Docker Engine, each with its own CLI in a separate Linux VM. Both kept the invoice through an API update, a cache restart and a full project teardown and recreation.</p>
+      <div class="shop-map">
+        <div class="eyebrow">Select a service to see its test results</div>
+        <div class="services" role="group" aria-label="Explore the four services">
+          <button aria-pressed="true" data-result="Nginx forwarded requests to the API on both engines. Neither frontend could connect directly to PostgreSQL.">Nginx</button>
+          <button aria-pressed="false" data-result="Changing one environment setting replaced only the Rust API. The other three containers kept their identities.">Rust API</button>
+          <div>
+            <button aria-pressed="false" data-result="After Redis restarted, the first invoice lookup missed the cache. The next lookup hit it on both engines.">Redis</button>
+            <button aria-pressed="false" data-result="Both engines waited for PostgreSQL readiness. After teardown and recreation, the database still held the original 100-cent invoice.">PostgreSQL</button>
+          </div>
+        </div>
+        <p aria-live="polite">Nginx forwarded requests to the API on both engines. Neither frontend could connect directly to PostgreSQL.</p>
+      </div>
+      <details>
+        <summary>Where the two runs differed</summary>
+        <table>
+          <thead><tr><th>In this trial</th><th>Skifflet</th><th>Docker Compose</th></tr></thead>
+          <tbody>
+            <tr><th>Guest loopback port 18080</th><td>HTTP 200</td><td>Connection refused</td></tr>
+            <tr><th>Volumes after two teardowns</th><td>1 retained</td><td>5 retained, including anonymous volumes</td></tr>
+            <tr><th>Secret delivery</th><td>Read-only directory</td><td>Read-only file mount</td></tr>
+          </tbody>
+        </table>
+      </details>
+      <a class="report" href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/validation/v0210/README.md">Read the full comparison ↗</a>
     </section>
 
     <section class="wrap pillars" id="design" aria-label="Architecture">
@@ -56,13 +111,13 @@
         <svg viewBox="0 0 40 40" aria-hidden="true"><path d="m5 12 15-8 15 8v17l-15 8-15-8ZM5 12l15 8 15-8M20 20v17"/><path class="accent" d="m12 8 16 8v8"/></svg>
         <h2>One launch, one handoff</h2>
         <p>In the prototype, a Rust launcher starts an OCI workload with Youki’s libcontainer and exits. Systemd supervises it without containerd or a resident shim.</p>
-        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0003-runtime-boundary.md">Runtime design <span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/docs/adr/0003-runtime-boundary.md">Runtime design <span>↗</span></a>
       </article>
       <article>
         <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M6 18a14 14 0 1 1 4 12M6 7v11h11"/><path class="accent" d="m14 22 5 5 9-12"/></svg>
         <h2>Recovery by identity</h2>
-        <p>If the engine goes offline, a job should keep running. When it returns, the engine should recover the exact exit code and logs without starting a duplicate.</p>
-        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0005-recovery.md">Recovery plan <span>↗</span></a>
+        <p>In a Linux trial, the Rust controller recovered both running replicas after a restart. Replacing one replica left the other running with its original identity.</p>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/experiments/stage10/results/README.md">Verified recovery <span>↗</span></a>
       </article>
       <article>
         <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 13v7M8 27v-7h24v7M3 27h10v9H3zM27 27h10v9H27z"/><path class="accent" d="M14 3h12v10H14z"/></svg>
@@ -73,9 +128,9 @@
     </section>
 
     <section class="wrap bench" id="benchmark" aria-labelledby="bench-title">
-      <div class="eyebrow">Measured results <i></i> Stage 5</div>
+      <div class="eyebrow">Stage 5 <i></i> Historical benchmark</div>
       <h2 id="bench-title">Skifflet vs. Docker&nbsp;Engine<span>.</span></h2>
-      <p class="lead">We ran the same sleeping containers on a Debian VM with 1 vCPU and 8 GiB of RAM. Each engine started from a clean boot in all five rounds.</p>
+      <p class="lead">This trial compared an earlier Python controller and Rust launcher with Docker Engine 26.1.5. We ran the same sleeping containers on a Debian VM with 1 vCPU and 8 GiB of RAM. Each engine started from a clean boot in all five rounds.</p>
 
       <div class="bench-panel">
         <div class="bench-controls" hidden>
@@ -192,7 +247,7 @@
             <p id="reason">Both hosts report a ready charge interface reachable from checkout.</p>
           </div>
         </div>
-        <div class="after"><p>The proposed catalog stays out of the request path. A lost report must never trigger a restart.</p><a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0008-live-service-catalog.md">Read the catalog proposal <span>↗</span></a></div>
+        <div class="after"><p>The local catalog tracked running replicas through controller recovery and replacement. This multi-host example uses simulated data.</p><a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/experiments/stage10/results/README.md">Read the catalog trial <span>↗</span></a></div>
       </div>
     </section>
     <section class="wrap impact" id="impact" aria-labelledby="impact-title">
@@ -282,7 +337,25 @@
       <noscript><p>With B draining, A retains a route to C, D loses its only route and E’s evidence has expired. Enable JavaScript to compare scenarios.</p></noscript>
       <div class="after">
         <p>Predictions apply to new orders. Existing calls can finish. This simulation runs entirely in your browser.</p>
-        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0009-consumer-reachability-and-impact.md#worked-example">Read the worked example <span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/docs/adr/0009-consumer-reachability-and-impact.md#worked-example">Read the worked example <span>↗</span></a>
+      </div>
+      <div class="live">
+        <div class="eyebrow">Stage 11 <i></i> Five virtual machines</div>
+        <h3>From simulation to live traffic</h3>
+        <p>We recorded 12 predictions before sending real requests. All eight definite predictions matched the observed routes. The catalog left four cases unknown because evidence had expired or a replica had changed.</p>
+        <a class="report" href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/experiments/stage11/results/README.md">Compare predictions with real requests ↗</a>
+      </div>
+    </section>
+    <section class="night" id="preview">
+      <div class="wrap">
+        <div class="eyebrow">Developer preview</div>
+        <h2>Try Skifflet in a disposable VM<span>.</span></h2>
+        <p class="lead">Choose the Linux source build for the Docker CLI trial. The packaged alpha has a smaller, fixed workload profile.</p>
+        <div class="options">
+          <article><h3>Linux amd64</h3><p>Build 0.24.0-dev.1 from source to reproduce the adapter trial on Debian 13.</p><a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/validation/v0240/README.md#reproduction">Try the Linux preview ↗</a></article>
+          <article><h3>Debian &amp; Ubuntu</h3><p>Install 0.1.0-alpha.1 from the beta APT suite on Debian 13 or Ubuntu 26.04 amd64.</p><a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/packaging/deb/BETA.md">Read the setup guide ↗</a></article>
+          <article><h3>macOS on Apple silicon</h3><p>Build the local experiment to open an Alpine shell in a disposable ARM64 Linux guest.</p><a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/experiments/macos/README.md">Explore the Mac experiment ↗</a></article>
+        </div>
       </div>
     </section>
     <section class="wrap decisions" id="decisions">
@@ -293,16 +366,22 @@
         <a class="primary" href="https://github.com/TrustCodeX/skifflet/tree/main/docs/adr">All decision records <span>↗</span></a>
       </div>
       <div class="reading">
-        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0002-workload-boundary.md"><code>0002</code>One Linux host, one OCI bundle<span>↗</span></a>
-        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0004-supervision.md"><code>0004</code>Supervision without a resident shim<span>↗</span></a>
-        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0007-evaluation.md"><code>0007</code>Testing the handoff before measuring cost<span>↗</span></a>
-        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0008-live-service-catalog.md"><code>0008</code>Service contracts and observed calls<span>↗</span></a>
-        <a href="https://github.com/TrustCodeX/skifflet/blob/5abfabedc9003f25f68d6eebb416e418fd95f97e/docs/adr/0009-consumer-reachability-and-impact.md"><code>0009</code>Reachability and impact by caller<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/docs/adr/0033-product-architecture.md"><code>0033</code>Product architecture<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/docs/adr/0050-oci-compose.md"><code>0050</code>OCI images in Compose<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/docs/adr/0055-concurrent-compose-projects.md"><code>0055</code>Concurrent projects<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/docs/adr/0058-project-reconciliation.md"><code>0058</code>Updates and recovery<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/docs/adr/0059-compose-reference-trial.md"><code>0059</code>Compose interoperability<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/docs/adr/0060-read-only-docker-inventory.md"><code>0060</code>Read-only Docker inventory<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/docs/adr/0061-observe-docker-project.md"><code>0061</code>Logs, resources and live usage<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/docs/adr/0062-docker-container-lifecycle.md"><code>0062</code>Individual container control<span>↗</span></a>
       </div>
     </section>
   </main>
   <footer><div class="wrap">
     <a href="#top" class="brand"><img src="/mark.svg" width="32" height="32" alt="">Skifflet</a>
+    <a href="#design">Architecture</a>
+    <a href="#catalog">Catalog</a>
+    <a href="#decisions">Decisions</a>
     <a href="https://github.com/TrustCodeX/skifflet/blob/main/LICENSE">Apache 2.0</a>
     <a href="https://github.com/TrustCodeX/skifflet/blob/main/CONTRIBUTING.md">Contribute</a>
     <a href="https://github.com/TrustCodeX/skifflet/issues">GitHub issues ↗</a>
