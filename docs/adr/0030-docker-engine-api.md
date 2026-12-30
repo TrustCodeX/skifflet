@@ -119,6 +119,8 @@ or a need for a Docker daemon on the Skifflet side.
 
 ## Outcome
 
-Open for review. The proposal enables no socket and makes no client
-compatibility claim. The [first alpha](0024-alpha-release-criteria.md)
-keeps its private native interface.
+Open for review. [ADR 0060](0060-read-only-docker-inventory.md) and the
+[Linux trial](../../validation/v0220/README.md) qualify the original
+Docker CLI for scoped, read-only project listings. The adapter remains
+optional. The [first alpha](0024-alpha-release-criteria.md) keeps its
+private native interface. Original Compose support is untested.
