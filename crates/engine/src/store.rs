@@ -5,8 +5,8 @@ use std::os::unix::fs::{lchown, PermissionsExt};
 use std::process::{Child, Command, Stdio};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v0220/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v0220/blobs";
+const WORKER: &str = "/opt/skifflet-v0230/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v0230/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
     if let Some(e) = hub::by_key(name) {
@@ -126,6 +126,29 @@ pub fn bound_tag(name: &str) -> Result<Option<String>> {
     } else {
         None
     })
+}
+
+// Admission already checked the full layer chain. Recheck only the
+// content-addressed manifest and config for each reader snapshot.
+pub fn summary(name: &str) -> Result<(String, u64)> {
+    let path = location(name)?;
+    private(&path)?;
+    let pin = profile::pin(name, "manifest")?;
+    let size = path.join(&pin).symlink_metadata()?.len();
+    ensure!(size <= 1024 * 1024);
+    let manifest: Value = serde_json::from_slice(&blob(&path, &pin, size)?)?;
+    metadata(&path, &manifest)?;
+    let id = manifest["config"]["digest"]
+        .as_str()
+        .context("config")?
+        .to_owned();
+    let mut compressed = 0u64;
+    for layer in manifest["layers"].as_array().context("layers")? {
+        compressed = compressed
+            .checked_add(layer["size"].as_u64().context("layer size")?)
+            .context("layer total")?;
+    }
+    Ok((id, compressed))
 }
 
 fn verified_manifest(path: &Path, name: &str) -> Result<Value> {

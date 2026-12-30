@@ -36,9 +36,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v0220/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v0220";
-const CONTROLLER: &str = "/system.slice/skifflet-v0220.service";
+const BIN: &str = "/opt/skifflet-v0230/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v0230";
+const CONTROLLER: &str = "/system.slice/skifflet-v0230.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 // Only the explicitly instrumented guest build checks root-owned, one-shot
@@ -369,6 +369,7 @@ fn serve() -> Result<()> {
         fs::remove_file(api::SOCKET)?;
     }
     let reader = engine.inventory_listener()?;
+    let logs = reader.as_ref().map(|_| engine.log_listener()).transpose()?;
     let socket = UnixListener::bind(api::SOCKET)?;
     socket.set_nonblocking(true)?;
     loop {
@@ -377,6 +378,11 @@ fn serve() -> Result<()> {
             eprintln!("reconciliation: {err:#}");
         }
         if let Some((listener, project)) = &reader {
+            if let Some(logs) = &logs {
+                if let Err(err) = engine.serve_logs(logs, project) {
+                    eprintln!("logs unavailable: {err:#}");
+                }
+            }
             if let Err(err) = engine.serve_inventory(listener, project) {
                 eprintln!("inventory unavailable: {err:#}");
             }

@@ -53,7 +53,7 @@ impl Engine {
             service, config.uid, credential,
         ))?))
     }
-    fn model(&self, revision: &str) -> Result<Value> {
+    pub(super) fn model(&self, revision: &str) -> Result<Value> {
         let raw: String = self.db.query_row(
             "SELECT model FROM oci_models WHERE revision=?",
             [revision],

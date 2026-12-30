@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SOCKET: &str = "/run/skifflet-v0220-docker/api.sock";
+const SOCKET: &str = "/run/skifflet-v0230-docker/api.sock";
 const VERSION: &str = "1.56";
 
 fn snapshot() -> Result<Snapshot> {
