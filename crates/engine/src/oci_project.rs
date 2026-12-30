@@ -241,12 +241,12 @@ fn prepare(
             .secret
             .as_ref()
             .map(|s| {
-                mounts::Secret::preflight(
-                    root,
-                    s,
-                    grant.secrets.get(s).context("missing credential grant")?,
-                    job.uid,
-                )
+                let version = grant.secrets.get(s).context("missing credential grant")?;
+                ensure!(
+                    !job.file_secret || version == "one",
+                    "file secret version mismatch"
+                );
+                mounts::Secret::preflight(root, s, version, job.uid)
             })
             .transpose()?;
         jobs.push((intent, secret));

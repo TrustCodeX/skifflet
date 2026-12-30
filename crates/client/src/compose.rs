@@ -161,7 +161,19 @@ pub struct Links {
     pub networks: BTreeMap<u8, Vec<String>>,
     pub ports: BTreeMap<u16, u16>,
 }
+/// The path is a declaration, never an instruction to open a client path.
+/// Only the first operator version has a portable file representation.
+pub fn file_secret(name: &str, spec: &Value) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+        && spec == &json!({"file":format!("/run/skifflet-v0210-credentials/{name}-one/{name}")})
+}
+
 pub struct Job {
+    pub file_secret: bool,
     pub links: Links,
     pub secret: Option<String>,
     pub mounts: BTreeMap<String, String>,
@@ -489,6 +501,12 @@ impl OciProject {
                 }
             };
             jobs.push(Job {
+                file_secret: secret.as_ref().is_some_and(|s| {
+                    secrets
+                        .as_ref()
+                        .and_then(|m| m.get(s))
+                        .is_some_and(|v| file_secret(s, v))
+                }),
                 links,
                 secret,
                 name: id,
@@ -521,7 +539,14 @@ impl OciProject {
                 ensure!(
                     key(s)
                         && expected
-                            .insert(s.clone(), json!({"external":true}))
+                            .insert(
+                                s.clone(),
+                                if j.file_secret {
+                                    secrets.as_ref().context("missing file")?[s].clone()
+                                } else {
+                                    json!({"external":true})
+                                }
+                            )
                             .is_none(),
                     "ambiguous secret grant"
                 );
@@ -529,7 +554,7 @@ impl OciProject {
         }
         ensure!(
             secrets.unwrap_or_else(|| json!({})) == Value::Object(expected),
-            "expected distinct external secret references"
+            "expected distinct operator secret references"
         );
         ensure!(volumes.is_empty(), "unused volume declaration");
         Ok(Self {
@@ -567,6 +592,23 @@ mod tests {
         model["services"]["store"]["ports"] = json!([]);
         model["services"]["api"]["networks"]["default"] = json!({"aliases":["store"]});
         assert!(OciProject::parse(&model).is_err());
+    }
+    #[test]
+    fn restrict_file_sources_even_for_direct_clients() {
+        let mut model = json!({"name":"demo","networks":{"default":{"name":"demo_default","ipam":{}}},"services":{"api":service('a')},"secrets":{"token":{"file":"/run/skifflet-v0210-credentials/token-one/token"}}});
+        model["services"]["api"]["secrets"] = json!(["token"]);
+        assert!(OciProject::parse(&model).unwrap().jobs[0].file_secret);
+        for source in [
+            "/etc/passwd",
+            "../token",
+            "/run/skifflet-v0210-credentials/token-two/token",
+            "/run/skifflet-v0210-credentials/token-one/other",
+        ] {
+            model["secrets"]["token"]["file"] = json!(source);
+            assert!(OciProject::parse(&model).is_err());
+        }
+        model["secrets"]["token"] = json!({"external":true});
+        assert!(!OciProject::parse(&model).unwrap().jobs[0].file_secret);
     }
     #[test]
     fn stateful_contract_is_exclusive_and_ordered() {

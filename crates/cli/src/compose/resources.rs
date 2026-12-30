@@ -373,9 +373,9 @@ pub(super) fn project_fields(
     if let Some(secrets) = doc.get("secrets") {
         ensure!(
             secrets.as_object().is_some_and(|m| !m.is_empty()
-                && m.iter()
-                    .all(|(k, v)| name_ok(k) && v == &json!({"external":true}))),
-            "expected external credentials"
+                && m.iter().all(|(k, v)| name_ok(k)
+                    && (v == &json!({"external":true}) || skifflet_client::file_secret(k, v)))),
+            "expected external or operator-file credentials"
         );
         out.insert("secrets".into(), secrets.clone());
     }
