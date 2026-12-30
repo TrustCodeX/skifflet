@@ -7,6 +7,19 @@ pub struct Resources {
     pub volumes: Vec<Mount>,
     pub ports: Vec<Port>,
     pub detached: bool,
+    #[serde(default)]
+    pub init: bool,
+    #[serde(default)]
+    pub restart: Restart,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Restart {
+    #[default]
+    No,
+    OnFailure(u8),
+    UnlessStopped,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -39,7 +52,7 @@ pub struct Mount {
     pub readonly: bool,
 }
 pub const UID: u32 = 65524;
-pub const SOCKET: &str = "/run/skifflet-v0290-jobs/native.sock";
+pub const SOCKET: &str = "/run/skifflet-v0300-jobs/native.sock";
 pub const MAX: usize = 4096;
 pub const STREAM: usize = 4096;
 // JSON byte arrays need at most four characters per byte, plus object metadata.

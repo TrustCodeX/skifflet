@@ -5,8 +5,8 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 pub use storage::{attachment, Attachment};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v0290/skifflet-init";
-const NET: &str = "/opt/skifflet-v0290/skifflet-net";
+const INIT: &str = "/opt/skifflet-v0300/skifflet-init";
+const NET: &str = "/opt/skifflet-v0300/skifflet-net";
 fn extension(mode: &str) -> bool {
     mode == "alpine-sleep" || network::enabled(mode)
 }
@@ -600,7 +600,7 @@ impl Intent {
             .is_some_and(|p| p.scratch_volume.is_some())
     }
     fn supervised(&self) -> bool {
-        self.probe.is_some() || self.ipc()
+        self.job_init || self.probe.is_some() || self.ipc()
     }
     pub fn handoff(&self) -> Option<&str> {
         if self.supervised() {
@@ -627,7 +627,9 @@ impl Intent {
             spec["process"]["args"] = if self.supervised() {
                 let mut args = vec![
                     "/skifflet-init".to_owned(),
-                    if self.ipc() {
+                    if self.job_init {
+                        "child".into()
+                    } else if self.ipc() {
                         "interrupt".into()
                     } else {
                         "monitor".into()
@@ -642,7 +644,7 @@ impl Intent {
                         h.args.len().to_string(),
                     ]);
                     args.extend(h.args.clone());
-                } else {
+                } else if !self.job_init {
                     args.push("0".into());
                 }
                 args.extend(p.args.clone());
@@ -760,7 +762,16 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
         let p = intent.process.as_ref().context("missing OCI process")?;
         ensure!(intent.setting.is_none());
         if intent.supervised() {
-            ensure!(intent.mounts.is_some() && intent.network.is_some() && p.recipe.is_some());
+            if intent.job_init {
+                ensure!(
+                    intent.probe.is_none()
+                        && !intent.ipc()
+                        && p.recipe.is_none()
+                        && hub::policy().is_some_and(|p| p.allow_job_init)
+                );
+            } else {
+                ensure!(intent.mounts.is_some() && intent.network.is_some() && p.recipe.is_some());
+            }
             ensure!(
                 init_digest(&bundle.join("rootfs/skifflet-init"))? == init_digest(Path::new(INIT))?
             );
@@ -772,7 +783,7 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
                     && hub::policy().is_some_and(|p| p.allow_stateful_compose)
             );
         }
-        if intent.service || intent.job_links.is_some() {
+        if intent.job_init || intent.service || intent.job_links.is_some() {
             let policy = hub::policy().context("missing standalone policy")?;
             ensure!(
                 policy.job_resources()
