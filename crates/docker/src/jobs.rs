@@ -153,7 +153,12 @@ fn create(body: &[u8], name: Option<String>) -> Result<Request> {
         defaults["NetworkingConfig"] = json!({"EndpointsConfig":{}});
     }
     ensure!(v == defaults);
-    Ok(Request::Create { image, name, argv })
+    Ok(Request::Create {
+        image,
+        name,
+        argv,
+        terminal: None,
+    })
 }
 
 fn call(req: Request) -> Result<Value> {

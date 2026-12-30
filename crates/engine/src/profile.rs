@@ -5,8 +5,8 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 pub use storage::{attachment, Attachment};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v0260/skifflet-init";
-const NET: &str = "/opt/skifflet-v0260/skifflet-net";
+const INIT: &str = "/opt/skifflet-v0270/skifflet-init";
+const NET: &str = "/opt/skifflet-v0270/skifflet-net";
 fn extension(mode: &str) -> bool {
     mode == "alpine-sleep" || network::enabled(mode)
 }
@@ -683,6 +683,9 @@ impl Intent {
             if self.terminal.is_some() {
                 terminal::configure(&mut spec);
             } else if hub::policy().is_some() {
+                if self.terminal_job {
+                    terminal::devices(&mut spec);
+                }
                 terminal::command_syscalls(&mut spec);
             }
             if self.options.network.is_some() {

@@ -1,17 +1,20 @@
 //! Standalone, single-invocation objects. The stored ID survives cleanup of runtime files.
 use super::*;
+use crate::job_pty;
 use api::jobs::{Action, Request, MAX, SOCKET, UID};
 use std::sync::mpsc::{sync_channel, Receiver};
+use std::{cell::RefCell, collections::HashMap};
 
-const ENABLE: &str = "/run/skifflet-v0260/execution-enabled";
+const ENABLE: &str = "/run/skifflet-v0270/execution-enabled";
 const SQL: &str = "
 CREATE TABLE IF NOT EXISTS standalone(
- id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,revision TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,
+ id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,revision TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,terminal TEXT NOT NULL,
  invocation TEXT UNIQUE REFERENCES attempts(id),retired INTEGER NOT NULL DEFAULT 0);
 CREATE UNIQUE INDEX IF NOT EXISTS standalone_name ON standalone(name) WHERE retired=0;";
 
 pub(crate) struct Jobs {
     scope: Scope,
+    sessions: RefCell<HashMap<String, job_pty::Session>>,
     inbox: Receiver<(Instant, UnixStream, Request)>,
 }
 struct Job {
@@ -20,6 +23,7 @@ struct Job {
     image: String,
     revision: String,
     argv: Vec<String>,
+    terminal: Option<[u16; 2]>,
     created: u64,
     invocation: Option<String>,
 }
@@ -124,10 +128,20 @@ fn intent(job: &Job) -> Result<Intent> {
         "image revision changed"
     );
     let mut i = Intent::new(&format!("job-{}", &job.id[..24]), key, None)?;
-    i.capture = true;
+    i.terminal_job = hub::policy().is_some_and(|p| p.allow_terminal);
+    i.capture = job.terminal.is_none();
+    if let Some(size) = job.terminal {
+        ensure!(i.terminal_job && job.argv == ["sh"] && job_pty::valid(size));
+        i.terminal = Some(job.id[..32].into());
+    }
     i.options.cpu_millis = 1000;
     i.options.validate()?;
-    i.process = Some(store::process(key, &job.argv, false, &i.options)?);
+    i.process = Some(store::process(
+        key,
+        &job.argv,
+        i.terminal.is_some(),
+        &i.options,
+    )?);
     i.config_digest = digest(i.config());
     Ok(i)
 }
@@ -150,7 +164,9 @@ impl Engine {
             hub::current()
                 && policy.allow_commands
                 && !policy.allow_private_network
-                && !policy.allow_terminal
+                && (!policy.allow_terminal
+                    || (matches!(scope, Scope::Public)
+                        && env::var("SKIFFLET_OFFLINE").as_deref() == Ok("1")))
                 && !policy.allow_oci_compose
         );
         self.db.execute_batch(SQL)?;
@@ -171,10 +187,14 @@ impl Engine {
                     }
                 }
             })?;
-        Ok(Some(Jobs { scope, inbox }))
+        Ok(Some(Jobs {
+            scope,
+            inbox,
+            sessions: Default::default(),
+        }))
     }
     fn jobs(&self, scope: &Scope, policy: &hub::Policy) -> Result<Vec<Job>> {
-        let mut stmt=self.db.prepare("SELECT id,name,image,argv,invocation,created,revision FROM standalone WHERE retired=0 ORDER BY rowid LIMIT 3")?;
+        let mut stmt=self.db.prepare("SELECT id,name,image,argv,invocation,created,revision,terminal FROM standalone WHERE retired=0 ORDER BY rowid LIMIT 3")?;
         let mut rows = stmt.query([])?;
         let mut jobs = vec![];
         while let Some(row) = rows.next()? {
@@ -186,6 +206,7 @@ impl Engine {
                 invocation: row.get(4)?,
                 created: row.get(5)?,
                 revision: row.get(6)?,
+                terminal: serde_json::from_str(&row.get::<_, String>(7)?)?,
             };
             ensure!(
                 scope.source(policy, &j.image).as_ref() == Some(&j.image)
@@ -201,7 +222,7 @@ impl Engine {
     }
 
     fn job_view(&self, j: &Job, output: bool) -> Result<Value> {
-        let mut view = json!({"status":200,"id":j.id,"name":j.name,"image":j.image,"revision":j.revision,"argv":j.argv,"state":"created","created":j.created});
+        let mut view = json!({"status":200,"id":j.id,"name":j.name,"image":j.image,"tty":j.terminal.is_some(),"revision":j.revision,"argv":j.argv,"state":"created","created":j.created});
         if let Some(id) = &j.invocation {
             let (i, p) = self.load(id)?.context("missing attempt")?;
             ensure!(i.workload == format!("job-{}", &j.id[..24]) && j.revision == i.revision);
@@ -218,9 +239,9 @@ impl Engine {
             });
             view["clean"] = json!(p.clean);
             if let Some(result) = &p.result {
-                ensure!(result["source"] == "main" && i.capture);
+                ensure!(result["source"] == "main" && (i.capture || i.terminal.is_some()));
                 view["code"] = json!(exit_code(result)?);
-                if output && p.clean {
+                if output && p.clean && i.capture {
                     for stream in ["stdout", "stderr"] {
                         let path = i.dir().join(stream);
                         let file = path.symlink_metadata()?;
@@ -248,16 +269,22 @@ impl Jobs {
         if at.elapsed() > Duration::from_secs(4) {
             return;
         }
-        let reply = self.apply(e, pulls, req).unwrap_or_else(|err| {
+        let reply = self.apply(e, pulls, req, &s).unwrap_or_else(|err| {
             eprintln!("standalone request failed: {err:#}");
             json!({"status":503})
         });
-        if s.set_nonblocking(true).is_ok() {
+        if !reply.is_null() && s.set_nonblocking(true).is_ok() {
             let _ = api::send(&mut s, &reply, api::jobs::REPLY);
         }
     }
 
-    fn apply(&self, e: &Engine, pulls: &mut store::Pulls, req: Request) -> Result<Value> {
+    fn apply(
+        &self,
+        e: &Engine,
+        pulls: &mut store::Pulls,
+        req: Request,
+        socket: &UnixStream,
+    ) -> Result<Value> {
         ensure!(hub::current());
         let policy = hub::policy().context("missing policy")?;
         let jobs = e.jobs(&self.scope, policy)?;
@@ -267,7 +294,40 @@ impl Jobs {
         }
         let denied = json!({"status":403});
         let conflict = json!({"status":409});
+        let mut sessions = self.sessions.borrow_mut();
+        sessions.retain(|_, s| s.active());
         match req {
+            Request::Attach { id } => {
+                let Some(j) = jobs.iter().find(|j| j.id == id) else {
+                    return Ok(denied);
+                };
+                let Some(size) = j.terminal else {
+                    return Ok(denied);
+                };
+                if !policy.allow_terminal
+                    || !activation
+                        .as_ref()
+                        .is_some_and(|m| self.scope.approved(m, j))
+                {
+                    return Ok(denied);
+                }
+                if j.invocation.is_some() || sessions.contains_key(&id) {
+                    return Ok(conflict);
+                }
+                let session = job_pty::open(socket.try_clone()?, &id[..32], size)?;
+                sessions.insert(id, session);
+                Ok(Value::Null)
+            }
+            Request::Resize { id, size } => {
+                if !job_pty::valid(size) {
+                    return Ok(denied);
+                }
+                let Some(s) = sessions.get(&id) else {
+                    return Ok(conflict);
+                };
+                s.resize(size)?;
+                Ok(json!({"status":200}))
+            }
             Request::Pull { image, poll } => {
                 let Some(source) = self.scope.source(policy, &image) else {
                     return Ok(denied);
@@ -287,14 +347,23 @@ impl Jobs {
                     _ => json!({"status":503}),
                 })
             }
-            Request::Create { image, name, argv } => {
+            Request::Create {
+                image,
+                name,
+                argv,
+                terminal,
+            } => {
                 let Some(source) = self.scope.source(policy, &image) else {
                     return Ok(denied);
                 };
                 let Some(marker) = activation else {
                     return Ok(denied);
                 };
-                if !self.scope.permits(policy, &argv) {
+                if !self.scope.permits(policy, &argv)
+                    || terminal.is_some_and(|size| {
+                        !policy.allow_terminal || argv != ["sh"] || !job_pty::valid(size)
+                    })
+                {
                     return Ok(denied);
                 }
                 let Some(entry) = hub::by_source(&source) else {
@@ -314,6 +383,7 @@ impl Jobs {
                     image: source,
                     revision: profile::revision(&entry.key)?,
                     argv,
+                    terminal,
                     invocation: None,
                     created: std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)?
@@ -325,14 +395,14 @@ impl Jobs {
                 }
                 intent(&job)?;
                 e.db.execute(
-                    "INSERT INTO standalone(id,name,image,revision,argv,created) VALUES(?,?,?,?,?,?)",
+                    "INSERT INTO standalone(id,name,image,revision,argv,created,terminal) VALUES(?,?,?,?,?,?,?)",
                     params![
                         job.id,
                         job.name,
                         job.image,
                         job.revision,
                         serde_json::to_string(&job.argv)?,
-                        job.created
+                        job.created,serde_json::to_string(&job.terminal)?
                     ],
                 )?;
                 Ok(json!({"status":201,"id":job.id}))
@@ -362,6 +432,9 @@ impl Jobs {
                 match action {
                     Action::Inspect | Action::Output => e.job_view(j, action == Action::Output),
                     Action::Remove => {
+                        if sessions.contains_key(&j.id) {
+                            return Ok(conflict);
+                        }
                         if j.invocation.is_some() && e.job_view(j, false)?["clean"] != true {
                             return Ok(conflict);
                         }
@@ -379,6 +452,11 @@ impl Jobs {
                             .is_some_and(|m| self.scope.approved(m, j))
                         {
                             return Ok(denied);
+                        }
+                        if j.terminal.is_some()
+                            && (!sessions.contains_key(&j.id) || !terminal::owned(&j.id[..32]))
+                        {
+                            return Ok(conflict);
                         }
                         if j.invocation.is_some() || e.active()?.len() >= profile::capacity() {
                             return Ok(conflict);
@@ -437,6 +515,7 @@ mod tests {
             name: String::new(),
             image: "library/alpine:3.22".into(),
             revision: format!("sha256:{}", "a".repeat(64)),
+            terminal: None,
             argv: vec!["sh".into(), "-c".into(), "echo custom".into()],
             invocation: None,
             created: 0,

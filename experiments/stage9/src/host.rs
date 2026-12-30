@@ -101,7 +101,9 @@ pub fn launch(i: &Intent) -> Result<()> {
         c.args(["-p", prop]);
     }
     #[cfg(feature = "network")]
-    if i.terminal.is_some() {
+    if i.terminal_job {
+        c.args(["-p", "RuntimeMaxSec=60s"]);
+    } else if i.terminal.is_some() {
         c.args(["-p", "RuntimeMaxSec=600s"]);
     } else if i.capture {
         c.args(["-p", "RuntimeMaxSec=12s"]);
@@ -252,7 +254,9 @@ pub fn live(i: &Intent, child: &Fields, waiting: bool) -> Result<()> {
     );
     let runtime = "infinity";
     #[cfg(feature = "network")]
-    let runtime = if i.terminal.is_some() {
+    let runtime = if i.terminal_job {
+        "1min"
+    } else if i.terminal.is_some() {
         "10min"
     } else if i.capture {
         "12s"

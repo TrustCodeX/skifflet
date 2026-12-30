@@ -1,7 +1,7 @@
 //! No paths, environment, privileged flags, arbitrary signals or registry credentials.
 use serde::{Deserialize, Serialize};
 pub const UID: u32 = 65524;
-pub const SOCKET: &str = "/run/skifflet-v0260-jobs/native.sock";
+pub const SOCKET: &str = "/run/skifflet-v0270-jobs/native.sock";
 pub const MAX: usize = 2048;
 pub const STREAM: usize = 4096;
 // JSON byte arrays need at most four characters per byte, plus object metadata.
@@ -17,8 +17,17 @@ pub enum Request {
         image: String,
         name: Option<String>,
         argv: Vec<String>,
+        #[serde(default)]
+        terminal: Option<[u16; 2]>,
     },
     List,
+    Attach {
+        id: String,
+    },
+    Resize {
+        id: String,
+        size: [u16; 2],
+    },
     Member {
         target: String,
         action: Action,
