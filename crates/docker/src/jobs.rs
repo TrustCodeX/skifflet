@@ -133,8 +133,19 @@ fn create(body: &[u8], name: Option<String>) -> Result<Request> {
     let image = serde_json::from_value(obj.remove("Image").context("image")?)?;
     let argv = serde_json::from_value(obj.remove("Cmd").context("command")?)?;
     let attached = obj.remove("AttachStdout").context("stdout")?;
-    ensure!(attached.is_boolean() && obj.remove("AttachStderr") == Some(attached));
+    ensure!(attached.is_boolean() && obj.remove("AttachStderr") == Some(attached.clone()));
     let mut defaults: Value = serde_json::from_str(include_str!("create-defaults.json"))?;
+    let terminal = if v["Tty"] == true {
+        ensure!(attached == true);
+        for key in ["Tty", "OpenStdin", "StdinOnce", "AttachStdin"] {
+            defaults[key] = json!(true);
+        }
+        let size = dimensions(&v["HostConfig"]["ConsoleSize"])?;
+        defaults["HostConfig"]["ConsoleSize"] = json!(size);
+        Some(size)
+    } else {
+        None
+    };
     if matches!(v["User"].as_str(), Some("65532" | "65532:65532")) {
         defaults["User"] = v["User"].clone();
     }
@@ -157,20 +168,83 @@ fn create(body: &[u8], name: Option<String>) -> Result<Request> {
         image,
         name,
         argv,
-        terminal: None,
+        terminal,
     })
 }
 
 fn call(req: Request) -> Result<Value> {
+    exchange(req).map(|(v, _)| v)
+}
+fn exchange(req: Request) -> Result<(Value, UnixStream)> {
     let mut s = UnixStream::connect(api::jobs::SOCKET)?;
     api::authenticate(&s)?;
     api::send(&mut s, &req, api::jobs::MAX)?;
-    api::receive(
+    let result = api::receive(
         &mut s,
         api::jobs::REPLY,
         Instant::now() + Duration::from_secs(8),
-    )
+    )?;
+    Ok((result, s))
 }
+fn dimensions(value: &Value) -> Result<[u16; 2]> {
+    let size: [u16; 2] = serde_json::from_value(value.clone())?;
+    ensure!(size.iter().all(|n| (1..=4096).contains(n)));
+    Ok(size)
+}
+fn resize(s: &mut UnixStream, id: &str, args: &BTreeMap<String, String>) -> Result<()> {
+    let (Some(h), Some(w)) = (args.get("h"), args.get("w")) else {
+        return reply(s, 400, Value::Null);
+    };
+    let (Ok(rows), Ok(cols)) = (h.parse::<u16>(), w.parse::<u16>()) else {
+        return reply(s, 400, Value::Null);
+    };
+    if args.len() != 2 || dimensions(&json!([rows, cols])).is_err() {
+        return reply(s, 400, Value::Null);
+    }
+    let r = call(Request::Resize {
+        id: id.to_owned(),
+        size: [rows, cols],
+    })?;
+    reply(s, status(&r), Value::Null)
+}
+fn interactive(s: &mut UnixStream, request: Request, committed: &mut bool) -> Result<()> {
+    use std::os::fd::AsRawFd;
+    let (r, mut peer) = exchange(request)?;
+    if status(&r) != 101 {
+        return reply(s, status(&r), Value::Null);
+    }
+    *committed = true;
+    s.write_all(b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Type: application/vnd.docker.raw-stream\r\n\r\n")?;
+    s.set_read_timeout(Some(Duration::from_secs(2)))?;
+    peer.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut buf = [0u8; 4096];
+    let end = Instant::now() + Duration::from_secs(75);
+    while Instant::now() < end {
+        let mut fds = [s.as_raw_fd(), peer.as_raw_fd()].map(|fd| libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        });
+        // The sockets are owned for the complete poll and bounded reads.
+        ensure!(unsafe { libc::poll(fds.as_mut_ptr(), 2, 250) } >= 0);
+        if fds[1].revents != 0 {
+            let n = peer.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            s.write_all(&buf[..n])?;
+        }
+        if fds[0].revents != 0 {
+            let n = s.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            peer.write_all(&buf[..n])?;
+        }
+    }
+    Ok(())
+}
+
 fn member(target: &str, action: Action) -> Result<Value> {
     call(Request::Member {
         target: target.into(),
@@ -213,7 +287,7 @@ fn status(v: &Value) -> u16 {
 }
 
 fn poll(id: &str, action: Action, ready: impl Fn(&Value) -> bool) -> Result<Value> {
-    let until = Instant::now() + Duration::from_secs(35);
+    let until = Instant::now() + Duration::from_secs(75);
     while Instant::now() < until {
         let v = member(id, action)?;
         ensure!(status(&v) == 200);
@@ -287,7 +361,7 @@ fn pull(s: &mut UnixStream, image: String) -> Result<()> {
 
 fn inspect(v: &Value) -> Value {
     json!({"Id":v["id"],"Created":v["created"].as_u64().map(|t|resources::timestamp(t.saturating_mul(1000000000))),"Name":format!("/{}",v["name"].as_str().unwrap_or_default()),
-        "Config":{"Image":v["image"],"Cmd":v["argv"],"Tty":false,"User":"65532:65532"},
+        "Config":{"Image":v["image"],"Cmd":v["argv"],"Tty":v["tty"],"User":"65532:65532"},
         "HostConfig":{"ReadonlyRootfs":true,"NetworkMode":"none","Memory":67108864,"PidsLimit":32,"NanoCpus":1000000000},
         "State":{"Status":v["state"],"Running":v["state"]=="running","ExitCode":v["code"]}})
 }
@@ -363,6 +437,7 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
             let r = member(target, Action::Remove)?;
             reply(s, status(&r), Value::Null)
         }
+        ("POST", "resize") => resize(s, target, &args),
         ("POST", "start") if args.is_empty() => {
             let r = member(target, Action::Start)?;
             if status(&r) != 202 {
@@ -381,7 +456,8 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
             let attach = op == "attach";
             let valid = if attach {
                 h.upgrade
-                    && args.len() == 3
+                    && (args.len() == 3
+                        || (args.len() == 4 && args.get("stdin").is_some_and(|v| v == "1")))
                     && ["stderr", "stdout", "stream"]
                         .iter()
                         .all(|k| args.get(*k).is_some_and(|v| v == "1"))
@@ -400,6 +476,15 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
                 return reject(s, status(&r));
             }
             let id = r["id"].as_str().context("id")?;
+            if attach && r["tty"] == true {
+                if args.get("stdin").is_none_or(|v| v != "1") {
+                    return reject(s, 400);
+                }
+                return interactive(s, Request::Attach { id: id.into() }, committed);
+            }
+            if attach && args.contains_key("stdin") {
+                return reject(s, 400);
+            }
             *committed = true;
             if attach {
                 s.write_all(b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\n\r\n")?;
@@ -436,6 +521,53 @@ pub(super) fn serve(mut s: UnixStream) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn terminal_create_requires_matching_flags() -> Result<()> {
+        let mut v: Value = serde_json::from_str(include_str!("create-defaults.json"))?;
+        v["Image"] = json!("alpine:3.22");
+        v["Cmd"] = json!(["sh"]);
+        for k in [
+            "AttachStdin",
+            "AttachStdout",
+            "AttachStderr",
+            "StdinOnce",
+            "OpenStdin",
+            "Tty",
+        ] {
+            v[k] = json!(true);
+        }
+        v["HostConfig"]["ConsoleSize"] = json!([24, 80]);
+        let parse = |value: &Value| create(value.to_string().as_bytes(), None);
+        assert!(matches!(
+            parse(&v)?,
+            Request::Create {
+                terminal: Some([24, 80]),
+                ..
+            }
+        ));
+        for key in [
+            "AttachStdin",
+            "AttachStdout",
+            "AttachStderr",
+            "StdinOnce",
+            "OpenStdin",
+            "Tty",
+        ] {
+            let mut bad = v.clone();
+            bad[key] = json!(false);
+            assert!(parse(&bad).is_err());
+        }
+        for size in [
+            json!([0, 80]),
+            json!([24, 4097]),
+            json!([24]),
+            json!([1, 1, 1]),
+        ] {
+            v["HostConfig"]["ConsoleSize"] = size;
+            assert!(parse(&v).is_err());
+        }
+        Ok(())
+    }
     #[test]
     fn pull_selectors_stay_separate() {
         let pin = format!("sha256:{}", "a".repeat(64));
