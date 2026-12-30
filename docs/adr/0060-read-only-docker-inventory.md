@@ -58,5 +58,7 @@ unexpected authority, fabricated capabilities and identity drift.
 
 ## Outcome
 
-Proposed for Linux 0.22.0-dev.1. Full Engine API support, Compose against
-the adapter, Desktop and macOS remain separate qualifications.
+Two [Linux 0.22.0-dev.1 trial runs](../../validation/v0220/README.md)
+verified scoped listings with the original client. The adapter rejected
+size accounting and writes. Full Engine API support, Compose against the
+adapter, Desktop and macOS remain separate qualifications.

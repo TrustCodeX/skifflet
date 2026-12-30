@@ -87,7 +87,8 @@ Track the [comparison](0038-docker-conformance.md#four-service-comparison)
 separately from original Docker client support, Mac behavior and
 [release qualification](0024-alpha-release-criteria.md).
 
-The v0.22.0 [read-only adapter trial](0060-read-only-docker-inventory.md)
+The [v0.22.0 report](../../validation/v0220/README.md) for the
+[read-only adapter trial](0060-read-only-docker-inventory.md)
 starts the original-client suite with Docker container listings.
 
 ## Product architecture after the limited alpha

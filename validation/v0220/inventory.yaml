@@ -1,0 +1,38 @@
+name: inventory
+services:
+  cache:
+    image: "fixture/redis@sha256:1d08193a2eb9285a88374e2e6abc8b4c9f4d29297ee5d02fb29e4ab4746ce8bf"
+    pull_policy: never
+    read_only: true
+    networks: [back]
+    command: ["--bind", "127.0.0.1", "--port", "6379", "--save", "", "--appendonly", "no", "--dir", "/scratch", "--maxmemory", "8mb", "--maxclients", "32", "--set-proc-title", "no", "--daemonize", "no"]
+    user: "65528:65528"
+    mem_limit: 64m
+    cpus: "1"
+    pids_limit: 32
+    volumes:
+      - {type: tmpfs, target: /scratch, tmpfs: {size: 1048576}}
+    healthcheck:
+      test: ["CMD", "/verify", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 5
+  queue:
+    image: "fixture/redis@sha256:1d08193a2eb9285a88374e2e6abc8b4c9f4d29297ee5d02fb29e4ab4746ce8bf"
+    pull_policy: never
+    read_only: true
+    networks: [back]
+    command: ["--bind", "127.0.0.1", "--port", "6379", "--save", "", "--appendonly", "no", "--dir", "/scratch", "--maxmemory", "8mb", "--maxclients", "32", "--set-proc-title", "no", "--daemonize", "no"]
+    user: "65528:65528"
+    mem_limit: 64m
+    cpus: "1"
+    pids_limit: 32
+    volumes:
+      - {type: tmpfs, target: /scratch, tmpfs: {size: 1048576}}
+    healthcheck:
+      test: ["CMD", "/verify", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 5
+networks:
+  back: {internal: true}

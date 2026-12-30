@@ -186,6 +186,16 @@ package downloads. The default shell stays offline and unprivileged.
 The [offline smoke test](experiments/macos/results/README.md) still runs
 three fixed workloads. These trials are separate from the amd64 evaluation.
 
+## List services with the original Docker CLI
+
+**Linux 0.22.0-dev.1** · [Read-only Docker API trial](validation/v0220/README.md).
+
+With the optional adapter running and the dedicated lab context configured,
+use `docker --context skifflet ps` or `docker --context skifflet ps -a`.
+Two runs verified active and stopped containers, filters and stable
+identities for one project. The native CLI still controls all changes.
+The original Compose plugin remains untested against this endpoint.
+
 ## One service across several hosts
 
 Suppose checkout needs the payments **Service** to place an order. It
