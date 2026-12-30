@@ -1,6 +1,6 @@
 //! Dedicated Docker CLI profile with bounded request bodies and one request per socket.
 use super::*;
-use api::jobs::{Action, Request};
+use api::jobs::{Action, Mount, Request, Resources};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -129,6 +129,48 @@ fn unique(raw: &[u8], v: &Value) -> bool {
     keys(v) == count
 }
 
+fn bindings() -> Value {
+    json!({"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]})
+}
+
+fn run_resources(v: &Value, defaults: &mut Value) -> Result<Resources> {
+    let mut resources = Resources::default();
+    if !v["Env"].is_null() {
+        resources.env = serde_json::from_value(v["Env"].clone())?;
+        api::Launch {
+            env: resources.env.clone(),
+            ..Default::default()
+        }
+        .validate()?;
+        defaults["Env"] = v["Env"].clone();
+    }
+    let binds = &v["HostConfig"]["Binds"];
+    if !binds.is_null() {
+        let [spec]: [String; 1] = serde_json::from_value(binds.clone())?;
+        let (name, target) = spec.split_once(':').context("named volume required")?;
+        ensure!(
+            (1..=63).contains(&name.len())
+                && name.as_bytes()[0].is_ascii_alphanumeric()
+                && name
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"-_".contains(&c))
+                && matches!(target, "/data" | "/data:rw" | "/data:ro")
+        );
+        resources.volume = Some(Mount {
+            name: name.into(),
+            readonly: target == "/data:ro",
+        });
+        defaults["HostConfig"]["Binds"] = binds.clone();
+    }
+    if v["HostConfig"]["PortBindings"] == bindings() {
+        ensure!(v["HostConfig"]["NetworkMode"] == "default");
+        defaults["HostConfig"]["PortBindings"] = bindings();
+        defaults["ExposedPorts"] = json!({"8080/tcp":{}});
+        resources.publish = true;
+    }
+    Ok(resources)
+}
+
 fn create(body: &[u8], name: Option<String>) -> Result<Request> {
     let mut v: Value = serde_json::from_slice(body)?;
     ensure!(unique(body, &v));
@@ -166,13 +208,14 @@ fn create(body: &[u8], name: Option<String>) -> Result<Request> {
         defaults["HostConfig"]["NetworkMode"] = json!("none");
         defaults["NetworkingConfig"] = json!({"EndpointsConfig":{}});
     }
-    ensure!(v == defaults);
+    let resources = run_resources(&v, &mut defaults)?;
+    ensure!(v == defaults && (terminal.is_none() || resources == Resources::default()));
     Ok(Request::Create {
         image,
         name,
         argv,
         terminal,
-        resources: Default::default(),
+        resources,
     })
 }
 
@@ -376,10 +419,30 @@ fn exec_body(body: &[u8], start: bool) -> Result<[u16; 2]> {
     Ok(size)
 }
 
+fn published(v: &Value) -> bool {
+    v["resources"]["publish"] == true && v["state"] == "running"
+}
+fn ports(v: &Value) -> Value {
+    if published(v) {
+        json!([{"IP":"127.0.0.1","PrivatePort":8080,"PublicPort":18080,"Type":"tcp"}])
+    } else {
+        json!([])
+    }
+}
 fn inspect(v: &Value) -> Value {
+    let r = &v["resources"];
+    let volume = &r["volume"];
+    let mounts = if volume.is_null() {
+        json!([])
+    } else {
+        json!([{"Type":"volume","Name":volume["name"],"Destination":"/data","Driver":"local","RW":volume["readonly"]==false}])
+    };
+    let requested = r["publish"] == true;
     json!({"Id":v["id"],"Created":v["created"].as_u64().map(|t|resources::timestamp(t.saturating_mul(1000000000))),"Name":format!("/{}",v["name"].as_str().unwrap_or_default()),
-        "Config":{"Image":v["image"],"Cmd":v["argv"],"Tty":v["tty"],"User":"65532:65532"},
-        "HostConfig":{"ReadonlyRootfs":true,"NetworkMode":"none","Memory":67108864,"PidsLimit":32,"NanoCpus":1000000000},
+        "Mounts":mounts,
+        "NetworkSettings":{"Ports":if published(v) {bindings()} else {json!({})}},
+        "Config":{"Env":r["env"],"ExposedPorts":if requested{json!({"8080/tcp":{}})}else{json!({})},"Image":v["image"],"Cmd":v["argv"],"Tty":v["tty"],"User":"65532:65532"},
+        "HostConfig":{"ReadonlyRootfs":true,"NetworkMode":if requested {"private"}else{"none"},"PortBindings":if requested{bindings()}else{json!({})},"Memory":67108864,"PidsLimit":32,"NanoCpus":1000000000},
         "State":{"Status":v["state"],"Running":v["state"]=="running","ExitCode":v["code"]}})
 }
 
@@ -467,7 +530,7 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
         }
         let list = call(Request::List)?;
         let items=list["rows"].as_array().context("inventory")?.iter().filter(|r| !args.is_empty() || r["state"]=="running").map(|v|{
-            json!({"Id":v["id"],"Created":v["created"],"Names":[inspect(v)["Name"].clone()],"Image":v["image"],"State":v["state"],"Status":v["state"],"Command":v["argv"].as_array().map(|a|a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))})
+            json!({"Id":v["id"],"Created":v["created"],"Ports":ports(v),"Names":[inspect(v)["Name"].clone()],"Image":v["image"],"State":v["state"],"Status":v["state"],"Command":v["argv"].as_array().map(|a|a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))})
         }).collect::<Vec<_>>();
         return reply(s, 200, json!(items));
     }
@@ -687,6 +750,50 @@ mod tests {
             [1, 0, 0, 0, 0, 0, 0, 2, 0, 255, 2, 0, 0, 0, 0, 0, 0, 1, b'x']
         );
         assert!(frame(&mut out, 1, &[0; api::jobs::STREAM + 1]).is_err());
+        Ok(())
+    }
+    #[test]
+    fn named_run_profile() -> Result<()> {
+        let mut v: Value = serde_json::from_str(include_str!("create-defaults.json"))?;
+        v["Image"] = json!("busybox");
+        v["Cmd"] = json!(["true"]);
+        v["AttachStdout"] = json!(false);
+        v["AttachStderr"] = json!(false);
+        v["Env"] = json!(["MESSAGE=a=b"]);
+        v["HostConfig"]["Binds"] = json!(["demo-data:/data:ro"]);
+        v["HostConfig"]["PortBindings"] = bindings();
+        v["ExposedPorts"] = json!({"8080/tcp":{}});
+        let parse = |x: &Value| create(x.to_string().as_bytes(), None);
+        let Request::Create { resources: r, .. } = parse(&v)? else {
+            panic!()
+        };
+        assert_eq!(r.env, ["MESSAGE=a=b"]);
+        assert!(r.publish && r.volume.as_ref().unwrap().readonly);
+        let mut state = json!({"state":"created","resources":r});
+        assert_eq!(inspect(&state)["Mounts"][0]["RW"], false);
+        assert_eq!(inspect(&state)["NetworkSettings"]["Ports"], json!({}));
+        state["state"] = json!("running");
+        assert_eq!(inspect(&state)["NetworkSettings"]["Ports"], bindings());
+        for (path, bad) in [
+            ("/HostConfig/Binds", json!(["/tmp:/data"])),
+            ("/HostConfig/Binds", json!(["vol:/data", "other:/data"])),
+            ("/HostConfig/Binds", json!(["vol:/data:z"])),
+            ("/HostConfig/Binds", json!(["vol:/etc"])),
+            ("/HostConfig/NetworkMode", json!("none")),
+            ("/HostConfig/PortBindings", json!({"8080/udp":[]})),
+            (
+                "/HostConfig/PortBindings/8080~1tcp/0/HostIp",
+                json!("0.0.0.0"),
+            ),
+            ("/ExposedPorts", json!({})),
+            ("/Env", json!(["MESSAGE"])),
+            ("/Env", json!(["MESSAGE=a", "MESSAGE=b"])),
+            ("/Env", json!(["PATH=/"])),
+        ] {
+            let mut changed = v.clone();
+            *changed.pointer_mut(path).unwrap() = bad;
+            assert!(parse(&changed).is_err(), "{path}");
+        }
         Ok(())
     }
     #[test]
