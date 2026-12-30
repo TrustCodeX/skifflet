@@ -140,19 +140,6 @@ fn service(name: &str, v: &Value) -> Result<Service> {
         ],
         &path,
     )?;
-    if let Some(vars) = map.get("environment") {
-        ensure!(
-            vars.as_object().is_some_and(|items| !items.is_empty()
-                && items.iter().all(|(key, v)| matches!(
-                    key.as_str(),
-                    "CACHE_LIMIT" | "SITE_NAME" | "REPORT" | "LANG"
-                ) && v.as_str().is_some_and(|s| !s.is_empty()
-                    && s.len() <= 32
-                    && s.bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_'))))),
-            "{path}.environment requires reviewed literal variables"
-        );
-    }
     let image = v["image"]
         .as_str()
         .with_context(|| format!("{path}.image is required"))?;
@@ -235,7 +222,16 @@ fn parse_named(text: &str, project_name: Option<&str>) -> Result<Project> {
     parse_settings(text, project_name, "")
 }
 
+#[cfg(test)]
 fn parse_settings(text: &str, project_name: Option<&str>, settings: &str) -> Result<Project> {
+    parse_at(text, project_name, settings, None)
+}
+fn parse_at(
+    text: &str,
+    project_name: Option<&str>,
+    settings: &str,
+    root: Option<&std::path::Path>,
+) -> Result<Project> {
     ensure!(
         text.len() <= MAX_BYTES as usize,
         "Compose input exceeds 64 KiB"
@@ -254,7 +250,7 @@ fn parse_settings(text: &str, project_name: Option<&str>, settings: &str) -> Res
     options.with_snippet = false;
     let mut doc: Value = serde_saphyr::from_str_with_options(text, options)
         .map_err(|_| anyhow::anyhow!("invalid or unsupported Compose YAML"))?;
-    settings::resolve(&mut doc, settings)?;
+    settings::resolve(&mut doc, settings, root)?;
     fields(
         &doc,
         &["name", "services", "volumes", "networks", "secrets"],
@@ -304,7 +300,12 @@ pub fn load(path: &str, project_name: Option<&str>, settings: Option<&str>) -> R
         .map(|s| read_file(s, 4096))
         .transpose()?
         .unwrap_or_default();
-    parse_settings(&text, project_name, &public).with_context(|| format!("Compose file {path:?}"))
+    let root = std::path::Path::new(path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    parse_at(&text, project_name, &public, Some(root))
+        .with_context(|| format!("Compose file {path:?}"))
 }
 
 #[cfg(test)]

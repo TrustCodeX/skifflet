@@ -11,7 +11,7 @@ use std::{
 };
 use volume::Volume;
 
-const INPUT: &str = "/srv/skifflet-v0150/input";
+const INPUT: &str = "/srv/skifflet-v0160/input";
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct Identity {
