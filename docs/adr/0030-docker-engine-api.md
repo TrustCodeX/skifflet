@@ -138,4 +138,7 @@ custom arguments and bounded stdout and stderr in a separate
 [ADR 0066](0066-docker-run-resources.md) adds a separate
 [Docker run trial](../../validation/v0280/README.md) for named volume reuse,
 environment assignments and loopback publication.
+[ADR 0067](0067-docker-standalone-services.md) extends standalone jobs
+with [long-lived services](../../validation/v0290/README.md), configurable
+resource sets and a stop operation bound to the current invocation.
 The original Compose plugin remains untested.
