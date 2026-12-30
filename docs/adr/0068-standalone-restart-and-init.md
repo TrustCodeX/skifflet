@@ -68,3 +68,7 @@ The [Linux trial](../../validation/v0300/README.md) recovered the HTTP
 service once after an orderly reboot. The manually stopped peer retained
 its exit status. The initial dynamic init failed inside Alpine. Install
 the static binary separately when building the controller with glibc.
+
+[ADR 0069](0069-installed-controller-recovery.md) adds automatic drain
+ordering and replacement of an invocation that lost its HTTP relay
+after a controller failure. It retains the manual stop and retry bounds.

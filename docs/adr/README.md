@@ -74,7 +74,7 @@ would change the decision. The first record establishes the process.
 | [0066](0066-docker-run-resources.md) | How can Docker run configure a standalone job, retain its data and publish one private TCP service? | Proposed |
 | [0067](0067-docker-standalone-services.md) | How can a detached Docker service hold multiple named volumes and TCP mappings until stopped? | Proposed |
 | [0068](0068-standalone-restart-and-init.md) | When may a detached service restart, recover after boot and delegate PID 1 to init? [Trial](../../validation/v0300/README.md) | Proposed |
-| [0069](0069-installed-controller-recovery.md) | How can an installed controller recover failed services without duplicating workloads or undoing a stop? | Proposed |
+| [0069](0069-installed-controller-recovery.md) | How can an installed controller recover failed services without duplicating workloads or undoing a stop? [Trial](../../validation/v0310/README.md) | Proposed |
 
 ## Linux Compose review sequence
 
