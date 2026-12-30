@@ -16,6 +16,7 @@ mod oci;
 mod profile;
 #[cfg(not(feature = "network"))]
 compile_error!("the preview requires network ownership hooks");
+mod job_pty;
 mod storage;
 mod store;
 mod terminal;
@@ -36,9 +37,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v0260/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v0260";
-const CONTROLLER: &str = "/system.slice/skifflet-v0260.service";
+const BIN: &str = "/opt/skifflet-v0270/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v0270";
+const CONTROLLER: &str = "/system.slice/skifflet-v0270.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 // Only the explicitly instrumented guest build checks root-owned, one-shot

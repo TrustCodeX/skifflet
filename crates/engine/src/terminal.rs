@@ -27,6 +27,11 @@ pub fn configure(spec: &mut Value) {
         )
     });
     env.extend(["TERM=dumb", "PS1=skifflet:\\w$ ", "HISTFILE=/dev/null"].map(|s| json!(s)));
+    devices(spec);
+    command_syscalls(spec);
+}
+
+pub fn devices(spec: &mut Value) {
     // A readonlyPaths remount adds nodev. Make the private /dev directory
     // non-writable to the application instead. The image root remains read-only.
     let mounts = spec["mounts"].as_array_mut().unwrap();
@@ -43,7 +48,6 @@ pub fn configure(spec: &mut Value) {
         .as_array_mut()
         .unwrap()
         .retain(|p| p != "/dev");
-    command_syscalls(spec);
 }
 
 // A non-interactive shell may also need pipes and child processes.
