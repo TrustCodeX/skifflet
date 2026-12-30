@@ -71,6 +71,7 @@ would change the decision. The first record establishes the process.
 | [0063](0063-docker-pull-create-run.md) | How can a scoped Docker client import, create and run standalone containers? | Proposed |
 | [0064](0064-public-docker-jobs.md) | How can the original Docker CLI run public Hub images with custom arguments under local policy? | Proposed |
 | [0065](0065-docker-interactive-terminal.md) | How can the Docker CLI attach an interactive shell at start or inside a running container? | Proposed |
+| [0066](0066-docker-run-resources.md) | How can Docker run configure a standalone job, retain its data and publish one private TCP service? | Proposed |
 
 ## Linux Compose review sequence
 
