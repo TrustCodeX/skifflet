@@ -272,6 +272,9 @@ impl Engine {
             }
             ComposeAction::Up { request } => ("up", request),
             ComposeAction::Down { request } => ("down", request),
+            _ => {
+                return Ok(json!({"outcome":"rejected","reason":"lifecycle requires OCI Compose"}))
+            }
         };
         if key.is_empty()
             || key.len() > 64

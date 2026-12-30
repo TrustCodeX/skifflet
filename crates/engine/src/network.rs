@@ -249,6 +249,12 @@ impl Network {
             }
         }
     }
+    pub fn hold(&self, i: &Intent) -> Result<()> {
+        self.lan(i.network.as_deref(), |l| l.hold(i))
+    }
+    pub fn promote(&self, i: &Intent, f: &host::Fields) -> Result<()> {
+        self.lan(i.network.as_deref(), |l| l.promote(i, f))
+    }
     pub fn attach(&self, i: &Intent, fields: &host::Fields) -> Result<()> {
         if i.options.network.is_some() {
             return self.lan(i.network.as_deref(), |l| l.attach(i, fields));
@@ -283,6 +289,8 @@ impl Network {
             } else {
                 None
             };
+            let pending = self.lan(i.network.as_deref(), |l| l.pending(i));
+            let address = address.filter(|_| !pending);
             let links = lan::links(i);
             view["network"] = json!({"attachments":links.map(|l|&l.networks),"publications":links.map(|l|&l.ports),"name":name,"alias":i.options.name,"generation":i.network,
                 "address":address,"attached":address.is_some(),"requested":i.options.publish,

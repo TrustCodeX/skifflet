@@ -17,6 +17,27 @@ fn request(args: &[&str]) -> Result<String> {
 }
 pub fn execute(model: Project, cmd: &[&str], json: bool) -> Result<()> {
     let action = match cmd {
+        ["up", "--expect", generation, revision, args @ ..]
+        | ["up", "-d" | "--detach", "--expect", generation, revision, args @ ..] => {
+            ComposeAction::Apply {
+                request: request(args)?,
+                generation: generation.to_string(),
+                revision: revision.to_string(),
+            }
+        }
+        ["stop", args @ ..] => ComposeAction::Stop {
+            request: request(args)?,
+        },
+        ["restart", name, args @ ..] if model.services.contains_key(*name) => {
+            ComposeAction::Restart {
+                request: request(args)?,
+                service: Some(name.to_string()),
+            }
+        }
+        ["restart", args @ ..] => ComposeAction::Restart {
+            request: request(args)?,
+            service: None,
+        },
         ["up", "-d" | "--detach", args @ ..] | ["up", args @ ..] => ComposeAction::Up {
             request: request(args)?,
         },
@@ -37,7 +58,7 @@ pub fn execute(model: Project, cmd: &[&str], json: bool) -> Result<()> {
     let logs = matches!(action, ComposeAction::Logs { .. });
     let op = Operation::Compose { project, action };
     let mut client = Client::local();
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(65);
     let mut reply = client.call(&op)?;
     while reply["outcome"] == "pending" && Instant::now() < end {
         thread::sleep(Duration::from_millis(100));

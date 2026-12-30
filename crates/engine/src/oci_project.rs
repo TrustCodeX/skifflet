@@ -2,6 +2,8 @@
 //! Never resume a held service without the original network generation.
 use super::*;
 use api::OciProject;
+#[path = "changes.rs"]
+mod changes;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS oci_volumes(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,project TEXT NOT NULL,service TEXT NOT NULL,target TEXT NOT NULL);
@@ -14,7 +16,14 @@ CREATE TABLE IF NOT EXISTS oci_members(
  position INTEGER NOT NULL, service TEXT NOT NULL, image TEXT NOT NULL,
  dependencies TEXT NOT NULL,budget INTEGER NOT NULL,restarts INTEGER NOT NULL,
  invocation TEXT UNIQUE NOT NULL REFERENCES attempts(id),
- PRIMARY KEY(generation,position), UNIQUE(generation,service));";
+ PRIMARY KEY(generation,position), UNIQUE(generation,service));
+CREATE TABLE IF NOT EXISTS oci_models(revision TEXT PRIMARY KEY, model TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS oci_changes(
+ generation TEXT NOT NULL REFERENCES oci_projects(generation),request TEXT NOT NULL,
+ position INTEGER NOT NULL,service TEXT NOT NULL,owner TEXT NOT NULL,
+ target TEXT NOT NULL REFERENCES oci_models(revision),kind TEXT NOT NULL,
+ phase TEXT NOT NULL,candidate TEXT NOT NULL,
+ PRIMARY KEY(generation,request,service));";
 
 struct Group {
     generation: String,
@@ -320,7 +329,7 @@ impl Engine {
         }
         Ok(
             json!({"outcome":"ok","project":name,"phase":group.map_or("down",|g|&g.phase),
-            "generation":group.map(|g|&g.generation),"revision":group.map(|g|&g.revision),"items":items}),
+            "changes":self.change_view(group)?,"generation":group.map(|g|&g.generation),"revision":group.map(|g|&g.revision),"items":items}),
         )
     }
 
@@ -338,8 +347,10 @@ impl Engine {
             Ok(m) => m,
             Err(e) => return Ok(reject(&e.to_string())),
         };
-        if matches!(action, ComposeAction::Up { .. })
-            && (!hub::current() || epoch.as_ref().and_then(Value::as_str) != hub::epoch())
+        if matches!(
+            action,
+            ComposeAction::Up { .. } | ComposeAction::Apply { .. } | ComposeAction::Restart { .. }
+        ) && (!hub::current() || epoch.as_ref().and_then(Value::as_str) != hub::epoch())
         {
             return Ok(reject("stale project policy"));
         }
@@ -353,6 +364,8 @@ impl Engine {
         let name = &model.name;
         let group = self.group(Some(name))?;
         let active = group.as_ref().filter(|g| g.phase != "down");
+        let mut selected = None;
+        let mut expected = None;
         let (op, key) = match action {
             ComposeAction::Ps {} => return self.oci_view(name, group.as_ref(), false, None),
             ComposeAction::Logs { service } => {
@@ -366,6 +379,19 @@ impl Engine {
             }
             ComposeAction::Up { request } => ("up", request),
             ComposeAction::Down { request } => ("down", request),
+            ComposeAction::Stop { request } => ("stop", request),
+            ComposeAction::Restart { request, service } => {
+                selected = service;
+                ("restart", request)
+            }
+            ComposeAction::Apply {
+                request,
+                generation,
+                revision,
+            } => {
+                expected = Some((generation, revision));
+                ("apply", request)
+            }
         };
         if key.is_empty()
             || key.len() > 64
@@ -375,11 +401,53 @@ impl Engine {
         {
             return Ok(reject("invalid request key"));
         }
-        if let Some(receipt) = self.receipt(name, &key, op, &revision)? {
+        let fingerprint = if selected.is_some() || expected.is_some() {
+            digest(serde_json::to_vec(&(&revision, &selected, &expected))?)
+        } else {
+            revision.clone()
+        };
+        if let Some(receipt) = self.receipt(name, &key, op, &fingerprint)? {
             return Ok(receipt);
         }
+        if let Some((generation, prior)) = &expected {
+            if !active.is_some_and(|g| &g.generation == generation && &g.revision == prior) {
+                return Ok(conflict("stale generation or revision"));
+            }
+        }
+        if let Some(g) = active {
+            if matches!(
+                g.phase.as_str(),
+                "updating" | "pausing" | "stopping" | "aborting"
+            ) {
+                return Ok(conflict("project operation in progress"));
+            }
+            if op == "apply"
+                || op == "restart"
+                || (op == "up"
+                    && matches!(g.phase.as_str(), "stopped" | "partial")
+                    && g.revision == revision)
+            {
+                if op != "apply" && g.revision != revision {
+                    return Ok(conflict("expected matching revision"));
+                }
+                return self.begin_changes(
+                    g,
+                    &project,
+                    &mut model,
+                    changes::Request {
+                        op,
+                        key: &key,
+                        fingerprint: &fingerprint,
+                        selected: selected.as_deref(),
+                        target: &revision,
+                    },
+                );
+            }
+        }
         if active.is_some_and(|g| g.revision != revision) {
-            return Ok(conflict("active revision differs"));
+            return Ok(conflict(
+                "active revision differs, use up --expect GENERATION REVISION",
+            ));
         }
         let mut generation = group.as_ref().map(|g| g.generation.clone());
         let mut plan = None;
@@ -475,12 +543,21 @@ impl Engine {
             ("up", Some(g)) if g.phase == "running" && self.satisfied(g)? => "ok",
             ("up", Some(g)) if g.phase == "starting" => "pending",
             ("up", _) => return Ok(conflict("project requires down")),
+            ("stop", Some(g)) if g.phase == "stopped" => "ok",
+            ("stop", Some(g)) if g.phase == "running" => "pending",
+            ("stop" | "restart" | "apply", _) => {
+                return Ok(conflict("project state does not permit this action"))
+            }
             ("down", None) => "ok",
             ("down", Some(_)) => "pending",
             _ => unreachable!(),
         };
         let tx = self.db.unchecked_transaction()?;
         if let Some((_, intents)) = &plan {
+            tx.execute(
+                "INSERT OR IGNORE INTO oci_models VALUES(?,?)",
+                params![revision, serde_json::to_string(&project)?],
+            )?;
             tx.execute(
                 "INSERT INTO oci_projects VALUES(?,?,?,?,'starting',?)",
                 params![generation, name, revision, model.network, now_ms()? + 30000],
@@ -512,6 +589,8 @@ impl Engine {
                     ],
                 )?;
             }
+        } else if op == "stop" && status == "pending" {
+            ensure!(tx.execute("UPDATE oci_projects SET phase='pausing' WHERE generation=? AND phase='running'",[&generation])?==1);
         } else if op == "down" && active.is_some() {
             tx.execute(
                 "UPDATE oci_projects SET phase='stopping' WHERE generation=?",
@@ -540,7 +619,7 @@ impl Engine {
                 params![phase, g.generation, g.phase]
             )? == 1
         );
-        let outcome = if matches!(phase, "running" | "down") {
+        let outcome = if matches!(phase, "running" | "down" | "stopped") {
             "ok"
         } else {
             "failed"
@@ -559,6 +638,7 @@ impl Engine {
         let old = &m.intent;
         let mut next = Intent::new(&old.workload, &old.profile, old.storage.clone())?;
         ensure!(next.revision == old.revision && next.fixture == old.fixture);
+        next.instance = old.instance.clone();
         next.mounts = old.mounts.clone();
         if let Some(m) = &next.mounts {
             m.verify_sources()?;
@@ -589,7 +669,7 @@ impl Engine {
 
     pub(super) fn oci_tick(&self) -> Result<()> {
         let mut query = self.db.prepare(
-            "SELECT project FROM oci_projects WHERE phase NOT IN ('down','failed') ORDER BY rowid",
+            "SELECT project FROM oci_projects WHERE phase NOT IN ('down','failed','partial','stopped') ORDER BY rowid",
         )?;
         let projects = query
             .query_map([], |r| r.get::<_, String>(0))?
@@ -613,7 +693,10 @@ impl Engine {
     }
     fn tick_group(&self, g: Group) -> Result<()> {
         let members = self.members(&g)?;
-        if matches!(g.phase.as_str(), "stopping" | "aborting") {
+        if g.phase == "updating" {
+            return self.tick_changes(&g, &members);
+        }
+        if matches!(g.phase.as_str(), "stopping" | "aborting" | "pausing") {
             for m in members.into_iter().rev() {
                 let (i, mut p) = (m.intent, m.progress);
                 if p.clean {
@@ -640,6 +723,10 @@ impl Engine {
                     p.stop = true;
                 }
                 return self.save(&i, &p);
+            }
+            if g.phase == "pausing" {
+                self.network.release_project(&g.generation);
+                return self.advance(&g, "stopped");
             }
             for m in self.members(&g)? {
                 if let Some(plan) = m.intent.mounts {

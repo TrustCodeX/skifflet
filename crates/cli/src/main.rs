@@ -10,7 +10,8 @@ use std::{
 };
 
 const HELP: &str = "skifflet info | images | ps [-a [--before INVOCATION]]
-skifflet compose [--env-file FILE] [-f FILE] up [-d] [--request KEY] | down [--request KEY]
+skifflet compose [--env-file FILE] [-f FILE] up [-d] [--expect GENERATION REVISION] [--request KEY]
+skifflet compose [-f FILE] stop | restart [SERVICE] | down [--request KEY]
 skifflet compose [--env-file FILE] [-f FILE] ps | logs [SERVICE]
 skifflet compose [--env-file FILE] [-p PROJECT] -f FILE config [--format json | --volumes]
 skifflet compose [--env-file FILE] [-p PROJECT] -f FILE plan [--local]
@@ -79,12 +80,14 @@ fn main() -> Result<()> {
             let (project, path, command) = match rest {
                 ["-p", project, "-f", path, command @ ..] => (Some(*project), *path, command),
                 ["-f", path, command @ ..] => (None, *path, command),
-                ["up" | "down" | "ps" | "logs", ..] => (None, "compose.yaml", rest),
+                ["stop" | "restart" | "up" | "down" | "ps" | "logs", ..] => {
+                    (None, "compose.yaml", rest)
+                }
                 _ => bail!("{HELP}"),
             };
             let load = || compose::load(path, project, settings);
             let output = match command {
-                ["up" | "ps" | "logs" | "down", ..] => {
+                ["stop" | "restart" | "up" | "ps" | "logs" | "down", ..] => {
                     return compose::lifecycle::execute(load()?, command, json)
                 }
                 ["config", "--volumes"] => {

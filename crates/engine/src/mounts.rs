@@ -180,6 +180,16 @@ impl Mounts {
             work,
         })
     }
+    pub fn compatible(&self, s: Option<&Secret>) -> bool {
+        self.secret.as_ref() == s
+    }
+    pub fn next(&self, id: &str, replace: bool) -> Result<Self> {
+        let mut plan = self.clone();
+        if replace && self.writable() {
+            plan.work = Some(Work::allocate(id, self.uid)?);
+        }
+        Ok(plan)
+    }
     pub fn references(&self, v: &Volume) -> bool {
         self.named
             .values()

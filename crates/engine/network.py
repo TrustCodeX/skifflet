@@ -300,12 +300,14 @@ def join_segments(target, bridge, slot, networks):
             raise
 
 
-def visible(source, members):
+def visible(source, members, pending):
     visible_names = {}
     for client, (segments, _) in members.items():
         if source not in {f"10.42.{n}.{client}" for n in segments}:
             continue
         for slot, (nets, _) in members.items():
+            if slot in pending and client != slot:
+                continue
             for key in sorted(segments.keys() & nets.keys()):
                 for label in nets[key]:
                     visible_names.setdefault(
@@ -334,6 +336,7 @@ def resolver(parent):
     drop_privileges()
     print(inode, flush=True)
     members = {}
+    pending = {}
     while True:
         watches = [fd for _, fds in members.values() for fd in fds]
         ready = select.select([parent, 0, *sockets, *watches], [], [])[0]
@@ -344,11 +347,21 @@ def resolver(parent):
                 for fd in fds:
                     os.close(fd)
                 del members[slot]
+                pending.pop(slot, None)
         if 0 in ready:
             line = sys.stdin.buffer.readline(1024)
             if not line:
                 return
-            slot, helper, main_pid, data = line.split()
+            if line.startswith(b"activate "):
+                _, slot, owner = line.split()
+                if pending.get(int(slot)) != owner:
+                    raise RuntimeError("stale endpoint activation")
+                del pending[int(slot)]
+                print(inode, flush=True)
+                continue
+            hold, slot, helper, main_pid, data = line.split()
+            if hold == b"1":
+                pending[int(slot)] = helper
             slot = int(slot)
             if slot in members or not 2 <= slot <= 7:
                 raise RuntimeError("duplicate endpoint")
@@ -359,7 +372,9 @@ def resolver(parent):
             if udp in ready:
                 try:
                     packet, peer = udp.recvfrom(513)
-                    response = answer(packet, peer[0], visible(peer[0], members))
+                    response = answer(
+                        packet, peer[0], visible(peer[0], members, pending)
+                    )
                     if response:
                         udp.sendto(response, peer)
                 except OSError:
