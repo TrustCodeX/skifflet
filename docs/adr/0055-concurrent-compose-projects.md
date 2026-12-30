@@ -89,4 +89,9 @@ Repeat with a controller interruption between reservation and launch.
 
 ## Outcome
 
-Proposed for Linux v0.17.0. Implementation and validation remain open.
+The [Linux v0.17 preview](../../validation/v0170/README.md) exercises
+a bounded subset of this proposal. The decision remains under review.
+
+The guest ran two independent projects, with up to six reserved
+services. The implementation exposes local service identities. Multi-tenant
+authorization and a distributed catalog feed remain outside this profile.

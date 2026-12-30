@@ -86,10 +86,26 @@ def test():
     for name, port in [("blue", 18080), ("red", 18082)]:
         p.change(name, "up", "start")
         p.g.until(lambda name=name: p.rows(name)["proxy"]["health"] == "healthy")
-        assert p.rows(name)["db"]["address"] == "10.42.0.2"
+        observed = p.rows(name)
+        assert observed["db"]["address"] == "10.42.0.2"
+        assert {
+            b["segment"] for b in observed["api"]["bindings"] if b["kind"] == "internal"
+        } == {0, 1}
+        bindings = observed["proxy"]["bindings"]
+        assert {b["port"] for b in bindings if b["kind"] == "loopback"} == {
+            port,
+            port + 1,
+        }
+        assert not any(b["kind"] == "loopback" for b in observed["db"]["bindings"])
         expect(port, name)
         expect(port + 1, name)
     print("Six services reached their own backends through the same aliases.")
+
+    def owners(name):
+        return {b["id"] for row in p.rows(name).values() for b in row["bindings"]}
+
+    blue, red = owners("blue"), owners("red")
+    assert len(blue) == len(red) == 6 and blue.isdisjoint(red)
     old = p.change("blue", "down", "remove")
     expect(18082, "red")
     p.change("blue", "up", "again")
@@ -97,6 +113,7 @@ def test():
     p.g.until(lambda: p.rows("blue")["proxy"]["health"] == "healthy")
     expect(18080, "blue")
     expect(18083, "red")
+    assert owners("red") == red and owners("blue").isdisjoint(blue | red)
     print("Recreation and stale withdrawal preserved both projects.")
 
 

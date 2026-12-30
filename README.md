@@ -1,5 +1,10 @@
 # Skifflet
 
+**Linux 0.20.0-dev.1** · [Plan and reconcile a four-service application](validation/v0200/README.md).
+Upgrade one API behind Nginx while PostgreSQL, Redis and a second project
+keep their identities. Inspect live bindings, restart a service or stop
+and resume a project. This offline preview leaves the public alpha unchanged.
+
 **Linux 0.19.0-dev.1** · [Keep a private writable root across retries](validation/v0190/README.md).
 
 **Linux 0.18.0-dev.1** · [Isolate two network segments and publish multiple TCP ports](validation/v0180/README.md).

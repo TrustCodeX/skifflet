@@ -40,7 +40,9 @@ def exercise():
     t.submit(cycle, "cycle", "rejected")
     t.submit(t.read("east.yaml", "config"), "same", "pending")
     g.until(lambda: rows("east")["stock"]["health"] == "healthy")
-    assert rows("east")["report"]["phase"] == "held"
+    held = rows("east")["report"]
+    assert held["phase"] == "held" and held["instance"] is None
+    assert "migrate" in held["blocked_by"] and not held["bindings"]
     change("collision", "up", "occupied", "conflict")
     assert not rows("collision")
     change("west", "up", "same")
