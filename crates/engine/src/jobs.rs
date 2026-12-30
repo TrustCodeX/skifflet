@@ -2,6 +2,8 @@
 use super::*;
 use crate::{job_pty, lan, volume};
 use api::jobs::{Resources, Restart};
+#[path = "execution.rs"]
+mod execution;
 #[path = "recovery.rs"]
 mod recovery;
 use api::jobs::{Action, Request, MAX, SOCKET, UID};
@@ -9,8 +11,8 @@ use recovery::Lifecycle;
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::{cell::RefCell, collections::HashMap};
 
-const DRAIN: &str = "/run/skifflet-v0310/drain";
-const ENABLE: &str = "/run/skifflet-v0310/execution-enabled";
+const DRAIN: &str = "/run/skifflet-v0320/drain";
+const ENABLE: &str = "/run/skifflet-v0320/execution-enabled";
 const SQL: &str = "
 CREATE TABLE IF NOT EXISTS standalone(
  id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,revision TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,terminal TEXT NOT NULL,
@@ -78,6 +80,12 @@ impl Scope {
             }
         }
     }
+    fn allows(&self, grant: &Grant, job: &Job) -> bool {
+        match grant {
+            Grant::Installed(policy) => matches!(self, Scope::Public) && policy.allows(job),
+            Grant::Temporary(marker) => self.approved(marker, job),
+        }
+    }
     fn approved(&self, marker: &str, job: &Job) -> bool {
         match self {
             Self::Fixed(pin) => {
@@ -107,7 +115,16 @@ fn valid(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
 }
-fn activation() -> Result<Option<String>> {
+enum Grant {
+    Temporary(String),
+    Installed(execution::Policy),
+}
+
+fn activation(policy: &hub::Policy) -> Result<Option<Grant>> {
+    if policy.job_resources() {
+        // A broken grant closes admission, not observation, stop or cleanup.
+        return Ok(execution::read(policy).ok().map(Grant::Installed));
+    }
     match fs::symlink_metadata(ENABLE) {
         Ok(m) => {
             ensure!(
@@ -117,7 +134,7 @@ fn activation() -> Result<Option<String>> {
                     && m.nlink() == 1
                     && m.len() <= 4096
             );
-            Ok(Some(fs::read_to_string(ENABLE)?))
+            Ok(Some(Grant::Temporary(fs::read_to_string(ENABLE)?)))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
@@ -146,14 +163,22 @@ fn exit_code(result: &Value) -> Result<i64> {
     }
 }
 fn options(policy: &hub::Policy, job: &Job) -> Result<api::Launch> {
-    let r = &job.resources;
+    resource_options(policy, &job.resources, job.terminal.is_some(), &job.id)
+}
+
+fn resource_options(
+    policy: &hub::Policy,
+    r: &Resources,
+    terminal: bool,
+    id: &str,
+) -> Result<api::Launch> {
     let mut options = api::Launch {
         env: r.env.clone(),
         cpu_millis: 1000,
         ..Default::default()
     };
     ensure!(r.distinct());
-    ensure!(!r.init || (policy.allow_job_init && job.terminal.is_none()));
+    ensure!(!r.init || (policy.allow_job_init && !terminal));
     if r.restart != Restart::No {
         ensure!(
             policy.allow_job_restart
@@ -166,7 +191,7 @@ fn options(policy: &hub::Policy, job: &Job) -> Result<api::Launch> {
         );
     }
     if !r.env.is_empty() || !r.volumes.is_empty() || !r.ports.is_empty() {
-        ensure!(policy.job_resources() && job.terminal.is_none());
+        ensure!(policy.job_resources() && !terminal);
         ensure!(r
             .volumes
             .iter()
@@ -174,10 +199,10 @@ fn options(policy: &hub::Policy, job: &Job) -> Result<api::Launch> {
         if !r.ports.is_empty() {
             ensure!(r.ports.iter().all(|port| policy.job_port(port)));
             options.network = Some("private".into());
-            options.name = Some(format!("job-{}", &job.id[..12]));
+            options.name = Some(format!("job-{}", &id[..12]));
         }
     }
-    ensure!(!r.detached || job.terminal.is_none());
+    ensure!(!r.detached || !terminal);
     ensure!(policy.grants(&options));
     Ok(options)
 }
@@ -468,7 +493,7 @@ impl Jobs {
         ensure!(hub::current());
         let policy = hub::policy().context("missing policy")?;
         let jobs = e.jobs(&self.scope, policy)?;
-        let activation = activation()?;
+        let activation = activation(policy)?;
         if activation.is_some() && pulls.busy() {
             return Ok(json!({"status":409}));
         }
@@ -494,9 +519,7 @@ impl Jobs {
         let grant = |j: &Job| {
             policy.allow_terminal
                 && j.terminal.is_none()
-                && activation
-                    .as_ref()
-                    .is_some_and(|m| self.scope.approved(m, j))
+                && activation.as_ref().is_some_and(|m| self.scope.allows(m, j))
         };
         match req {
             Request::ExecCreate { target } => {
@@ -583,9 +606,7 @@ impl Jobs {
                     return Ok(denied);
                 };
                 if !policy.allow_terminal
-                    || !activation
-                        .as_ref()
-                        .is_some_and(|m| self.scope.approved(m, j))
+                    || !activation.as_ref().is_some_and(|m| self.scope.allows(m, j))
                 {
                     return Ok(denied);
                 }
@@ -610,7 +631,7 @@ impl Jobs {
                 let Some(source) = self.scope.source(policy, &image) else {
                     return Ok(denied);
                 };
-                if activation.is_some() || !jobs.is_empty() {
+                if policy.job_resources() || activation.is_some() || !jobs.is_empty() {
                     return Ok(denied);
                 }
                 let result = pulls.request(&source, poll.as_deref())?;
@@ -672,7 +693,7 @@ impl Jobs {
                         .as_secs(),
                 };
                 // Verify the same root, process and limits now and again on start.
-                if !self.scope.approved(&marker, &job) {
+                if !self.scope.allows(&marker, &job) {
                     return Ok(denied);
                 }
                 if options(policy, &job).is_err() {
@@ -786,10 +807,7 @@ impl Jobs {
                         Ok(json!({"status":202,"id":j.id}))
                     }
                     Action::Start => {
-                        if !activation
-                            .as_ref()
-                            .is_some_and(|m| self.scope.approved(m, j))
-                        {
+                        if !activation.as_ref().is_some_and(|m| self.scope.allows(m, j)) {
                             return Ok(denied);
                         }
                         if j.terminal.is_some()
