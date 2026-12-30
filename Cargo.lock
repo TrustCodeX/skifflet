@@ -1088,6 +1088,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "skifflet-docker"
+version = "0.22.0-dev.1"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "skifflet-client",
+]
+
+[[package]]
 name = "skifflet-engine"
 version = "0.22.0-dev.1"
 dependencies = [
