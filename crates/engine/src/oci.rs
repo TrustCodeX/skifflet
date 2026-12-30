@@ -343,6 +343,7 @@ fn strings(v: &Value) -> Result<Vec<String>> {
 // for the private IPC profile. Never run image entrypoint setup as root.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Recipe {
+    pub links: api::Links,
     pub revision: String,
     pub epoch: String,
     pub uid: u32,

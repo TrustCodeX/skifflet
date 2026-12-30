@@ -1,9 +1,6 @@
 //! Controller-local application leases. Only commit reservations after SQLite commits.
 use super::*;
-use crate::{
-    engine::Intent,
-    network::{HELPER, LOCAL},
-};
+use crate::{engine::Intent, network::HELPER};
 use std::{
     io::{BufRead, BufReader, Write},
     net::TcpListener,
@@ -11,15 +8,24 @@ use std::{
     process::{Child, Command, Stdio},
 };
 
-const ADDRESSES: [&str; 6] = [
+const ADDRESSES: [&str; 12] = [
     "10.42.0.2",
     "10.42.0.3",
     "10.42.0.4",
     "10.42.0.5",
     "10.42.0.6",
     "10.42.0.7",
+    "10.42.1.2",
+    "10.42.1.3",
+    "10.42.1.4",
+    "10.42.1.5",
+    "10.42.1.6",
+    "10.42.1.7",
 ];
 
+pub fn links(i: &Intent) -> Option<&api::Links> {
+    Some(&i.process.as_ref()?.recipe.as_ref()?.links)
+}
 struct Helper(Child);
 impl Drop for Helper {
     fn drop(&mut self) {
@@ -68,8 +74,10 @@ pub struct Endpoint {
     label: String,
     address: &'static str,
     pub(super) generation: String,
-    reservation: Option<TcpListener>,
-    helper: Option<Helper>,
+    slot: u8,
+    links: api::Links,
+    reservations: Vec<(TcpListener, u16)>,
+    helpers: Vec<Helper>,
 }
 #[derive(Default)]
 pub struct Lan {
@@ -84,27 +92,45 @@ impl Lan {
             !self.members.iter().any(|m| m.label == label),
             "name already registered"
         );
-        let address = ADDRESSES
-            .into_iter()
-            .find(|a| !self.members.iter().any(|m| m.address == *a))
+        let slot = (2..=7)
+            .find(|a| !self.members.iter().any(|m| m.slot == *a))
             .context("private network full")?;
+        let links = match links(i) {
+            Some(l) => l.clone(),
+            None => api::Links {
+                networks: [(0, vec![label.clone()])].into(),
+                ports: i
+                    .options
+                    .target()?
+                    .map(|p| (18080, p))
+                    .into_iter()
+                    .collect(),
+            },
+        };
+        let segment = *links.networks.keys().next().context("missing network")?;
+        ensure!(segment <= 1);
+        let address = ADDRESSES[usize::from(segment) * 6 + usize::from(slot - 2)];
         let generation = self.members.first().map_or_else(
             || self.project.clone().unwrap_or_else(|| i.id.clone()),
             |m| m.generation.clone(),
         );
-        let reservation = i
-            .options
-            .target()?
-            .map(|_| TcpListener::bind(LOCAL))
-            .transpose()?;
+        let mut reservations = vec![];
+        for (&host, &target) in &links.ports {
+            reservations.push((
+                TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, host))?,
+                target,
+            ));
+        }
         i.network = Some(generation.clone());
         Ok(Endpoint {
             id: i.id.clone(),
             label,
             address,
             generation,
-            reservation,
-            helper: None,
+            slot,
+            links,
+            reservations,
+            helpers: vec![],
         })
     }
     pub fn owns(&self, i: &Intent) -> bool {
@@ -127,7 +153,8 @@ impl Lan {
             .members
             .iter_mut()
             .find(|m| m.id == i.id && Some(&m.generation) == i.network.as_ref())?;
-        (dns.alive() && ep.helper.as_mut()?.alive()).then_some(ep.address)
+        (dns.alive() && !ep.helpers.is_empty() && ep.helpers.iter_mut().all(Helper::alive))
+            .then_some(ep.address)
     }
     pub fn attach(&mut self, i: &Intent, f: &host::Fields) -> Result<()> {
         let ep = self
@@ -135,48 +162,60 @@ impl Lan {
             .iter_mut()
             .find(|m| m.id == i.id && Some(&m.generation) == i.network.as_ref())
             .context("private lease lost")?;
-        ensure!(ep.helper.is_none());
+        ensure!(ep.helpers.is_empty());
         if self.resolver.is_none() {
             self.resolver = Some(Helper::start(&["resolver"], Stdio::piped())?);
         }
         let (dns, inode) = self.resolver.as_mut().unwrap();
         ensure!(dns.alive());
-        let port = i.options.target()?.unwrap_or(0);
-        let input = match ep.reservation.take() {
-            Some(socket) => {
-                ensure!(port != 0 && socket.local_addr()?.to_string() == LOCAL);
-                Stdio::from(OwnedFd::from(socket))
-            }
-            None => {
-                ensure!(port == 0);
-                Stdio::null()
-            }
-        };
-        let (mut helper, actual) = Helper::start(
-            &[
-                &i.id,
-                &f["pid"],
-                &f["start"],
-                &dns.0.id().to_string(),
-                &inode.to_string(),
-                ep.address,
-                &port.to_string(),
-            ],
-            input,
-        )?;
-        ensure!(actual == *inode);
+        // A single helper creates the links. Each extra listener has a separate
+        // unprivileged relay and watches both the resolver and the workload.
+        let registration = serde_json::to_string(&ep.links.networks)?;
+        let mut helpers = Vec::new();
+        let mut listeners = ep.reservations.drain(..);
+        loop {
+            let (input, host, target) = match listeners.next() {
+                Some((socket, target)) => {
+                    let host = socket.local_addr()?.port();
+                    ensure!(ep.links.ports.get(&host) == Some(&target));
+                    (Stdio::from(OwnedFd::from(socket)), host, target)
+                }
+                None if helpers.is_empty() => (Stdio::null(), 0, 0),
+                None => break,
+            };
+            let (helper, actual) = Helper::start(
+                &[
+                    &i.id,
+                    &f["pid"],
+                    &f["start"],
+                    &dns.0.id().to_string(),
+                    &inode.to_string(),
+                    ep.address,
+                    &target.to_string(),
+                    &host.to_string(),
+                    if helpers.is_empty() {
+                        &registration
+                    } else {
+                        ""
+                    },
+                ],
+                input,
+            )?;
+            ensure!(actual == *inode);
+            helpers.push(helper);
+        }
         host::live(i, f, true)?;
         writeln!(
             dns.0.stdin.as_mut().context("missing registration pipe")?,
             "{} {} {} {}",
-            ep.label,
-            ep.address,
-            helper.0.id(),
-            f["pid"]
+            ep.slot,
+            helpers[0].0.id(),
+            f["pid"],
+            registration
         )?;
-        ensure!(dns.ack()? == actual && dns.alive() && helper.alive());
-        network::record(i, f, actual)?;
-        ep.helper = Some(helper);
+        ensure!(dns.ack()? == *inode && dns.alive() && helpers.iter_mut().all(Helper::alive));
+        network::record(i, f, *inode)?;
+        ep.helpers = helpers;
         Ok(())
     }
 }

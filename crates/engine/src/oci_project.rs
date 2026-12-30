@@ -110,6 +110,10 @@ fn prepare(
     ensure!(fs2_available()? > 1 << 30, "low disk space");
     let mut jobs = vec![];
     for job in &model.jobs {
+        ensure!(
+            job.links.ports.is_empty() || hub::policy().is_some_and(|p| p.allow_loopback_publish),
+            "publication denied"
+        );
         let entry = hub::by_source(&job.image).context("missing pinned image")?;
         let key = &entry.key;
         ensure!(job
@@ -121,6 +125,7 @@ fn prepare(
             false,
             &job.options,
             Some(&oci::Recipe {
+                links: job.links.clone(),
                 revision: revision.into(),
                 epoch: hub::epoch().context("policy unavailable")?.into(),
                 uid: job.uid,
@@ -266,7 +271,7 @@ impl Engine {
                 self.network.inspect(&i, &mut view);
                 let mut row = json!({"service":m.name,"dependencies":m.dependencies,"service_id":digest(serde_json::to_vec(&(name,&m.name))?),"health":health,"restarts":m.restarts,"max_restarts":m.budget,"image":m.image,"phase":p.phase,"instance":view["instance"],
                     "storage":view["storage"],"invocation":i.id,"network":g.network,"address":view["network"]["address"],
-                    "published":view["network"]["published"],"requested":i.options.publish,"exit":view["result"]["code"]});
+                    "attachments":view["network"]["attachments"],"publications":view["network"]["publications"],"published":view["network"]["published"],"requested":i.options.publish,"exit":view["result"]["code"]});
                 if logs {
                     let evidence = if p.events.contains_key("launcher") {
                         host::logs(&i, &p.manager()?)?

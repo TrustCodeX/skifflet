@@ -123,7 +123,13 @@ pub fn account(s: &str) -> bool {
     s.split_once(':')
         .map_or_else(|| part(s), |(a, b)| part(a) && part(b))
 }
+#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
+pub struct Links {
+    pub networks: BTreeMap<u8, Vec<String>>,
+    pub ports: BTreeMap<u16, u16>,
+}
 pub struct Job {
+    pub links: Links,
     pub secret: Option<String>,
     pub mounts: BTreeMap<String, String>,
     pub bind: bool,
@@ -185,17 +191,31 @@ impl OciProject {
             key(&name) && (1..=6).contains(&services.len()),
             "expected a named project with one to six services"
         );
-        ensure!(networks.len() == 1, "expected one project network");
-        let (net, decl) = networks.into_iter().next().unwrap();
-        let network = format!("{name}_{net}");
         ensure!(
-            key(&net)
-                && (decl == json!({"name":network,"ipam":{}}) && net == "default"
-                    || decl == json!({"name":network,"ipam":{},"driver":"bridge","internal":true})),
-            "expected an isolated project network"
+            (1..=2).contains(&networks.len()),
+            "expected one or two networks"
         );
+        for (net, decl) in &networks {
+            let label = format!("{name}_{net}");
+            ensure!(
+                key(net)
+                    && (*decl == json!({"name":label,"ipam":{}})
+                        && net == "default"
+                        && networks.len() == 1
+                        || *decl
+                            == json!({"name":label,"ipam":{},"driver":"bridge","internal":true})),
+                "expected isolated project networks"
+            );
+        }
+        let network = networks
+            .keys()
+            .map(|n| format!("{name}_{n}"))
+            .collect::<Vec<_>>()
+            .join(",");
         let mut jobs = vec![];
-        let mut published = false;
+        let mut published = std::collections::BTreeSet::new();
+        let mut labels = std::collections::BTreeMap::<String, String>::new();
+        let mut used = std::collections::BTreeSet::new();
         ensure!(volumes.len() <= 2, "at most two volumes");
         let mut bound = false;
         while !services.is_empty() {
@@ -227,10 +247,47 @@ impl OciProject {
                 }
                 dependencies.insert(provider, edge["condition"].as_str().unwrap().to_owned());
             }
-            ensure!(
-                s.networks == json!({(net.clone()):null}),
-                "service must join the project network"
-            );
+            let mut links = Links {
+                networks: BTreeMap::new(),
+                ports: BTreeMap::new(),
+            };
+            let attached = s
+                .networks
+                .as_object()
+                .context("expected network membership")?;
+            ensure!(!attached.is_empty(), "missing network membership");
+            for (net, settings) in attached {
+                let slot = networks
+                    .keys()
+                    .position(|n| n == net)
+                    .context("undeclared network")? as u8;
+                used.insert(slot);
+                let mut names = vec![id.clone()];
+                if !settings.is_null() {
+                    let aliases: Vec<String> = serde_json::from_value(settings["aliases"].clone())?;
+                    ensure!(
+                        (1..=4).contains(&aliases.len()) && *settings == json!({"aliases":aliases}),
+                        "invalid aliases"
+                    );
+                    names.extend(aliases);
+                }
+                let mut local = std::collections::BTreeSet::new();
+                for label in &names {
+                    ensure!(
+                        key(label)
+                            && label.as_bytes()[0].is_ascii_lowercase()
+                            && !label.contains('_')
+                            && !label.ends_with('-')
+                            && label != "localhost"
+                            && local.insert(label)
+                            && labels
+                                .insert(label.clone(), id.clone())
+                                .is_none_or(|prev| prev == id),
+                        "invalid or ambiguous DNS alias"
+                    );
+                }
+                links.networks.insert(slot, names);
+            }
             ensure!(s.pull_policy == "never", "require pull_policy never");
             let retries = match s.restart.as_deref() {
                 None | Some("no") => 0,
@@ -338,15 +395,26 @@ impl OciProject {
                 options.env.push(format!("{k}={v}"));
             }
             for port in s.ports {
-                let target = port["target"].as_u64().context("invalid TCP target")?;
+                let target = port["target"]
+                    .as_u64()
+                    .filter(|t| (1024..=65535).contains(t))
+                    .context("invalid TCP target")? as u16;
+                let host: u16 = port["published"]
+                    .as_str()
+                    .context("expected explicit host port")?
+                    .parse()?;
                 ensure!(
-                    !published
+                    (1024..=65535).contains(&host)
+                        && published.len() < 6
+                        && published.insert(host)
                         && port
-                            == json!({"host_ip":"127.0.0.1","published":"18080","target":target,"mode":"ingress","protocol":"tcp"}),
-                    "expected one guest loopback TCP mapping"
+                            == json!({"host_ip":"127.0.0.1","published":host.to_string(),"target":target,"mode":"ingress","protocol":"tcp"}),
+                    "expected unique unprivileged loopback TCP mapping"
                 );
-                options.publish = Some(format!("127.0.0.1:18080:{target}"));
-                published = true;
+                links.ports.insert(host, target);
+                if host == 18080 {
+                    options.publish = Some(format!("127.0.0.1:18080:{target}"));
+                }
             }
             options.validate()?;
             ensure!(
@@ -364,6 +432,7 @@ impl OciProject {
                 }
             };
             jobs.push(Job {
+                links,
                 secret,
                 name: id,
                 image: s.image,
@@ -384,6 +453,7 @@ impl OciProject {
                 retries,
             });
         }
+        ensure!(used.len() == networks.len(), "unused network");
         let mut expected = serde_json::Map::new();
         for j in &jobs {
             if let Some(s) = &j.secret {
@@ -414,6 +484,28 @@ mod tests {
     use super::*;
     fn service(c: char) -> Value {
         json!({"image":format!("demo@sha256:{}",c.to_string().repeat(64)),"pull_policy":"never","read_only":true,"networks":{"default":null}})
+    }
+    #[test]
+    fn reject_ambiguous_routes_and_overbroad_publication() {
+        let mut model = json!({"name":"demo","networks":{"default":{"name":"demo_default","ipam":{}}},"services":{"api":service('a'),"store":service('b')}});
+        let port = json!({"target":8080,"host_ip":"127.0.0.1","published":"18081","protocol":"tcp","mode":"ingress"});
+        model["services"]["api"]["ports"] = json!([port]);
+        assert!(OciProject::parse(&model).is_ok());
+        for (key, value) in [
+            ("protocol", "udp"),
+            ("host_ip", "0.0.0.0"),
+            ("published", "80"),
+            ("published", "18080-18090"),
+        ] {
+            let mut bad = model.clone();
+            bad["services"]["api"]["ports"][0][key] = json!(value);
+            assert!(OciProject::parse(&bad).is_err());
+        }
+        model["services"]["store"]["ports"] = json!([port]);
+        assert!(OciProject::parse(&model).is_err());
+        model["services"]["store"]["ports"] = json!([]);
+        model["services"]["api"]["networks"]["default"] = json!({"aliases":["store"]});
+        assert!(OciProject::parse(&model).is_err());
     }
     #[test]
     fn stateful_contract_is_exclusive_and_ordered() {

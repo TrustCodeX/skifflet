@@ -432,7 +432,14 @@ pub fn verify(src: &Path, name: &str) -> Result<String> {
     verify_tree(src, name, None, None)
 }
 const RESOLVER: &[u8] = b"nameserver 10.42.0.1\noptions timeout:1 attempts:1\n";
-fn check_resolver(root: &Path) -> Result<()> {
+fn resolver(i: &Intent) -> &'static [u8] {
+    if crate::lan::links(i).is_some_and(|l| !l.networks.contains_key(&0)) {
+        b"nameserver 10.42.1.1\noptions timeout:1 attempts:1\n"
+    } else {
+        RESOLVER
+    }
+}
+fn check_resolver(root: &Path, expected: &[u8]) -> Result<()> {
     ensure!(immutable(&root.join("etc"))?.is_dir());
     let path = root.join("etc/resolv.conf");
     let m = immutable(&path)?;
@@ -440,8 +447,8 @@ fn check_resolver(root: &Path) -> Result<()> {
         m.is_file()
             && m.nlink() == 1
             && m.mode() & 0o777 == 0o444
-            && m.len() == RESOLVER.len() as u64
-            && fs::read(path)? == RESOLVER
+            && m.len() == expected.len() as u64
+            && fs::read(path)? == expected
     );
     Ok(())
 }
@@ -457,7 +464,7 @@ fn verify_tree(
     ensure!(immutable(src)?.is_dir());
     let networked = intent.is_some_and(|i| i.options.network.is_some());
     if networked && bundle {
-        check_resolver(src)?;
+        check_resolver(src, resolver(intent.unwrap()))?;
     }
     let mut tree = Tree {
         resolver: networked && bundle,
@@ -548,7 +555,7 @@ impl Intent {
         if self.options.network.is_some() {
             ensure!(immutable(&root.join("etc"))?.is_dir());
             let mut f = fs::File::create_new(root.join("etc/resolv.conf"))?;
-            std::io::Write::write_all(&mut f, RESOLVER)?;
+            std::io::Write::write_all(&mut f, resolver(self))?;
             f.set_permissions(fs::Permissions::from_mode(0o444))?;
             f.sync_all()?;
             fs::File::open(root.join("etc"))?.sync_all()?;
