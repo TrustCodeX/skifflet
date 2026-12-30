@@ -1,6 +1,8 @@
 //! Attachment identities live in the intent. Only the controller allocates
 //! resources. A retry clones the plan and revalidates the original sources.
 use super::*;
+mod layer;
+pub use layer::{output_identity, supported};
 mod secret;
 use engine::Engine;
 pub use secret::Secret;
@@ -124,6 +126,10 @@ impl Work {
 pub struct Mounts {
     pub uid: u32,
     named: BTreeMap<String, Volume>,
+    readonly: std::collections::BTreeSet<String>,
+    existing: std::collections::BTreeSet<String>,
+    output: Option<[u64; 2]>,
+    tmpfs: bool,
     input: Option<Input>,
     work: Option<Work>,
     secret: Option<Secret>,
@@ -138,8 +144,20 @@ impl Mounts {
         secret: Option<Secret>,
     ) -> Result<Self> {
         let mut named = BTreeMap::new();
+        let mut existing = std::collections::BTreeSet::new();
+        let output = job.output.then(|| output_identity(job.uid)).transpose()?;
+        let image = store::location(&hub::by_source(&job.image).context("missing image")?.key)?
+            .join("rootfs");
         for (target, name) in &job.mounts {
-            let v = volume::provision(e, project, &job.name, name, target, job.uid)?;
+            let source = image.join(&target[1..]);
+            let seed = if source.try_exists()? {
+                ensure!(source.symlink_metadata()?.is_dir());
+                existing.insert(target.to_owned());
+                (!job.nocopy.contains(target)).then_some(source.as_path())
+            } else {
+                None
+            };
+            let v = volume::provision(e, project, &job.name, name, target, job.uid, seed)?;
             named.insert(target.clone(), v);
         }
         let work = job
@@ -150,6 +168,10 @@ impl Mounts {
             uid: job.uid,
             secret,
             named,
+            existing,
+            readonly: job.readonly.clone(),
+            tmpfs: job.tmpfs,
+            output,
             input: if job.bind {
                 Some(input.context("input unavailable")?.clone())
             } else {
@@ -169,7 +191,7 @@ impl Mounts {
             .iter()
             .map(|(t, v)| json!({"name":v.name,"id":v.id,"target":t}))
             .collect();
-        json!({"uid":self.uid,"volumes":named,"input_read_only":self.input.is_some(),"work":self.work.as_ref().map(|w|&w.id)})
+        json!({"uid":self.uid,"volumes":named,"read_only":self.readonly,"output":self.output.is_some(),"tmpfs":self.tmpfs,"layer":self.work.as_ref().map(|w|&w.id),"input_read_only":self.input.is_some(),"work":self.work.as_ref().map(|w|&w.id)})
     }
     pub fn writable(&self) -> bool {
         self.work.is_some()
@@ -177,7 +199,11 @@ impl Mounts {
     pub fn targets(&self) -> Vec<String> {
         self.named
             .keys()
+            .filter(|t| !self.existing.contains(*t))
             .map(|s| s[1..].to_string())
+            .chain(self.output.map(|_| "export".into()))
+            .chain(self.tmpfs.then(|| "scratch".into()))
+            .chain(self.work.as_ref().map(|_| "state".into()))
             .chain(self.input.as_ref().map(|_| "input".into()))
             .chain(self.secret.as_ref().map(|_| "run/secrets".into()))
             .chain(self.work.as_ref().map(|_| "work".into()))
@@ -189,8 +215,11 @@ impl Mounts {
                 && (1..=65532).contains(&self.uid)
         );
         for (target, v) in &self.named {
-            ensure!(matches!(target.as_str(), "/data" | "/reports") && v.uid == self.uid);
+            ensure!(api::volume_target(target) && v.uid == self.uid);
             v.verify()?;
+        }
+        if let Some(expected) = self.output {
+            ensure!(output_identity(self.uid)? == expected, "output changed");
         }
         if let Some(input) = &self.input {
             ensure!(input == &Input::pin()?, "bind source replaced");
@@ -211,7 +240,14 @@ impl Mounts {
         if self.secret.is_some() {
             ensure!(root.join("run").symlink_metadata()?.is_dir());
         }
+        self.check_private(root, create)?;
+        for target in &self.existing {
+            ensure!(root.join(&target[1..]).symlink_metadata()?.is_dir());
+        }
         for target in self.targets() {
+            if target == "state" {
+                continue;
+            }
             let path = root.join(target);
             if create {
                 fs::create_dir(&path)?;
@@ -239,10 +275,21 @@ impl Mounts {
             spec["mounts"].as_array_mut().unwrap().push(json!({"destination":target,"source":path,"type":"bind","options":["bind","nodev","noexec","nosuid",access]}));
         };
         for (target, v) in &self.named {
-            mount(target, v.path(), "rw")
+            mount(
+                target,
+                v.path(),
+                if self.readonly.contains(target) {
+                    "ro"
+                } else {
+                    "rw"
+                },
+            )
         }
         if let Some(s) = &self.secret {
             mount("/run/secrets", s.source(), "ro");
+        }
+        if self.output.is_some() {
+            mount("/export", layer::output(), "rw");
         }
         if self.input.is_some() {
             mount("/input", INPUT.into(), "ro")
@@ -250,10 +297,15 @@ impl Mounts {
         if let Some(w) = &self.work {
             mount("/work", w.path(), "rw")
         }
+        if self.tmpfs {
+            let uid = self.uid;
+            spec["mounts"].as_array_mut().unwrap().push(json!({"type":"tmpfs","destination":"/scratch","source":"tmpfs","options":["noexec","nosuid","nodev","size=1m","mode=700",format!("uid={uid}"),format!("gid={uid}")]}));
+        }
     }
     // Only after every attempt is collected. No named volume or input
     // path participates in generation garbage collection.
     pub fn retire(&self) -> Result<()> {
+        self.retire_layer()?;
         if let Some(w) = &self.work {
             if w.path()
                 .symlink_metadata()
@@ -282,6 +334,10 @@ mod tests {
             uid: 70,
             secret: None,
             named: BTreeMap::new(),
+            existing: Default::default(),
+            readonly: Default::default(),
+            tmpfs: false,
+            output: None,
             input: Some(Input {
                 dir: identity.clone(),
                 file: identity.clone(),
@@ -306,7 +362,7 @@ mod tests {
         let mut spec: Value = serde_json::from_str(TEMPLATE).unwrap();
         mounts.configure(&mut spec);
         let targets = mounts.targets();
-        assert_eq!(targets, ["data", "reports", "input", "work"]);
+        assert_eq!(targets, ["data", "reports", "state", "input", "work"]);
         let all = spec["mounts"].as_array().unwrap();
         let actual: Vec<_> = all.iter().filter(|m| m["type"] == "bind").collect();
         assert_eq!(actual.len(), 4);

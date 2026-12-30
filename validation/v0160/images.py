@@ -16,7 +16,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def build(src, dest, role):
+def build(src, dest, role, seed=False):
     def read(key):
         data = (src / key).read_bytes()
         assert sha(data) == key
@@ -61,6 +61,12 @@ def build(src, dest, role):
         if not (dest / key).exists():
             (dest / key).write_bytes(data)
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.USTAR_FORMAT) as layer:
+        if seed:
+            parent = tarfile.TarInfo("records")
+            parent.type = tarfile.DIRTYPE
+            parent.mode = 0o555
+            layer.addfile(parent)
+            files["records/origin"] = b"from-image\n"
         for name, data in files.items():
             info = tarfile.TarInfo(name)
             info.mode = 0o555

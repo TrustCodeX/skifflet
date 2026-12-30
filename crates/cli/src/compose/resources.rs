@@ -61,6 +61,9 @@ fn port(v: &Value) -> Result<Value> {
 }
 
 fn mount(v: &Value) -> Result<Value> {
+    if *v == skifflet_client::output_bind() || *v == skifflet_client::scratch_mount() {
+        return Ok(v.clone());
+    }
     if v.get("type").cloned().unwrap_or_default() == "bind" {
         ensure!(
             *v == skifflet_client::compose_bind(),
@@ -425,7 +428,7 @@ pub(super) fn project_fields(
     for (service, s) in services {
         if let Some(Value::Array(mounts)) = s.resources.get("volumes") {
             for m in mounts {
-                if m["type"] == "bind" {
+                if m["type"] != "volume" {
                     continue;
                 }
                 let key = m["source"].as_str().context("missing volume name")?;

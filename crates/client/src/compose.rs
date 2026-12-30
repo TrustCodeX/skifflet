@@ -40,6 +40,39 @@ struct Service {
     healthcheck: Option<Value>,
     secrets: Option<Vec<String>>,
 }
+pub fn output_bind() -> Value {
+    json!({"type":"bind","source":"/srv/skifflet-v0160/output","target":"/export","read_only":false,"bind":{"create_host_path":false}})
+}
+pub fn scratch_mount() -> Value {
+    json!({"type":"tmpfs","target":"/scratch","tmpfs":{"size":1048576}})
+}
+pub fn volume_target(path: &str) -> bool {
+    path.strip_prefix('/').is_some_and(|label| {
+        key(label)
+            && !matches!(
+                label,
+                "proc"
+                    | "dev"
+                    | "sys"
+                    | "run"
+                    | "etc"
+                    | "bin"
+                    | "boot"
+                    | "root"
+                    | "lib"
+                    | "usr"
+                    | "tmp"
+                    | "var"
+                    | "sbin"
+                    | "input"
+                    | "state"
+                    | "work"
+                    | "scratch"
+                    | "export"
+                    | "skifflet-init"
+            )
+    })
+}
 pub fn compose_bind() -> Value {
     json!({"type":"bind","source":"/srv/skifflet-v0160/input","target":"/input","read_only":true,"bind":{"create_host_path":false}})
 }
@@ -133,6 +166,10 @@ pub struct Job {
     pub secret: Option<String>,
     pub mounts: BTreeMap<String, String>,
     pub bind: bool,
+    pub output: bool,
+    pub tmpfs: bool,
+    pub nocopy: std::collections::BTreeSet<String>,
+    pub readonly: std::collections::BTreeSet<String>,
     pub uid: u32,
     pub user: Option<String>,
     pub entrypoint: Option<Vec<String>>,
@@ -165,12 +202,8 @@ fn key(s: &str) -> bool {
 impl OciProject {
     pub fn extended(&self) -> bool {
         self.jobs.iter().any(|j| {
-            j.bind
-                || j.shell_entry
-                || j.mounts.contains_key("/reports")
-                || j.writable && !j.mounts.is_empty()
-        }) || self.jobs.iter().map(|j| j.mounts.len()).sum::<usize>() > 1
-            || self.jobs.len() == 2 && self.jobs[0].image == self.jobs[1].image
+            j.bind || j.output || j.tmpfs || !j.mounts.is_empty() || j.shell_entry || j.writable
+        }) || self.jobs.len() == 2 && self.jobs[0].image == self.jobs[1].image
     }
     pub fn stateful(&self) -> bool {
         self.extended()
@@ -218,6 +251,7 @@ impl OciProject {
         let mut used = std::collections::BTreeSet::new();
         ensure!(volumes.len() <= 2, "at most two volumes");
         let mut bound = false;
+        let mut writer = false;
         while !services.is_empty() {
             let id = services
                 .iter()
@@ -321,8 +355,22 @@ impl OciProject {
             );
             let shell_entry = s.entrypoint.is_some() || s.user.is_some() || s.secrets.is_some();
             let mut mounts = BTreeMap::new();
+            let (mut output, mut tmpfs) = (false, false);
+            let mut nocopy = std::collections::BTreeSet::new();
+            let mut readonly = std::collections::BTreeSet::new();
             let mut bind = false;
             for m in &s.volumes {
+                if *m == output_bind() {
+                    ensure!(!writer, "output bind already reserved");
+                    writer = true;
+                    output = true;
+                    continue;
+                }
+                if *m == scratch_mount() {
+                    ensure!(!tmpfs, "duplicate tmpfs");
+                    tmpfs = true;
+                    continue;
+                }
                 if *m == compose_bind() {
                     ensure!(!bound, "duplicate input bind");
                     bound = true;
@@ -332,12 +380,21 @@ impl OciProject {
                 let target = m["target"].as_str().context("expected mount target")?;
                 let source = m["source"].as_str().context("missing volume")?;
                 let label = format!("{name}_{source}");
+                let mut normalized = m.clone();
+                if normalized["read_only"] == true {
+                    readonly.insert(target.to_string());
+                    normalized.as_object_mut().unwrap().remove("read_only");
+                }
+                if normalized["volume"] == json!({"nocopy":true}) {
+                    nocopy.insert(target.to_string());
+                    normalized["volume"] = json!({});
+                }
                 ensure!(
-                    matches!(target, "/data" | "/reports")
+                    volume_target(target)
                         && key(source)
                         && key(&label)
-                        && (*m == json!({"type":"volume","source":source,"target":target})
-                            || *m
+                        && (normalized == json!({"type":"volume","source":source,"target":target})
+                            || normalized
                                 == json!({"type":"volume","source":source,"target":target,"volume":{}})),
                     "unsupported named mount"
                 );
@@ -446,6 +503,10 @@ impl OciProject {
                 uid,
                 shell_entry,
                 bind,
+                output,
+                tmpfs,
+                nocopy,
+                readonly,
                 writable: !s.read_only,
                 probe,
                 inherit_probe: s.healthcheck.is_none(),

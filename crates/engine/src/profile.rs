@@ -551,6 +551,14 @@ impl Intent {
     }
     pub fn prepare_root(&self, root: &Path) -> Result<()> {
         fs::create_dir(root.parent().context("bundle path")?)?;
+        if let Some(m) = &self.mounts {
+            if m.resume(&self.id, root)? {
+                // The launcher verifies all immutable bytes and the stored
+                // root identity again before the application is released.
+                verify_tree(root, &self.profile, None, Some(self))?;
+                return Ok(());
+            }
+        }
         let tree = verify_tree(&self.source()?, &self.profile, Some(root), Some(self))?;
         if self.options.network.is_some() {
             ensure!(immutable(&root.join("etc"))?.is_dir());

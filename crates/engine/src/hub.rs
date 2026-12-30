@@ -17,6 +17,8 @@ static POLICY: OnceLock<Policy> = OnceLock::new();
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Grant {
+    #[serde(default)]
+    pub output: Option<[u64; 2]>,
     pub users: std::collections::BTreeMap<String, u32>,
     #[serde(default)]
     pub secrets: std::collections::BTreeMap<String, String>,

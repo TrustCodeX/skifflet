@@ -59,6 +59,9 @@ impl Project {
             for (service, spec) in &self.services {
                 if let Some(Value::Array(mounts)) = spec.resources.get("volumes") {
                     for m in mounts {
+                        if m["type"] != "volume" {
+                            continue;
+                        }
                         let key = m["source"].as_str().context("missing source")?;
                         if !keys.contains(&key) {
                             continue;
@@ -123,7 +126,7 @@ impl Project {
                     };
                     services.push(json!({"service":job.name,"image":job.image,"expected_digest":digest,"local":local,
                         "depends_on":self.services[&job.name].depends_on,"blockers":blockers,
-                        "user":job.user,"external_secret":job.secret,"named_mounts":job.mounts,"input_bind":job.bind,"volume":job.volume,"read_only":!job.writable,"health_port":job.probe.as_ref().and_then(skifflet_client::Probe::http_port),"probe":job.probe,"max_restarts":job.retries,"publish":job.options.publish,"memory_mib":job.options.memory_mib,"tasks":job.options.pids,"cpu_millis":job.options.cpu_millis}));
+                        "user":job.user,"external_secret":job.secret,"named_mounts":job.mounts,"input_bind":job.bind,"output_bind":job.output,"tmpfs":job.tmpfs,"networks":job.links.networks,"publications":job.links.ports,"dependencies":job.dependencies,"volume":job.volume,"read_only":!job.writable,"health_port":job.probe.as_ref().and_then(skifflet_client::Probe::http_port),"probe":job.probe,"max_restarts":job.retries,"publish":job.options.publish,"memory_mib":job.options.memory_mib,"tasks":job.options.pids,"cpu_millis":job.options.cpu_millis}));
                 }
                 return Ok(
                     json!({"project":self.name,"mode":"review","execution_supported":blocked.is_empty(),
