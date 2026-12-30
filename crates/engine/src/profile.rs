@@ -5,8 +5,8 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 pub use storage::{attachment, Attachment};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v0270/skifflet-init";
-const NET: &str = "/opt/skifflet-v0270/skifflet-net";
+const INIT: &str = "/opt/skifflet-v0280/skifflet-init";
+const NET: &str = "/opt/skifflet-v0280/skifflet-net";
 fn extension(mode: &str) -> bool {
     mode == "alpine-sleep" || network::enabled(mode)
 }
@@ -767,9 +767,14 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
         }
         if let Some(a) = &intent.storage {
             ensure!(
-                a.is_application()
+                (a.is_application()
                     && intent.network.is_some()
-                    && hub::policy().is_some_and(|p| p.allow_stateful_compose)
+                    && hub::policy().is_some_and(|p| p.allow_stateful_compose))
+                    || (a.approved_job()
+                        && intent.capture
+                        && intent.terminal.is_none()
+                        && p.recipe.is_none()
+                        && intent.mounts.is_none())
             );
         }
         ensure!(intent.network.is_some() == intent.options.network.is_some());

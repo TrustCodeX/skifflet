@@ -172,6 +172,7 @@ fn create(body: &[u8], name: Option<String>) -> Result<Request> {
         name,
         argv,
         terminal,
+        resources: Default::default(),
     })
 }
 
