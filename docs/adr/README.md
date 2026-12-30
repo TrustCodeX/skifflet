@@ -66,6 +66,7 @@ would change the decision. The first record establishes the process.
 | [0058](0058-project-reconciliation.md) | How do updates and recovery preserve confirmed ownership and committed data? | Proposed |
 | [0059](0059-compose-reference-trial.md) | How can two Linux engines run the same four-service project with comparable evidence? | Proposed |
 | [0060](0060-read-only-docker-inventory.md) | How can the original Docker CLI list one project without mutation authority? | Proposed |
+| [0061](0061-observe-docker-project.md) | How can the Docker CLI inspect one project, its resources, logs and live usage? | Proposed |
 
 ## Linux Compose review sequence
 
