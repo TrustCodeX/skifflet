@@ -70,6 +70,7 @@ would change the decision. The first record establishes the process.
 | [0062](0062-docker-container-lifecycle.md) | How can an authorized Docker client change a single container without affecting its siblings? | Proposed |
 | [0063](0063-docker-pull-create-run.md) | How can a scoped Docker client import, create and run standalone containers? | Proposed |
 | [0064](0064-public-docker-jobs.md) | How can the original Docker CLI run public Hub images with custom arguments under local policy? | Proposed |
+| [0065](0065-docker-interactive-terminal.md) | How can the Docker CLI attach an interactive shell at start or inside a running container? | Proposed |
 
 ## Linux Compose review sequence
 
