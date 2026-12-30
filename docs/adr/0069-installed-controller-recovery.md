@@ -49,7 +49,7 @@ availability would hide lost HTTP routes. Replaying every interrupted
 command risks duplicate writes. Prefer an unavailable service that
 requires review when ownership or exit evidence is insufficient.
 
-## Proposed validation
+## Validation
 
 Use an isolated guest with the original Docker CLI, a temporary adapter
 and verified local Alpine and BusyBox images. Exercise unexpected loss
@@ -65,4 +65,9 @@ and loopback HTTP on 127.0.0.1:18080. Exclude egress, credentials, host
 shares, firewall changes and unrelated guests. Use an independent safety
 guard. Remove temporary access, jobs and test data. Verify that an
 enabled idle controller cannot start workloads after grant revocation.
-Record the installation and removal procedure before publication.
+See the [installation and removal procedure](../../packaging/v0310/README.md).
+
+The [guest trial](../../validation/v0310/README.md) restored HTTP after
+controller loss, application loss and an orderly reboot. The shutdown
+unit recorded intent before the workload stopped. The test adapter was
+removed and the controller remained enabled without execution authority.

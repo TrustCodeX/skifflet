@@ -1,0 +1,14 @@
+[Unit]
+Description=Skifflet one-boot recovery trial
+After=skifflet-v0310.service skifflet-v0310-drain.service nftables.service
+ConditionPathExists=/opt/skifflet-v0310/armed-boot
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/skifflet-v0310
+ExecStart=/bin/sh boot.sh
+UMask=0077
+TimeoutStartSec=45s
+
+[Install]
+WantedBy=multi-user.target

@@ -5,6 +5,20 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Recover from controller and application failures
+
+**Linux 0.31.0-dev.1** · [Install the systemd service](packaging/v0310/README.md) · [Read the guest results](validation/v0310/README.md)
+
+The controller now starts at boot and systemd restarts it after a crash.
+In the offline trial, the same HTTP container recovered from controller
+loss, an application crash and a real guest reboot. Its manually stopped
+peer stayed stopped. The shutdown hook saved service intent automatically.
+
+The installed controller starts with execution locked. Each boot needs
+an explicit image grant to run jobs. The test used a one-use grant and
+a temporary Docker adapter. Recovery can interrupt traffic and still
+requires confirmed shutdown evidence. Sudden power loss is untested.
+
 ## Recover a service after an orderly reboot
 
 **Linux 0.30.0-dev.1** · [Docker CLI trial and setup](validation/v0300/README.md)
@@ -145,6 +159,7 @@ has a separate, fixed workload profile.
 
 | Linux preview | Context | Verified operations |
 | --- | --- | --- |
+| [0.31](validation/v0310/README.md) | `skifflet-jobs` | Recover HTTP after controller and application failures and an automatic systemd drain |
 | [0.30](validation/v0300/README.md) | `skifflet-jobs` | Forward TERM with `--init`, retry failed commands and recover services after an orderly reboot |
 | [0.29](validation/v0290/README.md) | `skifflet-jobs` | Run, inspect, wait for and stop detached services with multiple volumes and ports |
 | [0.28](validation/v0280/README.md) | `skifflet-jobs` | Pass environment values, retain a named volume and publish a loopback HTTP service |

@@ -26,7 +26,7 @@ cp crates/engine/{images.json,prepare.py} input/
 ```
 
 Use Bash for brace expansion. Transfer the reviewed binaries, this
-directory and the two [verified offline images](../../validation/v0300/approved-images)
+directory and the two [verified offline images](../../validation/v0310/approved-images)
 to root-owned staging directories. Check the digests and normalized
 trees before installation. The image
 directory contains only the two verified Skifflet image directories.
@@ -55,7 +55,7 @@ Only the reserved identity may use the separate Unix job endpoint.
 Installation supplies no execution marker or Docker endpoint.
 
 The operator must independently authorize exact images for each boot.
-The lab uses a one-time grant. A controller restart preserves the runtime directory on the
+The [trial](../../validation/v0310/README.md) uses a one-time grant. A controller restart preserves the runtime directory on the
 same boot. Removing the execution marker blocks admission and automatic
 replacements. It does not stop running jobs. Stop them explicitly.
 
