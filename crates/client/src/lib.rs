@@ -9,7 +9,7 @@ use std::{
 };
 
 mod compose;
-pub use compose::{compose_bind, Job as ComposeJob, OciProject, Probe};
+pub use compose::{account, compose_bind, Job as ComposeJob, OciProject, Probe};
 mod launch;
 pub use launch::{cpu, valid_name, Launch};
 pub const SOCKET: &str = "/run/skifflet-v0160/api.sock";
@@ -259,7 +259,16 @@ impl Client {
             self.identity.get_or_insert_with(|| identity.clone()) == &identity,
             "engine or boot changed"
         );
-        let op = serde_json::to_value(operation)?;
+        let mut op = serde_json::to_value(operation)?;
+        if op["op"] == "compose" && op["action"]["command"] == "up" {
+            if let Some(epoch) = hello
+                .capabilities
+                .iter()
+                .find_map(|c| c.strip_prefix("compose-policy:"))
+            {
+                op["project"]["_policy"] = epoch.into();
+            }
+        }
         ensure!(
             hello.capabilities.iter().any(|name| op["op"] == *name),
             "unsupported operation"

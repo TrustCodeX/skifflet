@@ -11,28 +11,25 @@ fn main() -> ExitCode {
     let mut forward = SIGTERM;
     let command = match args.next().as_deref() {
         None => vec!["/bin/busybox".to_owned(), "sleep".into(), "8".into()],
-        Some(mode @ ("interrupt" | "check-db" | "check-web")) => {
-            monitor = match mode {
-                "check-db" => Some(health::Monitor::new(health::Check::Database)),
-                "check-web" => Some(health::Monitor::new(health::Check::Web)),
-                _ => None,
+        Some(mode @ ("interrupt" | "monitor")) => {
+            if mode == "interrupt" {
+                forward = libc::SIGINT;
+            }
+            let Some(check) = health::Monitor::parse(&mut args) else {
+                return ExitCode::FAILURE;
             };
-            forward = libc::SIGINT;
+            monitor = check;
             args.collect()
         }
-        Some(mode @ ("supervise" | "probe-http")) => {
+        Some("probe-http") => {
             let Some(port) = args
                 .next()
-                .and_then(|p| p.parse::<u16>().ok())
+                .and_then(|v| v.parse::<u16>().ok())
                 .filter(|p| *p >= 1024)
             else {
                 return ExitCode::FAILURE;
             };
-            if mode == "probe-http" {
-                return ExitCode::from(u8::from(!health::probe(port)));
-            }
-            monitor = Some(health::Monitor::new(health::Check::Http(port)));
-            args.collect()
+            return ExitCode::from(u8::from(!health::probe(port)));
         }
         _ => return ExitCode::FAILURE,
     };
@@ -51,9 +48,7 @@ fn main() -> ExitCode {
     // This statically linked process starts single threaded with no user input.
     // Install the disposition while TERM is blocked. ExecStop observes SigCgt.
     unsafe {
-        if libc::getpid() != 1
-            || !(libc::geteuid() == 65532 || (libc::geteuid() == 70 && forward == libc::SIGINT))
-        {
+        if libc::getpid() != 1 || !(1..=65532).contains(&libc::geteuid()) {
             return ExitCode::FAILURE;
         }
         let mut mask: libc::sigset_t = std::mem::zeroed();

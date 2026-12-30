@@ -32,14 +32,18 @@ struct Member {
     budget: u8,
     restarts: u8,
 }
+#[cfg(test)]
 fn observation_tag(tag: &str, now: i64) -> &'static str {
+    observe(tag, now, 3500)
+}
+fn observe(tag: &str, now: i64, limit: i64) -> &'static str {
     let Some((state, time)) = tag.trim_end().split_at_checked(3) else {
         return "unknown";
     };
     let Ok(stamp) = i64::from_str_radix(time, 16) else {
         return "unknown";
     };
-    if stamp < 0 || stamp > now || now - stamp > 3500 {
+    if stamp < 0 || stamp > now || now - stamp > limit {
         return "unknown";
     }
     match state {
@@ -69,7 +73,12 @@ impl Member {
         host::live(&self.intent, &child, false)?;
         let tag = fs::read_to_string(format!("/proc/{}/comm", child["pid"]))?;
         host::live(&self.intent, &child, false)?;
-        Ok(observation_tag(&tag, now_ms()?))
+        let h = self.intent.probe.as_ref().context("missing probe")?;
+        Ok(observe(
+            &tag,
+            now_ms()?,
+            1000 * i64::from(h.interval + h.timeout) + 1500,
+        ))
     }
 
     fn running(&self, engine: &Engine) -> bool {
@@ -79,7 +88,11 @@ impl Member {
     }
 }
 
-fn prepare(model: &OciProject) -> Result<Vec<(Intent, Option<mounts::Secret>)>> {
+fn prepare(
+    model: &OciProject,
+    grant: &hub::Grant,
+    revision: &str,
+) -> Result<Vec<(Intent, Option<mounts::Secret>)>> {
     ensure!(fs2_available()? > 1 << 30, "low disk space");
     let mut jobs = vec![];
     for job in &model.jobs {
@@ -88,8 +101,21 @@ fn prepare(model: &OciProject) -> Result<Vec<(Intent, Option<mounts::Secret>)>> 
         ensure!(job
             .image
             .ends_with(&format!("@{}", profile::revision(key)?)));
-        let process =
-            store::service_process(key, &job.command, false, &job.options, job.shell_entry)?;
+        let process = store::service_process(
+            key,
+            &job.command,
+            false,
+            &job.options,
+            Some(&oci::Recipe {
+                revision: revision.into(),
+                epoch: hub::epoch().context("policy unavailable")?.into(),
+                uid: job.uid,
+                inherit_probe: job.inherit_probe,
+                user: job.user.clone(),
+                entrypoint: job.entrypoint.clone(),
+                clear_command: job.clear_command,
+            }),
+        )?;
         let root = store::location(key)?.join("rootfs/etc");
         ensure!(
             root.symlink_metadata()?.is_dir()
@@ -115,7 +141,8 @@ fn prepare(model: &OciProject) -> Result<Vec<(Intent, Option<mounts::Secret>)>> 
             );
         }
         let mut intent = Intent::new(&format!("compose-{}-{}", model.name, job.name), key, None)?;
-        if job.probe.is_some() || job.shell_entry {
+        if job.probe.is_some() || process.image_probe.is_some() || process.scratch_volume.is_some()
+        {
             ensure!(
                 root.join("skifflet-init")
                     .symlink_metadata()
@@ -123,15 +150,30 @@ fn prepare(model: &OciProject) -> Result<Vec<(Intent, Option<mounts::Secret>)>> 
                 "reserved health supervisor"
             );
         }
-        intent.probe = job.probe;
+        intent.probe = job.probe.clone().or_else(|| process.image_probe.clone());
         intent.process = Some(process);
         intent.options = job.options.clone();
         let secret = job
             .secret
             .as_ref()
-            .map(|s| mounts::Secret::preflight(root, s, job.uid))
+            .map(|s| {
+                mounts::Secret::preflight(
+                    root,
+                    s,
+                    grant.secrets.get(s).context("missing credential grant")?,
+                    job.uid,
+                )
+            })
             .transpose()?;
         jobs.push((intent, secret));
+    }
+    for (pos, j) in model.jobs.iter().enumerate() {
+        if j.wait_healthy {
+            ensure!(
+                pos > 0 && jobs[pos - 1].0.probe.is_some(),
+                "provider has no healthcheck"
+            );
+        }
     }
     Ok(jobs)
 }
@@ -221,7 +263,7 @@ impl Engine {
         )
     }
 
-    pub fn oci_compose(&self, project: Value, action: ComposeAction) -> Result<Value> {
+    pub fn oci_compose(&self, mut project: Value, action: ComposeAction) -> Result<Value> {
         let reject = |reason: &str| json!({"outcome":"rejected","reason":reason});
         if !lan::offline()
             || !hub::policy().is_some_and(|p| p.allow_oci_compose && p.allow_private_network)
@@ -230,14 +272,15 @@ impl Engine {
                 "OCI Compose requires an authorized offline controller",
             ));
         }
-        let model = match OciProject::parse(&project) {
+        let epoch = project.as_object_mut().and_then(|p| p.remove("_policy"));
+        let mut model = match OciProject::parse(&project) {
             Ok(m) => m,
             Err(e) => return Ok(reject(&e.to_string())),
         };
-        if model.jobs.iter().any(|j| j.secret.is_some())
-            != hub::policy().is_some_and(|p| p.secret_application_digest.is_some())
+        if matches!(action, ComposeAction::Up { .. })
+            && (!hub::current() || epoch.as_ref().and_then(Value::as_str) != hub::epoch())
         {
-            return Ok(reject("credential profile mismatch"));
+            return Ok(reject("stale project policy"));
         }
         if model.extended() && !hub::policy().is_some_and(|p| p.allow_compose_mounts) {
             return Ok(reject("extended mounts unavailable"));
@@ -284,7 +327,19 @@ impl Engine {
                 if !self.project_down()? || !self.active()?.is_empty() {
                     return Ok(conflict("another workload is active"));
                 }
-                let mut prepared = match prepare(&model) {
+                let Some(grant) = hub::policy().and_then(|p| p.projects.get(&revision)) else {
+                    return Ok(reject("project revision not granted"));
+                };
+                if grant.users.len() != model.jobs.len() {
+                    return Ok(reject("identity grant mismatch"));
+                }
+                for job in &mut model.jobs {
+                    let Some(uid) = grant.users.get(&job.name) else {
+                        return Ok(reject("identity unavailable"));
+                    };
+                    job.uid = *uid;
+                }
+                let mut prepared = match prepare(&model, grant, &revision) {
                     Ok(v) => v,
                     Err(err) => {
                         eprintln!("project admission: {err:#}");
@@ -435,14 +490,14 @@ impl Engine {
             m.verify_sources()?;
         }
         next.options = old.options.clone();
-        next.probe = old.probe;
+        next.probe = old.probe.clone();
         let process = old.process.as_ref().context("missing process")?;
         next.process = Some(store::service_process(
             &old.profile,
             &process.replacement,
             false,
             &old.options,
-            old.ipc(),
+            process.recipe.as_ref(),
         )?);
         ensure!(next.process == old.process);
         let lease = self.network.reserve(&mut next)?;

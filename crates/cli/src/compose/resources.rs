@@ -197,7 +197,7 @@ pub(super) fn service_fields(v: &Value) -> Result<Map<String, Value>> {
     }
     if let Some(uid) = v.get("user") {
         ensure!(
-            uid == "70:70" || uid == "65532:65532",
+            uid.as_str().is_some_and(skifflet_client::account),
             "unsupported service identity"
         );
         out.insert("user".into(), uid.clone());
@@ -234,7 +234,9 @@ pub(super) fn service_fields(v: &Value) -> Result<Map<String, Value>> {
     }
     if let Some(secrets) = v.get("secrets") {
         ensure!(
-            secrets == &json!(["password"]) || secrets == &json!(["pgpass"]),
+            secrets
+                .as_array()
+                .is_some_and(|a| a.len() == 1 && a[0].as_str().is_some_and(name_ok)),
             "expected one external credential reference"
         );
         out.insert("secrets".into(), secrets.clone());
@@ -253,21 +255,29 @@ pub(super) fn service_fields(v: &Value) -> Result<Map<String, Value>> {
         out.insert("restart".into(), policy.clone());
     }
     if let Some(health) = v.get("healthcheck") {
+        if health == &json!({"disable":true}) {
+            out.insert("healthcheck".into(), health.clone());
+            return Ok(out);
+        }
         fields(
             health,
-            &["test", "interval", "timeout", "retries"],
+            &["test", "interval", "timeout", "retries", "start_period"],
             "healthcheck",
         )?;
-        for key in ["interval", "timeout"] {
+        if v.get("pull_policy") == Some(&json!("never"))
+            && v["image"].as_str().is_some_and(|s| s.contains("@sha256:"))
+        {
+            skifflet_client::Probe::parse(health)?;
+        } else {
             ensure!(
-                health.get(key).is_none_or(|v| v == "1s"),
-                "only one second health timings supported"
+                ["interval", "timeout"]
+                    .iter()
+                    .all(|k| health.get(*k).is_none_or(|v| v == "1s"))
+                    && health.get("retries").is_none_or(|v| v == 2)
+                    && health.get("start_period").is_none(),
+                "unsupported check timing"
             );
         }
-        ensure!(
-            health.get("retries").is_none_or(|v| v == 2),
-            "expected two health retries"
-        );
         let test = health["test"]
             .as_array()
             .context("expected healthcheck.test array")?;
@@ -325,7 +335,9 @@ pub(super) fn project_fields(
     let mut declared = BTreeMap::new();
     if let Some(secrets) = doc.get("secrets") {
         ensure!(
-            secrets == &json!({"password":{"external":true},"pgpass":{"external":true}}),
+            secrets.as_object().is_some_and(|m| !m.is_empty()
+                && m.iter()
+                    .all(|(k, v)| name_ok(k) && v == &json!({"external":true}))),
             "expected external credentials"
         );
         out.insert("secrets".into(), secrets.clone());

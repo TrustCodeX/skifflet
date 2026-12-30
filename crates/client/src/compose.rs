@@ -43,25 +43,94 @@ struct Service {
 pub fn compose_bind() -> Value {
     json!({"type":"bind","source":"/srv/skifflet-v0160/input","target":"/input","read_only":true,"bind":{"create_host_path":false}})
 }
-#[derive(serde::Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
-pub enum Probe {
-    Http(u16),
-    Postgres,
-    Web,
+#[derive(serde::Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Probe {
+    pub args: Vec<String>,
+    pub interval: u8,
+    pub timeout: u8,
+    pub grace: u8,
+    pub retries: u8,
 }
 impl Probe {
-    pub fn http_port(self) -> Option<u16> {
-        match self {
-            Self::Http(p) => Some(p),
-            _ => None,
+    pub fn parse(h: &Value) -> Result<Option<Self>> {
+        if h == &json!({"disable":true}) {
+            return Ok(None);
         }
+        let map = h.as_object().context("expected healthcheck object")?;
+        ensure!(
+            map.keys().all(|k| matches!(
+                k.as_str(),
+                "test" | "interval" | "timeout" | "retries" | "start_period"
+            )),
+            "unsupported check option"
+        );
+        let timing = |key: &str, default: u8, min: u8, max: u8| -> Result<u8> {
+            let Some(raw) = map.get(key) else {
+                return Ok(default);
+            };
+            let n = raw
+                .as_str()
+                .and_then(|s| s.strip_suffix('s'))
+                .and_then(|s| s.parse::<u8>().ok())
+                .context("expected whole seconds")?;
+            ensure!((min..=max).contains(&n), "check timing outside bounds");
+            Ok(n)
+        };
+        let test: Vec<String> = serde_json::from_value(h["test"].clone())?;
+        ensure!(
+            (2..=17).contains(&test.len())
+                && test[0] == "CMD"
+                && test[1].starts_with('/')
+                && !test[1].contains("..")
+                && test.iter().all(|a| !a.is_empty()
+                    && a.len() <= 128
+                    && !a.contains('$')
+                    && !a.chars().any(char::is_control)),
+            "expected literal executable CMD"
+        );
+        let retries = map
+            .get("retries")
+            .map_or(Some(2), Value::as_u64)
+            .context("check retries")?;
+        ensure!((1..=5).contains(&retries));
+        let p = Self {
+            args: test[1..].to_vec(),
+            interval: timing("interval", 1, 1, 5)?,
+            timeout: timing("timeout", 1, 1, 3)?,
+            grace: timing("start_period", 0, 0, 10)?,
+            retries: retries as u8,
+        };
+        if p.args[0] == "/skifflet-init" {
+            ensure!(p.http_port().is_some(), "invalid HTTP check")
+        }
+        Ok(Some(p))
     }
+    pub fn http_port(&self) -> Option<u16> {
+        if self.args.len() != 3 || self.args[0] != "/skifflet-init" || self.args[1] != "probe-http"
+        {
+            return None;
+        }
+        self.args[2].parse().ok().filter(|p| *p >= 1024)
+    }
+}
+pub fn account(s: &str) -> bool {
+    let part = |v: &str| {
+        v.parse::<u32>().map_or_else(
+            |_| key(v) && v.as_bytes()[0].is_ascii_lowercase(),
+            |n| (1..=65532).contains(&n) && v == n.to_string(),
+        )
+    };
+    s.split_once(':')
+        .map_or_else(|| part(s), |(a, b)| part(a) && part(b))
 }
 pub struct Job {
     pub secret: Option<String>,
     pub mounts: BTreeMap<String, String>,
     pub bind: bool,
     pub uid: u32,
+    pub user: Option<String>,
+    pub entrypoint: Option<Vec<String>>,
+    pub clear_command: bool,
     pub shell_entry: bool,
     pub name: String,
     pub image: String,
@@ -70,6 +139,7 @@ pub struct Job {
     pub volume: Option<String>,
     pub writable: bool,
     pub probe: Option<Probe>,
+    pub inherit_probe: bool,
     pub wait_healthy: bool,
     pub retries: u8,
 }
@@ -143,7 +213,8 @@ impl OciProject {
             for (provider, edge) in s.depends_on {
                 if edge == json!({"condition":"service_healthy","required":true}) {
                     ensure!(
-                        jobs.iter().any(|j| j.name == provider && j.probe.is_some()),
+                        jobs.iter()
+                            .any(|j| j.name == provider && (j.probe.is_some() || j.inherit_probe)),
                         "service_healthy requires a monitored provider"
                     );
                     wait_healthy = true;
@@ -165,67 +236,31 @@ impl OciProject {
                 Some("on-failure:2") => 2,
                 _ => anyhow::bail!("unsupported restart budget"),
             };
-            let probe = if let Some(h) = s.healthcheck {
-                if s.secrets.is_some() {
-                    let (kind, test) = match id.as_str() {
-                        "db" => (
-                            Probe::Postgres,
-                            json!([
-                                "CMD",
-                                "/usr/local/bin/pg_isready",
-                                "-q",
-                                "-h",
-                                "127.0.0.1",
-                                "-U",
-                                "postgres",
-                                "-d",
-                                "postgres"
-                            ]),
-                        ),
-                        "web" => (
-                            Probe::Web,
-                            json!(["CMD", "/skifflet-init", "probe-http", "8080"]),
-                        ),
-                        _ => anyhow::bail!("unknown probe consumer"),
-                    };
-                    ensure!(
-                        h == json!({"test":test,"interval":"1s","timeout":"1s","retries":2}),
-                        "unsupported executable check"
-                    );
-                    Some(kind)
-                } else {
-                    let port = h["test"][3]
-                        .as_str()
-                        .context("missing HTTP port")?
-                        .parse::<u16>()?;
-                    ensure!(
-                        port >= 1024
-                            && h == json!({"test":["CMD","/skifflet-init","probe-http",port.to_string()],"interval":"1s","timeout":"1s","retries":2}),
-                        "unsupported healthcheck"
-                    );
-                    Some(Probe::Http(port))
-                }
-            } else {
-                None
-            };
-            let shell_entry = s.entrypoint.is_some();
-            let uid = match (s.user.as_deref(), s.entrypoint.as_ref()) {
-                (None, None) => 65532,
-                (Some(user @ ("70:70" | "65532:65532")), Some(args))
-                    if args == &["/bin/sh"]
-                        && s.command
-                            .as_ref()
-                            .is_some_and(|a| a.len() == 2 && a[0] == "-ec")
-                        && (probe.is_none() || s.secrets.is_some()) =>
-                {
-                    if user == "70:70" {
-                        70
-                    } else {
-                        65532
-                    }
-                }
-                _ => anyhow::bail!("unsupported service identity or entrypoint"),
-            };
+            let probe = s
+                .healthcheck
+                .as_ref()
+                .map(Probe::parse)
+                .transpose()?
+                .flatten();
+            ensure!(
+                s.user.as_deref().is_none_or(account),
+                "unsupported identity"
+            );
+            let uid = s
+                .user
+                .as_deref()
+                .and_then(|v| v.split(':').next()?.parse().ok())
+                .unwrap_or(0);
+            ensure!(
+                s.entrypoint.as_ref().is_none_or(|a| a.len() <= 32
+                    && a.first().is_none_or(|s| s.starts_with('/'))
+                    && a.iter().all(|s| !s.is_empty()
+                        && s.len() <= 256
+                        && !s.contains('$')
+                        && !s.chars().any(char::is_control))),
+                "invalid entrypoint"
+            );
+            let shell_entry = s.entrypoint.is_some() || s.user.is_some() || s.secrets.is_some();
             let mut mounts = BTreeMap::new();
             let mut bind = false;
             for m in &s.volumes {
@@ -313,12 +348,10 @@ impl OciProject {
             }
             options.validate()?;
             ensure!(
-                s.command
-                    .as_ref()
-                    .is_none_or(|cmd| (1..=32).contains(&cmd.len())
-                        && cmd.iter().all(|a| a.len() <= 256
-                            && !a.contains('$')
-                            && !a.chars().any(char::is_control))),
+                s.command.as_ref().is_none_or(|cmd| cmd.len() <= 32
+                    && cmd.iter().all(|a| a.len() <= 256
+                        && !a.contains('$')
+                        && !a.chars().any(char::is_control))),
                 "expected literal command list"
             );
             let secret = match s.secrets {
@@ -332,6 +365,9 @@ impl OciProject {
                 secret,
                 name: id,
                 image: s.image,
+                user: s.user,
+                clear_command: s.command.as_ref().is_some_and(Vec::is_empty),
+                entrypoint: s.entrypoint,
                 command: s.command.unwrap_or_default(),
                 options,
                 volume,
@@ -341,55 +377,27 @@ impl OciProject {
                 bind,
                 writable: !s.read_only,
                 probe,
+                inherit_probe: s.healthcheck.is_none(),
                 wait_healthy,
                 retries,
             });
         }
-        if secrets.is_some() || jobs.iter().any(|j| j.secret.is_some()) {
-            ensure!(
-                secrets == Some(json!({"password":{"external":true},"pgpass":{"external":true}})),
-                "unknown secret declarations"
-            );
-            let [db, web] = jobs.as_slice() else {
-                anyhow::bail!("credential profile requires two services")
-            };
-            ensure!(
-                name == "billing"
-                    && db.image == web.image
-                    && db.name == "db"
-                    && web.name == "web"
-                    && db.secret.as_deref() == Some("password")
-                    && web.secret.as_deref() == Some("pgpass")
-                    && db.probe == Some(Probe::Postgres)
-                    && web.probe == Some(Probe::Web)
-                    && web.wait_healthy
-                    && db.uid == 70
-                    && web.uid == 65532
-                    && db.shell_entry
-                    && web.shell_entry
-                    && db.command == ["-ec", "exec /bin/sh /input/init.sh"]
-                    && web.command == ["-ec", "exec /skifflet-app"]
-                    && db.bind
-                    && !web.bind
-                    && db.mounts.len() == 1
-                    && db.volume.as_deref() == Some("billing_database")
-                    && web.mounts.is_empty()
-                    && !db.writable
-                    && !web.writable
-                    && db.options.publish.is_none()
-                    && web.options.target()? == Some(8080)
-                    && db.options.env.is_empty()
-                    && web.options.keys().eq(["SITE_NAME"])
-                    && web.options.env[0]
-                        .strip_prefix("SITE_NAME=")
-                        .is_some_and(|v| (1..=32).contains(&v.len())
-                            && v.bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
-                    && db.retries == 0
-                    && web.retries == 0,
-                "unapproved credential consumer"
-            );
+        let mut expected = serde_json::Map::new();
+        for j in &jobs {
+            if let Some(s) = &j.secret {
+                ensure!(
+                    key(s)
+                        && expected
+                            .insert(s.clone(), json!({"external":true}))
+                            .is_none(),
+                    "ambiguous secret grant"
+                );
+            }
         }
+        ensure!(
+            secrets.unwrap_or_else(|| json!({})) == Value::Object(expected),
+            "expected distinct external secret references"
+        );
         ensure!(volumes.is_empty(), "unused volume declaration");
         Ok(Self {
             name,
@@ -422,7 +430,7 @@ mod tests {
         assert_eq!(m.jobs[1].retries, 2);
         for (path, bad) in [
             ("/volumes/db/name", json!("other_db")),
-            ("/services/store/healthcheck", Value::Null),
+            ("/services/store/healthcheck", json!({"disable":true})),
             ("/services/store/healthcheck/test/3", json!("80")),
             ("/services/store/volumes/0/target", json!("/etc")),
         ] {
@@ -463,7 +471,7 @@ mod tests {
             ("privileged", json!(true)),
             ("volumes", json!([{}])),
             ("entrypoint", json!(["sh"])),
-            ("command", json!([])),
+            ("command", json!(["bad$arg"])),
             ("restart", json!("on-failure:3")),
             ("healthcheck", json!({"test":["CMD","sh"]})),
             ("image", json!("demo:latest")),

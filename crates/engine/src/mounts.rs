@@ -60,9 +60,6 @@ impl Input {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
         );
-        if hub::policy().is_some_and(|p| p.secret_application_digest.is_some()) {
-            ensure!(name == "init.sh");
-        }
         let m = file.symlink_metadata()?;
         ensure!(
             m.is_file()
@@ -183,18 +180,13 @@ impl Mounts {
             .map(|s| s[1..].to_string())
             .chain(self.input.as_ref().map(|_| "input".into()))
             .chain(self.secret.as_ref().map(|_| "run/secrets".into()))
-            .chain(
-                self.secret
-                    .as_ref()
-                    .filter(|s| s.client())
-                    .map(|_| "skifflet-app".into()),
-            )
             .chain(self.work.as_ref().map(|_| "work".into()))
             .collect()
     }
     pub fn verify_sources(&self) -> Result<()> {
         ensure!(
-            hub::policy().is_some_and(|p| p.allow_compose_mounts) && matches!(self.uid, 70 | 65532)
+            hub::policy().is_some_and(|p| p.allow_compose_mounts)
+                && (1..=65532).contains(&self.uid)
         );
         for (target, v) in &self.named {
             ensure!(matches!(target.as_str(), "/data" | "/reports") && v.uid == self.uid);
@@ -205,7 +197,7 @@ impl Mounts {
         }
         if let Some(s) = &self.secret {
             ensure!(
-                s == &Secret::pin(&s.name, self.uid)?,
+                s == &Secret::pin(&s.name, &s.version, self.uid)?,
                 "credential source changed"
             );
         }
@@ -216,14 +208,10 @@ impl Mounts {
     }
     pub fn verify(&self, root: &Path, create: bool) -> Result<()> {
         self.verify_sources()?;
-        if let Some(s) = &self.secret {
+        if self.secret.is_some() {
             ensure!(root.join("run").symlink_metadata()?.is_dir());
-            s.verify_app(root, create)?;
         }
         for target in self.targets() {
-            if target == "skifflet-app" {
-                continue;
-            }
             let path = root.join(target);
             if create {
                 fs::create_dir(&path)?;

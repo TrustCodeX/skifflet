@@ -202,6 +202,10 @@ mod tests {
 #[serde(deny_unknown_fields)]
 pub struct Process {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<Recipe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_probe: Option<api::Probe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scratch_volume: Option<String>,
     pub args: Vec<String>,
     pub env: Vec<String>,
@@ -337,8 +341,121 @@ fn strings(v: &Value) -> Result<Vec<String>> {
 
 // An explicit shell override is available only to a digest authorized
 // for the private IPC profile. Never run image entrypoint setup as root.
-pub fn overridden(root: &Path, mut metadata: Value, cmd: &[String]) -> Result<Process> {
-    ensure!(cmd.len() == 2 && cmd[0] == "-ec");
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Recipe {
+    pub revision: String,
+    pub epoch: String,
+    pub uid: u32,
+    pub user: Option<String>,
+    pub entrypoint: Option<Vec<String>>,
+    pub clear_command: bool,
+    pub inherit_probe: bool,
+}
+fn image_user(root: &Path, user: &str) -> Result<u32> {
+    ensure!(api::account(user), "invalid account");
+    let (name, group) = user
+        .split_once(':')
+        .map_or((user, None), |(u, g)| (u, Some(g)));
+    let lookup_id = |file: &str, name: &str| -> Result<(u32, String)> {
+        ensure!(root.join("etc").symlink_metadata()?.is_dir());
+        let path = root.join("etc").join(file);
+        let m = path.symlink_metadata()?;
+        ensure!(m.is_file() && m.len() <= 65536);
+        let text = fs::read_to_string(path)?;
+        let mut rows = text
+            .lines()
+            .map(|l| l.split(':').collect::<Vec<_>>())
+            .filter(|r| r.first() == Some(&name));
+        let row = rows.next().context("unknown image account")?;
+        ensure!(
+            rows.next().is_none() && row.len() >= 4,
+            "ambiguous image account"
+        );
+        Ok((row[2].parse()?, row[3].into()))
+    };
+    let (uid, primary) = if let Ok(uid) = name.parse::<u32>() {
+        (uid, uid.to_string())
+    } else {
+        lookup_id("passwd", name)?
+    };
+    let gid: u32 = match group {
+        Some(s) => match s.parse() {
+            Ok(id) => id,
+            Err(_) => lookup_id("group", s)?.0,
+        },
+        None => primary.parse()?,
+    };
+    ensure!(
+        (1..=65532).contains(&uid) && uid == gid,
+        "require approved matching uid and gid"
+    );
+    Ok(uid)
+}
+fn image_probe(raw: Value) -> Result<Option<api::Probe>> {
+    if raw["Test"] == json!(["NONE"]) {
+        return Ok(None);
+    }
+    let mut normalized = json!({"test":raw["Test"]});
+    for (key, out) in [
+        ("Interval", "interval"),
+        ("Timeout", "timeout"),
+        ("StartPeriod", "start_period"),
+    ] {
+        if let Some(v) = raw.get(key) {
+            let ns = v.as_u64().context("invalid image health time")?;
+            ensure!(ns % 1_000_000_000 == 0);
+            normalized[out] = format!("{}s", ns / 1_000_000_000).into();
+        }
+    }
+    if let Some(v) = raw.get("Retries") {
+        normalized["retries"] = v.clone();
+    }
+    ensure!(raw.as_object().is_some_and(|m| m.keys().all(|k| matches!(
+        k.as_str(),
+        "Test" | "Interval" | "Timeout" | "StartPeriod" | "Retries"
+    ))));
+    api::Probe::parse(&normalized)
+}
+pub fn authorized(
+    root: &Path,
+    mut metadata: Value,
+    cmd: &[String],
+    recipe: &Recipe,
+    ipc: bool,
+) -> Result<Process> {
+    let cfg = &mut metadata["config"];
+    let user = recipe
+        .user
+        .as_deref()
+        .or_else(|| cfg["User"].as_str())
+        .context("explicit non-root identity required")?;
+    ensure!(
+        image_user(root, user)? == recipe.uid,
+        "service identity mismatch"
+    );
+    cfg["User"] = Value::Null;
+    if let Some(args) = &recipe.entrypoint {
+        cfg["Entrypoint"] = json!(args);
+    }
+    if recipe.clear_command || recipe.entrypoint.is_some() {
+        cfg["Cmd"] = Value::Null;
+    }
+    let check = cfg["Healthcheck"].take();
+    let probe = if recipe.inherit_probe && !check.is_null() {
+        image_probe(check)?
+    } else {
+        None
+    };
+    let mut p = if ipc {
+        overridden(root, metadata, cmd)?
+    } else {
+        process(root, &metadata, cmd)?
+    };
+    p.recipe = Some(recipe.clone());
+    p.image_probe = probe;
+    Ok(p)
+}
+fn overridden(root: &Path, mut metadata: Value, cmd: &[String]) -> Result<Process> {
     let cfg = &mut metadata["config"];
     ensure!(
         cfg["StopSignal"] == "SIGINT",
@@ -366,7 +483,7 @@ pub fn overridden(root: &Path, mut metadata: Value, cmd: &[String]) -> Result<Pr
     let target = target.clone();
     cfg["Volumes"] = Value::Null;
     cfg["StopSignal"] = Value::Null;
-    cfg["Entrypoint"] = json!(["/bin/sh"]);
+
     // Permit horizontal whitespace in this pinned image's build flags.
     let env = cfg["Env"].as_array_mut().context("missing environment")?;
     let original = env
@@ -489,6 +606,8 @@ fn derive(root: &Path, metadata: &Value, cmd: &[String], scripts: bool) -> Resul
     }
     Ok(Process {
         scratch_volume: None,
+        recipe: None,
+        image_probe: None,
         args,
         env,
         cwd: cwd.into(),
