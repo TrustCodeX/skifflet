@@ -45,7 +45,7 @@ resource cost explicit. Detached applications can retain their entire
 allocation until stopped. File size limits do not impose a filesystem
 quota. Use trusted images and synthetic configuration only.
 
-## Proposed validation
+## Validation boundaries
 
 Use the unmodified Docker CLI 29.9.3, verified local BusyBox and Alpine
 images and a fresh private deployment in one Linux guest. Exercise two
@@ -61,3 +61,12 @@ Allow at most two workloads, each with UID and GID 65532, one CPU, 64 MiB
 and 32 tasks. Keep read-only image roots and private networking without
 egress. Bound the trial externally to ten minutes. Exclude host shares,
 credentials, firewall changes, host reboot, release and automatic merge.
+
+## Outcome
+
+The [Linux service trial](../../validation/v0290/README.md) verified two
+simultaneous HTTP mappings, independent volume permissions, an 80-second
+Docker wait and a successful retry after a partial bind conflict. A worker
+that handled TERM exited with status 0. The HTTP pipeline required forced
+termination and returned 137. This decision leaves automatic restart,
+arbitrary signal selection and configurable stop grace periods open.

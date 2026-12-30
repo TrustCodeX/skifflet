@@ -111,6 +111,10 @@ starts the original-client suite with Docker container listings.
 [ADR 0066](0066-docker-run-resources.md) covers [standalone job resources](../../validation/v0280/README.md)
 for named storage, explicit environment assignments and TCP publication.
 
+[ADR 0067](0067-docker-standalone-services.md) covers the
+[detached service trial](../../validation/v0290/README.md) with
+multiple mounts, port reservations, stop and wait.
+
 ## Product architecture after the limited alpha
 
 Start with [component ownership](0033-product-architecture.md) and follow

@@ -1,0 +1,18 @@
+{
+  "repositories": ["library/alpine", "library/busybox"],
+  "require_digest": false,
+  "allow_defaults": false,
+  "allow_commands": true,
+  "allow_terminal": false,
+  "allow_private_network": true,
+  "allow_loopback_publish": true,
+  "environment": ["MESSAGE", "ASSET", "LABEL"],
+  "job_volumes": {"demo-data": "/data", "demo-assets": "/assets"},
+  "job_ports": [
+    {"host": 18080, "target": 8080},
+    {"host": 18080, "target": 8081},
+    {"host": 18081, "target": 8080},
+    {"host": 18081, "target": 8081}
+  ],
+  "allow_services": true
+}

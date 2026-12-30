@@ -5,6 +5,22 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Run long-lived services with the Docker CLI
+
+**Linux 0.29.0-dev.1** · [Two HTTP endpoints, setup and results](validation/v0290/README.md)
+
+In the offline service profile, `docker run -d` keeps a service alive
+until it exits or an operator calls `docker stop`. The original Docker
+CLI can pass multiple environment assignments, mount two named volumes
+and publish two loopback TCP ports in a single request. The trial serves
+writable data on one endpoint and read-only assets on the other.
+
+The [walkthrough](validation/v0290/README.md#try-it) uses a dedicated
+Unix socket, two reviewed images and an explicit service grant. The
+foreground deadline remains 12 seconds. A command that ignores TERM
+can still require forced shutdown. These capabilities are experimental
+and are separate from the packaged alpha.
+
 ## Serve a file from a named volume with Docker run
 
 **Linux 0.28.0-dev.1** · [Docker run trial and setup](validation/v0280/README.md)
@@ -115,6 +131,7 @@ has a separate, fixed workload profile.
 
 | Linux preview | Context | Verified operations |
 | --- | --- | --- |
+| [0.29](validation/v0290/README.md) | `skifflet-jobs` | Run, inspect, wait for and stop detached services with multiple volumes and ports |
 | [0.28](validation/v0280/README.md) | `skifflet-jobs` | Pass environment values, retain a named volume and publish a loopback HTTP service |
 | [0.27](validation/v0270/README.md) | `skifflet-jobs` | Start an interactive shell, enter a running job, resize and disconnect |
 | [0.26](validation/v0260/README.md) | `skifflet-jobs` | Pull by tag or platform digest, run custom commands and capture stdout, stderr and exit status |
