@@ -650,6 +650,13 @@ impl Intent {
             } else {
                 json!(p.args)
             };
+            if self.capture {
+                let limit = api::jobs::STREAM;
+                spec["process"]["rlimits"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"type":"RLIMIT_FSIZE","soft":limit,"hard":limit}));
+            }
             spec["process"]["env"] = json!(p.env);
             spec["process"]["cwd"] = json!(p.cwd);
             spec["annotations"] = json!({"org.skifflet.limits":serde_json::to_string(&self.options.controls()).unwrap()});

@@ -49,6 +49,9 @@ pub struct Intent {
     pub terminal: Option<String>,
     #[cfg(feature = "network")]
     #[serde(default)]
+    pub capture: bool,
+    #[cfg(feature = "network")]
+    #[serde(default)]
     pub options: api::Launch,
     config_digest: String,
     revision: String,
@@ -89,6 +92,8 @@ impl Intent {
             process: None,
             #[cfg(feature = "network")]
             terminal: None,
+            #[cfg(feature = "network")]
+            capture: false,
             #[cfg(feature = "network")]
             options: api::Launch::default(),
             config_digest: String::new(),

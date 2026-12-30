@@ -470,6 +470,7 @@ fn main() -> Result<()> {
         BASE,
         profile::check_bundle,
         spec.executable(),
+        spec.capture,
         socket,
         spec.handoff(),
         spec.options.controls(),
