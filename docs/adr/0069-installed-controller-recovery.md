@@ -71,3 +71,7 @@ The [guest trial](../../validation/v0310/README.md) restored HTTP after
 controller loss, application loss and an orderly reboot. The shutdown
 unit recorded intent before the workload stopped. The test adapter was
 removed and the controller remained enabled without execution authority.
+
+[ADR 0070](0070-installed-docker-adapter-and-execution-policy.md)
+adds a separate installed endpoint with distinct client and adapter
+identities and a persistent operator policy.

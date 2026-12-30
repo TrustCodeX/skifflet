@@ -51,7 +51,7 @@ require operators to review command changes, including arguments that
 a shell could otherwise reinterpret. They also make the decision
 reproducible after a restart.
 
-## Proposed validation
+## Validation
 
 Use the unmodified Docker CLI 29.9.3 in an isolated Linux guest. Check
 that the adapter and controller start without a grant. Demonstrate a
@@ -68,3 +68,8 @@ workloads. Exclude personal credentials, shared folders, firewall
 changes, unrelated guests and releases. Check that the guest is free
 of unrelated work before an authorized reboot. Remove trial resources
 and verify the selected final policy with the installed client.
+
+The [Linux results](../../validation/v0320/README.md) cover one reboot
+with the installed endpoint, a revoked start and live policy replacement.
+The final [demo grant](../../packaging/v0320/demo.json) permits only
+the reviewed foreground identity command.
