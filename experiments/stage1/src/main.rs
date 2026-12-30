@@ -19,7 +19,7 @@ mod command;
 mod limits;
 #[cfg(all(feature = "stage8", feature = "arm64-guest"))]
 compile_error!("stage 8 requires its own Linux amd64 profile");
-mod protect;
+pub(crate) mod protect;
 #[cfg(feature = "stage8")]
 #[path = "../../stage8/startup.rs"]
 mod startup;

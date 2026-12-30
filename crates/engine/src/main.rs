@@ -19,6 +19,7 @@ compile_error!("the preview requires network ownership hooks");
 mod job_pty;
 mod storage;
 mod store;
+mod tenant;
 mod terminal;
 mod volume;
 
@@ -457,6 +458,11 @@ fn main() -> Result<()> {
     profile::image(&spec.profile)?;
     ensure!(spec.process.is_some() == oci::find(&spec.profile).is_some());
     ensure!(role == "cleanup" || spec.boot == boot()?);
+    if role == "tenant" {
+        ensure!(cg.trim() == format!("0::{CONTROLLER}"));
+        launcher::protect::reexec()?;
+        return tenant::run(&spec);
+    }
     let unit = format!("/skifflet.slice/{}", spec.unit());
     let expected = match role.as_str() {
         "" => format!("{unit}/launcher"),

@@ -78,13 +78,35 @@ impl Owner {
     }
 }
 
-pub fn open(mut stream: UnixStream, key: &str, size: [u16; 2]) -> Result<Session> {
+// A broken initial response or a failed relay thread allocation must
+// still reap the per-exec helper. Normal return has already reaped it.
+struct Reap(std::process::Child);
+impl Drop for Reap {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+pub type Exit = Arc<std::sync::atomic::AtomicI32>;
+pub fn open(
+    mut stream: UnixStream,
+    key: &str,
+    size: [u16; 2],
+    exec: Option<(&engine::Intent, Exit)>,
+) -> Result<Session> {
     let owner = Owner::bind(key)?;
     let session = Session {
         size: Default::default(),
     };
     session.resize(size)?;
     let control = session.clone();
+    let child = match exec {
+        Some((i, result)) => Some((Reap(tenant::spawn(i, key)?), result)),
+        None => None,
+    };
     api::send(&mut stream, &json!({"status":101}), api::jobs::REPLY)?;
     thread::Builder::new()
         .name("job-terminal".into())
@@ -96,6 +118,24 @@ pub fn open(mut stream: UnixStream, key: &str, size: [u16; 2]) -> Result<Session
                 eprintln!("terminal closed: {error}");
             }
             drop(owner);
+            if let Some((mut helper, code)) = child {
+                let until = Instant::now() + Duration::from_secs(3);
+                loop {
+                    match helper.0.try_wait() {
+                        Ok(Some(status)) => {
+                            code.store(status.code().unwrap_or(125), Ordering::Release);
+                            break;
+                        }
+                        Ok(None) if Instant::now() < until => {
+                            thread::sleep(Duration::from_millis(10))
+                        }
+                        _ => {
+                            code.store(125, Ordering::Release);
+                            break;
+                        }
+                    }
+                }
+            }
         })?;
     Ok(session)
 }
@@ -132,7 +172,13 @@ fn relay(stream: &mut UnixStream, mut master: File, control: &Session) -> Result
                 revents: 0,
             },
             libc::pollfd {
-                fd: master.as_raw_fd(),
+                // A closed master always polls as hung up. Suspend it while
+                // waiting for a slow reader to drain the last display chunk.
+                fd: if display.is_empty() || !input.is_empty() {
+                    master.as_raw_fd()
+                } else {
+                    -1
+                },
                 events: events(display.is_empty(), !input.is_empty()),
                 revents: 0,
             },

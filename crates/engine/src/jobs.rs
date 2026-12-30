@@ -15,7 +15,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS standalone_name ON standalone(name) WHERE reti
 pub(crate) struct Jobs {
     scope: Scope,
     sessions: RefCell<HashMap<String, job_pty::Session>>,
+    tickets: RefCell<HashMap<String, Ticket>>,
     inbox: Receiver<(Instant, UnixStream, Request)>,
+}
+struct Ticket {
+    container: String,
+    invocation: String,
+    expires: Instant,
+    // None before start, -1 during the single attempt, then its exit code.
+    result: Option<job_pty::Exit>,
 }
 struct Job {
     id: String,
@@ -105,6 +113,8 @@ fn exit_code(result: &Value) -> Result<i64> {
             let status = result["status"].as_str().context("missing signal")?;
             let number = match status {
                 "KILL" => libc::SIGKILL,
+                "HUP" => libc::SIGHUP,
+                "INT" => libc::SIGINT,
                 "TERM" => libc::SIGTERM,
                 "XFSZ" => libc::SIGXFSZ,
                 "SEGV" => libc::SIGSEGV,
@@ -191,6 +201,7 @@ impl Engine {
             scope,
             inbox,
             sessions: Default::default(),
+            tickets: Default::default(),
         }))
     }
     fn jobs(&self, scope: &Scope, policy: &hub::Policy) -> Result<Vec<Job>> {
@@ -296,7 +307,93 @@ impl Jobs {
         let conflict = json!({"status":409});
         let mut sessions = self.sessions.borrow_mut();
         sessions.retain(|_, s| s.active());
+        let mut tickets = self.tickets.borrow_mut();
+        tickets
+            .retain(|_, t| t.expires > Instant::now() && jobs.iter().any(|j| j.id == t.container));
+        let grant = |j: &Job| {
+            policy.allow_terminal
+                && j.terminal.is_none()
+                && activation
+                    .as_ref()
+                    .is_some_and(|m| self.scope.approved(m, j))
+        };
         match req {
+            Request::ExecCreate { target } => {
+                let Some(job) = jobs.iter().find(|j| j.id == target) else {
+                    return Ok(denied);
+                };
+                if !grant(job) {
+                    return Ok(denied);
+                }
+                if tickets.len() >= 32
+                    || tickets.iter().any(|(k, t)| {
+                        t.container == target && (t.result.is_none() || sessions.contains_key(k))
+                    })
+                    || e.job_view(job, false)?["state"] != "running"
+                {
+                    return Ok(conflict);
+                }
+                let id = digest(uuid()?);
+                tickets.insert(
+                    id.clone(),
+                    Ticket {
+                        container: target,
+                        invocation: job.invocation.clone().context("unstarted")?,
+                        expires: Instant::now() + Duration::from_secs(10),
+                        result: None,
+                    },
+                );
+                Ok(json!({"status":201,"id":id}))
+            }
+            Request::ExecStart { id, size } => {
+                let Some(t) = tickets.get_mut(&id) else {
+                    return Ok(denied);
+                };
+                let Some(job) = jobs.iter().find(|j| j.id == t.container) else {
+                    return Ok(denied);
+                };
+                if !grant(job) || !job_pty::valid(size) {
+                    return Ok(denied);
+                }
+                if t.result.is_some()
+                    || job.invocation.as_ref() != Some(&t.invocation)
+                    || e.job_view(job, false)?["state"] != "running"
+                {
+                    return Ok(conflict);
+                }
+                let (i, p) = e.load(&t.invocation)?.context("missing attempt")?;
+                ensure!(p.phase == "running" && !p.stop && i.revision == job.revision);
+                let result = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(-1));
+                t.expires = Instant::now() + Duration::from_secs(100);
+                t.result = Some(result.clone());
+                match job_pty::open(
+                    socket.try_clone()?,
+                    &id[..32],
+                    size,
+                    Some((&i, result.clone())),
+                ) {
+                    Ok(session) => {
+                        sessions.insert(id, session);
+                        Ok(Value::Null)
+                    }
+                    Err(error) => {
+                        result.store(125, std::sync::atomic::Ordering::Release);
+                        Err(error)
+                    }
+                }
+            }
+            Request::ExecInspect { id } => {
+                let Some(t) = tickets.get(&id) else {
+                    return Ok(denied);
+                };
+                let code = t
+                    .result
+                    .as_ref()
+                    .map(|r| r.load(std::sync::atomic::Ordering::Acquire));
+                Ok(
+                    json!({"status":200,"ID":id,"ContainerID":t.container,"Running":code==Some(-1),"ExitCode":code.filter(|v|*v>=0)}),
+                )
+            }
             Request::Attach { id } => {
                 let Some(j) = jobs.iter().find(|j| j.id == id) else {
                     return Ok(denied);
@@ -314,7 +411,7 @@ impl Jobs {
                 if j.invocation.is_some() || sessions.contains_key(&id) {
                     return Ok(conflict);
                 }
-                let session = job_pty::open(socket.try_clone()?, &id[..32], size)?;
+                let session = job_pty::open(socket.try_clone()?, &id[..32], size, None)?;
                 sessions.insert(id, session);
                 Ok(Value::Null)
             }
@@ -432,7 +529,11 @@ impl Jobs {
                 match action {
                     Action::Inspect | Action::Output => e.job_view(j, action == Action::Output),
                     Action::Remove => {
-                        if sessions.contains_key(&j.id) {
+                        if sessions.contains_key(&j.id)
+                            || tickets
+                                .iter()
+                                .any(|(k, t)| t.container == j.id && sessions.contains_key(k))
+                        {
                             return Ok(conflict);
                         }
                         if j.invocation.is_some() && e.job_view(j, false)?["clean"] != true {
