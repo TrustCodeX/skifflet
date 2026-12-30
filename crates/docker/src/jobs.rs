@@ -1,6 +1,6 @@
 //! Dedicated Docker CLI profile with bounded request bodies and one request per socket.
 use super::*;
-use api::jobs::{Action, Mount, Request, Resources};
+use api::jobs::{Action, Mount, Request, Resources, Restart};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -201,6 +201,15 @@ fn run_resources(v: &Value, defaults: &mut Value) -> Result<Resources> {
     Ok(resources)
 }
 
+fn restart_policy(value: Restart) -> Value {
+    let (name, count) = match value {
+        Restart::No => ("no", 0),
+        Restart::UnlessStopped => ("unless-stopped", 0),
+        Restart::OnFailure(n) => ("on-failure", n),
+    };
+    json!({"Name":name,"MaximumRetryCount":count})
+}
+
 fn create(body: &[u8], name: Option<String>) -> Result<Request> {
     let mut v: Value = serde_json::from_slice(body)?;
     ensure!(unique(body, &v));
@@ -240,6 +249,22 @@ fn create(body: &[u8], name: Option<String>) -> Result<Request> {
     }
     let mut resources = run_resources(&v, &mut defaults)?;
     resources.detached = attached == false;
+    if let Some(init) = v["HostConfig"].get("Init") {
+        resources.init = init.as_bool().context("expected boolean init")?;
+        defaults["HostConfig"]["Init"] = json!(resources.init);
+    }
+    let policy = &v["HostConfig"]["RestartPolicy"];
+    resources.restart = [
+        Restart::No,
+        Restart::OnFailure(1),
+        Restart::OnFailure(2),
+        Restart::UnlessStopped,
+    ]
+    .into_iter()
+    .find(|rule| restart_policy(*rule) == *policy)
+    .context("unsupported restart policy")?;
+    ensure!(resources.detached || resources.restart == Restart::No);
+    defaults["HostConfig"]["RestartPolicy"] = policy.clone();
     ensure!(v == defaults && (terminal.is_none() || resources == Resources::default()));
     Ok(Request::Create {
         image,
@@ -519,12 +544,14 @@ fn inspect(v: &Value) -> Value {
         serde_json::from_value(r["ports"].clone()).unwrap_or_default();
     let requested = !ports.is_empty();
     let (published, exposed) = bindings(&ports);
+    let restart = serde_json::from_value(r["restart"].clone()).unwrap_or_default();
     json!({"Id":v["id"],"Created":v["created"].as_u64().map(|t|resources::timestamp(t.saturating_mul(1000000000))),"Name":format!("/{}",v["name"].as_str().unwrap_or_default()),
+        "RestartCount":v["restarts"].as_u64().unwrap_or_default(),
         "Mounts":mounts,
         "NetworkSettings":{"Ports":if v["state"]=="running" {published.clone()} else {json!({})}},
         "Config":{"Env":r["env"],"ExposedPorts":exposed,"Image":v["image"],"Cmd":v["argv"],"Tty":v["tty"],"User":"65532:65532"},
-        "HostConfig":{"ReadonlyRootfs":true,"NetworkMode":if requested {"private"}else{"none"},"PortBindings":published,"Memory":67108864,"PidsLimit":32,"NanoCpus":1000000000},
-        "State":{"Status":v["state"],"Running":v["state"]=="running","ExitCode":v["code"]}})
+        "HostConfig":{"Init":r["init"],"RestartPolicy":restart_policy(restart),"ReadonlyRootfs":true,"NetworkMode":if requested {"private"}else{"none"},"PortBindings":published,"Memory":67108864,"PidsLimit":32,"NanoCpus":1000000000},
+        "State":{"Status":v["state"],"Restarting":v["state"]=="restarting","Error":if v["blocked"]==true {"automatic recovery blocked"}else{""},"Running":v["state"]=="running","ExitCode":v["code"]}})
 }
 
 fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
@@ -610,7 +637,7 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
             return reject(s, 400);
         }
         let list = call(Request::List)?;
-        let items=list["rows"].as_array().context("inventory")?.iter().filter(|r| !args.is_empty() || r["state"]=="running").map(|v|{
+        let items=list["rows"].as_array().context("inventory")?.iter().filter(|r| !args.is_empty() || r["state"]=="running" || r["state"]=="restarting").map(|v|{
             json!({"Id":v["id"],"Created":v["created"],"Ports":ports(v),"Names":[inspect(v)["Name"].clone()],"Image":v["image"],"State":v["state"],"Status":v["state"],"Command":v["argv"].as_array().map(|a|a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))})
         }).collect::<Vec<_>>();
         return reply(s, 200, json!(items));
@@ -654,7 +681,10 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
                 return reject(s, status(&r));
             }
             poll(r["id"].as_str().context("id")?, Action::Inspect, |v| {
-                matches!(v["state"].as_str(), Some("running" | "exited"))
+                matches!(
+                    v["state"].as_str(),
+                    Some("running" | "restarting" | "exited")
+                )
             })?;
             reject(s, 204)
         }
@@ -931,6 +961,50 @@ mod tests {
             *bad_request.pointer_mut(path).unwrap() = bad;
             assert!(parse(&bad_request).is_err(), "{path}");
         }
+        Ok(())
+    }
+    #[test]
+    fn restart_and_init_contract() -> Result<()> {
+        let mut v: Value = serde_json::from_str(include_str!("create-defaults.json"))?;
+        v["Image"] = json!("busybox");
+        v["Cmd"] = json!(["true"]);
+        v["AttachStdout"] = json!(false);
+        v["AttachStderr"] = json!(false);
+        v["HostConfig"]["Init"] = json!(true);
+        let parse = |x: &Value| create(x.to_string().as_bytes(), None);
+        for rule in [
+            Restart::No,
+            Restart::OnFailure(1),
+            Restart::OnFailure(2),
+            Restart::UnlessStopped,
+        ] {
+            v["HostConfig"]["RestartPolicy"] = restart_policy(rule);
+            let Request::Create { resources: r, .. } = parse(&v)? else {
+                panic!()
+            };
+            assert!(r.init && r.restart == rule);
+            let info = inspect(&json!({"resources":r,"state":"restarting","restarts":1}));
+            assert_eq!(info["RestartCount"], 1);
+            assert_eq!(info["State"]["Restarting"], true);
+            assert_eq!(info["HostConfig"]["RestartPolicy"], restart_policy(rule));
+            assert_eq!(info["HostConfig"]["Init"], true);
+        }
+        for bad in [
+            restart_policy(Restart::OnFailure(0)),
+            restart_policy(Restart::OnFailure(3)),
+            json!({"Name":"always","MaximumRetryCount":0}),
+            json!({"Name":"unless-stopped","MaximumRetryCount":1}),
+        ] {
+            v["HostConfig"]["RestartPolicy"] = bad;
+            assert!(parse(&v).is_err());
+        }
+        v["HostConfig"]["RestartPolicy"] = restart_policy(Restart::UnlessStopped);
+        v["AttachStdout"] = json!(true);
+        v["AttachStderr"] = json!(true);
+        assert!(parse(&v).is_err());
+        v["HostConfig"]["RestartPolicy"] = restart_policy(Restart::No);
+        v["HostConfig"]["Init"] = json!("yes");
+        assert!(parse(&v).is_err());
         Ok(())
     }
     #[test]
