@@ -367,7 +367,7 @@ def apply_layer(entries, data, remaining, *, final_aliases=False, application=Fa
                     and not member.mode & 0o6000,
                     "unsupported hard link",
                 )
-                if application:
+                if application and not final_aliases:
                     # Keep the bytes even if a later layer deletes the target.
                     # Charge each materialized copy against the root budget.
                     copy_from = updates[target]
@@ -495,7 +495,7 @@ def server_files(name, layers, filesystem, read):
     return files
 
 
-def unpack(archives, root, *, oci=False, application=False):
+def unpack(archives, root, *, oci=False, application=False, readonly_aliases=False):
     if isinstance(archives, dict):
         for mount in ("dev", "proc", "tmp"):
             (root / mount).mkdir()
@@ -517,7 +517,9 @@ def unpack(archives, root, *, oci=False, application=False):
             data,
             remaining,
             application=application,
-            final_aliases=oci and index + 1 == len(archives),
+            final_aliases=oci
+            and (not application or readonly_aliases)
+            and index + 1 == len(archives),
         )
     if application:
         require(
@@ -605,7 +607,13 @@ def worker(name, offline, mode):
     archive = image(name, pin, save)
     root = Path("rootfs")
     root.mkdir()
-    unpack(archive, root, oci=generic(name), application=mode == "public")
+    unpack(
+        archive,
+        root,
+        oci=generic(name),
+        application=mode == "public",
+        readonly_aliases=os.environ.get("SKIFFLET_READONLY_ALIASES") == "1",
+    )
     if mode == "public":
         with Path("index.json").open("x") as out:
             json.dump(
