@@ -78,6 +78,7 @@ pub struct Endpoint {
     links: api::Links,
     reservations: Vec<(TcpListener, u16)>,
     helpers: Vec<Helper>,
+    pending: bool,
 }
 #[derive(Default)]
 pub struct Lan {
@@ -131,6 +132,7 @@ impl Lan {
             links,
             reservations,
             helpers: vec![],
+            pending: false,
         })
     }
     pub fn owns(&self, i: &Intent) -> bool {
@@ -156,6 +158,59 @@ impl Lan {
         (dns.alive() && !ep.helpers.is_empty() && ep.helpers.iter_mut().all(Helper::alive))
             .then_some(ep.address)
     }
+    pub fn pending(&self, i: &Intent) -> bool {
+        self.members.iter().any(|m| m.id == i.id && m.pending)
+    }
+    pub fn hold(&mut self, i: &Intent) -> Result<()> {
+        let ep = self
+            .members
+            .iter_mut()
+            .find(|m| m.id == i.id)
+            .context("lost route")?;
+        ensure!(ep.helpers.is_empty());
+        ep.pending = true;
+        Ok(())
+    }
+    pub fn promote(&mut self, i: &Intent, f: &host::Fields) -> Result<()> {
+        let ep = self
+            .members
+            .iter_mut()
+            .find(|m| m.id == i.id && m.pending)
+            .context("lost staged endpoint")?;
+        let (dns, inode) = self.resolver.as_mut().context("lost resolver")?;
+        ensure!(dns.alive() && !ep.helpers.is_empty() && ep.helpers.iter_mut().all(Helper::alive));
+        host::live(i, f, false)?;
+        for (socket, target) in ep.reservations.drain(..) {
+            let host = socket.local_addr()?.port();
+            ensure!(ep.links.ports.get(&host) == Some(&target));
+            let (helper, actual) = Helper::start(
+                &[
+                    &i.id,
+                    &f["pid"],
+                    &f["start"],
+                    &dns.0.id().to_string(),
+                    &inode.to_string(),
+                    ep.address,
+                    &target.to_string(),
+                    &host.to_string(),
+                    "",
+                ],
+                Stdio::from(OwnedFd::from(socket)),
+            )?;
+            ensure!(actual == *inode);
+            ep.helpers.push(helper);
+        }
+        writeln!(
+            dns.0.stdin.as_mut().context("missing registration pipe")?,
+            "activate {} {}",
+            ep.slot,
+            ep.helpers[0].0.id()
+        )?;
+        ensure!(dns.ack()? == *inode && dns.alive());
+        host::live(i, f, false)?;
+        ep.pending = false;
+        Ok(())
+    }
     pub fn attach(&mut self, i: &Intent, f: &host::Fields) -> Result<()> {
         let ep = self
             .members
@@ -172,7 +227,9 @@ impl Lan {
         // unprivileged relay and watches both the resolver and the workload.
         let registration = serde_json::to_string(&ep.links.networks)?;
         let mut helpers = Vec::new();
-        let mut listeners = ep.reservations.drain(..);
+        let mut listeners = ep
+            .reservations
+            .drain(..if ep.pending { 0 } else { ep.reservations.len() });
         loop {
             let (input, host, target) = match listeners.next() {
                 Some((socket, target)) => {
@@ -207,7 +264,8 @@ impl Lan {
         host::live(i, f, true)?;
         writeln!(
             dns.0.stdin.as_mut().context("missing registration pipe")?,
-            "{} {} {} {}",
+            "{} {} {} {} {}",
+            u8::from(ep.pending),
             ep.slot,
             helpers[0].0.id(),
             f["pid"],

@@ -47,10 +47,28 @@ pub struct Request {
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(tag = "command", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ComposeAction {
-    Up { request: String },
-    Down { request: String },
+    Up {
+        request: String,
+    },
+    Down {
+        request: String,
+    },
+    Apply {
+        request: String,
+        generation: String,
+        revision: String,
+    },
+    Stop {
+        request: String,
+    },
+    Restart {
+        request: String,
+        service: Option<String>,
+    },
     Ps {},
-    Logs { service: Option<String> },
+    Logs {
+        service: Option<String>,
+    },
 }
 
 pub fn servers() -> Value {
@@ -263,7 +281,12 @@ impl Client {
             "engine or boot changed"
         );
         let mut op = serde_json::to_value(operation)?;
-        if op["op"] == "compose" && op["action"]["command"] == "up" {
+        if op["op"] == "compose"
+            && matches!(
+                op["action"]["command"].as_str(),
+                Some("up" | "restart" | "apply")
+            )
+        {
             if let Some(epoch) = hello
                 .capabilities
                 .iter()
