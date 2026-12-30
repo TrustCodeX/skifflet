@@ -10,9 +10,21 @@ pub fn review(project: &Project, local: bool) -> Result<Value> {
     let mut client = Client::local();
     let inventory = client.call(&Operation::Images {})?;
     ensure!(inventory["outcome"] == "ok", "local inventory unavailable");
-    project.plan(Some(
+    let mut report = project.plan(Some(
         inventory["items"].as_array().context("invalid inventory")?,
-    ))
+    ))?;
+    let model = serde_json::to_value(project)?;
+    if skifflet_client::OciProject::parse(&model).is_ok() {
+        let diff = client.call(&Operation::Compose {
+            project: model,
+            action: skifflet_client::ComposeAction::Plan {},
+        })?;
+        if diff["outcome"] != "ok" {
+            report["execution_supported"] = json!(false);
+        }
+        report["reconciliation"] = diff;
+    }
+    Ok(report)
 }
 
 fn command_supported(repo: &str, svc: &Service) -> bool {

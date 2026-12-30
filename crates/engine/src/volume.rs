@@ -36,6 +36,9 @@ fn rejected() -> Value {
 pub fn init(engine: &Engine) -> Result<()> {
     engine.db.execute_batch("CREATE TABLE IF NOT EXISTS volumes(
         name TEXT PRIMARY KEY NOT NULL, id TEXT UNIQUE NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL,uid INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS volume_population(
+        name TEXT PRIMARY KEY REFERENCES volumes(name), id TEXT UNIQUE NOT NULL REFERENCES volumes(id)
     )")?;
     if !root().try_exists()? {
         ensure!(
@@ -174,17 +177,36 @@ fn objects(engine: &Engine) -> Result<Vec<Volume>> {
     );
     Ok(objects)
 }
+// A durable pin precedes every seed copy. An incomplete copy remains
+// operator-visible after controller loss, never eligible for attachment.
+fn populating(engine: &Engine, name: &str) -> Result<bool> {
+    Ok(engine.db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM volume_population WHERE name=?)",
+        [name],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn lookup(engine: &Engine, name: &str) -> Result<Option<Volume>> {
+    ensure!(!populating(engine, name)?, "volume population incomplete");
     Ok(objects(engine)?.into_iter().find(|v| v.name == name))
 }
 pub fn list(engine: &Engine) -> Result<Value> {
-    let items = objects(engine)?
-        .iter()
-        .map(Volume::view)
-        .collect::<Vec<_>>();
-    Ok(json!({"outcome":"ok","items":items}))
+    let mut items = vec![];
+    let mut quarantined = vec![];
+    for v in objects(engine)? {
+        if populating(engine, &v.name)? {
+            quarantined.push(json!({"id":v.id,"name":v.name,"reason":"incomplete population"}));
+        } else {
+            items.push(v.view());
+        }
+    }
+    Ok(json!({"outcome":"ok","items":items,"quarantined":quarantined}))
 }
 pub fn inspect(engine: &Engine, name: &str) -> Result<Value> {
+    if populating(engine, name)? {
+        return Ok(json!({"outcome":"conflict","reason":"incomplete population"}));
+    }
     Ok(lookup(engine, name)?
         .map(|v| v.view())
         .unwrap_or_else(rejected))
@@ -197,6 +219,9 @@ fn create_owned(engine: &Engine, name: &str, uid: u32) -> Result<Value> {
     ensure!((1..=65532).contains(&uid));
     if !valid(name) {
         return Ok(rejected());
+    }
+    if populating(engine, name)? {
+        return Ok(json!({"outcome":"conflict","reason":"incomplete population"}));
     }
     let existing = objects(engine)?;
     if let Some(v) = existing.iter().find(|v| v.name == name) {
@@ -252,6 +277,7 @@ pub fn preflight(engine: &Engine, model: &api::OciProject) -> Result<()> {
     let mut total = current.len();
     for job in &model.jobs {
         for (target, name) in &job.mounts {
+            ensure!(!populating(engine, name)?, "incomplete population");
             if let Some(v) = current.iter().find(|v| v.name == *name) {
                 ensure!(
                     v.uid == job.uid && owned(engine, v, &model.name, &job.name, target)?,
@@ -281,7 +307,12 @@ pub fn provision(
     if lookup(engine, name)?.is_none() {
         let created = create_owned(engine, name, uid)?;
         let id = created["id"].as_str().context("cannot provision volume")?;
-        if let Some(src) = seed {
+        let tx = if let Some(src) = seed {
+            tx.execute(
+                "INSERT INTO volume_population(name,id) VALUES(?,?)",
+                params![name, id],
+            )?;
+            tx.commit()?;
             let dst = root().join(id);
             for entry in fs::read_dir(src)? {
                 let entry = entry?;
@@ -290,13 +321,27 @@ pub fn provision(
                 chown(&path, Some(uid), Some(uid))?;
                 fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
                 fs::File::open(path)?.sync_all()?;
+                checkpoint("seed")?;
             }
             fs::File::open(dst)?.sync_all()?;
-        }
+            let tx = engine.db.unchecked_transaction()?;
+            ensure!(
+                tx.execute(
+                    "DELETE FROM volume_population WHERE name=? AND id=?",
+                    params![name, id]
+                )? == 1
+            );
+            tx
+        } else {
+            tx
+        };
         tx.execute(
             "INSERT INTO oci_volumes VALUES(?,?,?,?,?)",
             params![id, name, project, service, target],
         )?;
+        tx.commit()?;
+    } else {
+        tx.commit()?;
     }
     let v = lookup(engine, name)?.context("missing volume")?;
     ensure!(
@@ -306,11 +351,13 @@ pub fn provision(
     if target == "sqlite" {
         v.database()?;
     }
-    tx.commit()?;
     Ok(v)
 }
 
 pub fn remove(engine: &Engine, name: &str, id: &str) -> Result<Value> {
+    if populating(engine, name)? {
+        return Ok(json!({"outcome":"conflict","reason":"incomplete population"}));
+    }
     let Some(v) = lookup(engine, name)? else {
         return Ok(rejected());
     };
@@ -326,7 +373,12 @@ pub fn remove(engine: &Engine, name: &str, id: &str) -> Result<Value> {
     v.verify()?;
     let public = hub::policy().is_some();
     let known = if public {
-        if !engine.oci_down()? {
+        if engine.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM oci_volumes v JOIN oci_projects p USING(project)
+             WHERE v.id=? AND p.phase!='down')",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )? {
             return Ok(json!({"outcome":"conflict","reason":"project still active"}));
         }
         if !engine.db.query_row(

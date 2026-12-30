@@ -1,6 +1,8 @@
 //! Durable, ordered changes to a fixed service graph. Never wait in a transaction.
 use super::*;
 
+use crate::checkpoint;
+
 pub(super) struct Request<'a> {
     pub op: &'a str,
     pub key: &'a str,
@@ -35,6 +37,21 @@ impl Engine {
         let mut q=self.db.prepare("SELECT request,service,kind,phase,target,owner FROM oci_changes WHERE generation=?1 AND request=(SELECT request FROM oci_changes WHERE generation=?1 ORDER BY rowid DESC LIMIT 1) ORDER BY position")?;
         let rows=q.query_map([&g.generation],|r|Ok(json!({"request":r.get::<_,String>(0)?,"service":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,"phase":r.get::<_,String>(3)?,"target_revision":r.get::<_,String>(4)?,"previous_invocation":r.get::<_,String>(5)?})))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+    pub(super) fn service_revision(&self, member: &Member) -> Result<String> {
+        let config = recipe(&member.intent)?;
+        let model = self.model(&config.revision)?;
+        let service = model["services"]
+            .get(&member.name)
+            .context("unknown service")?;
+        let credential = member
+            .intent
+            .mounts
+            .as_ref()
+            .and_then(mounts::Mounts::secret_version);
+        Ok(digest(serde_json::to_vec(&(
+            service, config.uid, credential,
+        ))?))
     }
     fn model(&self, revision: &str) -> Result<Value> {
         let raw: String = self.db.query_row(
@@ -135,15 +152,28 @@ impl Engine {
             }
             next.network = Some(g.generation.clone());
             if kind != "replace" {
-                next.instance = old.instance.clone();
+                next.process
+                    .as_mut()
+                    .and_then(|p| p.recipe.as_mut())
+                    .context("missing candidate recipe")?
+                    .container = prior.container.clone();
             }
-            if stopped {
+            if stopped && r.op != "plan" {
                 let Ok(ep) = leases.reserve(&mut next) else {
                     return Ok(conflict("resume listener unavailable"));
                 };
                 leases.commit(ep);
             }
             changes.push((m, kind, next));
+        }
+        if r.op == "plan" {
+            return Ok(
+                json!({"outcome":"ok","generation":g.generation,"revision":g.revision,"target_revision":r.target,"reserved":false,"services":changes.iter().map(|(m,kind,_)|json!({
+                "service":m.name,"action":kind,"interruption":*kind!="reuse"&&!stopped,"invocation":m.intent.id,
+                "retained_volumes":m.intent.mounts.as_ref().map(|p|p.view()["volumes"].clone()),
+                "retain_root":*kind!="replace"&&m.intent.mounts.as_ref().is_some_and(mounts::Mounts::writable)
+            })).collect::<Vec<_>>()}),
+            );
         }
         let tx = self.db.unchecked_transaction()?;
         tx.execute(
@@ -192,7 +222,9 @@ impl Engine {
         };
         ensure!(tx.execute("UPDATE oci_projects SET revision=?,phase=? WHERE generation=? AND phase='updating'",params![revision,phase,g.generation])?==1);
         ensure!(tx.execute("UPDATE compose_receipts SET outcome=? WHERE generation=? AND request=? AND outcome='pending'",params![result,g.generation,key])?==1);
+        checkpoint("before-receipt")?;
         tx.commit()?;
+        checkpoint("after-receipt")?;
         Ok(())
     }
 
@@ -232,6 +264,7 @@ impl Engine {
                 return self.finish_changes(g, false);
             }
             if ready(self, m) {
+                checkpoint("after-start")?;
                 let f = fields(
                     m.progress
                         .events
@@ -247,17 +280,7 @@ impl Engine {
             return Ok(());
         }
         ensure!(change.owner == m.intent.id);
-        if !m.dependencies.iter().all(|(id, condition)| {
-            members.iter().any(|p| {
-                p.name == *id
-                    && match condition.as_str() {
-                        "service_healthy" => ready(self, p),
-                        "service_started" => p.running(self),
-                        "service_completed_successfully" => completed(p, members),
-                        _ => false,
-                    }
-            })
-        }) {
+        if !m.blockers(self, members).is_empty() {
             return Ok(());
         }
         if change.phase == "planned" {
@@ -291,11 +314,13 @@ impl Engine {
             .context("missing service")?;
         let old = m.intent.mounts.as_ref().context("missing retained plan")?;
         old.verify_sources()?;
+        checkpoint("before-reservation")?;
         let lease = if self.network.reserved(&next) {
             None
         } else {
             self.network.reserve(&mut next)?
         };
+        checkpoint("after-reservation")?;
         ensure!(next.network.as_ref() == Some(&g.generation));
         next.mounts = Some(old.next(&next.id, change.kind == "replace")?);
         next.config_digest = digest(next.config());
@@ -303,9 +328,12 @@ impl Engine {
         queue(&tx, &next)?;
         ensure!(tx.execute("UPDATE oci_members SET invocation=?,image=?,budget=?,restarts=0 WHERE generation=? AND invocation=?",params![next.id,job.image,job.retries,g.generation,change.owner])?==1);
         ensure!(tx.execute("UPDATE oci_changes SET phase='starting' WHERE generation=? AND request=? AND service=? AND phase='stopping'",params![g.generation,change.request,change.service])?==1);
+        checkpoint("before-transfer")?;
         tx.commit()?;
+        checkpoint("after-transfer")?;
         self.network.commit(lease);
         self.network.hold(&next)?;
+        checkpoint("before-start")?;
         if change.kind == "replace" {
             old.retire()?;
         }
