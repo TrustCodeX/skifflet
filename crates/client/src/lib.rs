@@ -9,13 +9,14 @@ use std::{
 };
 
 mod compose;
+pub mod inventory;
 pub use compose::{
     account, compose_bind, file_secret, output_bind, scratch_mount, volume_target,
     Job as ComposeJob, Links, OciProject, Probe,
 };
 mod launch;
 pub use launch::{cpu, valid_name, Launch};
-pub const SOCKET: &str = "/run/skifflet-v0210/api.sock";
+pub const SOCKET: &str = "/run/skifflet-v0220/api.sock";
 pub const VERSION: [u16; 2] = [0, 2];
 pub const MAX_REQUEST: usize = 16384;
 pub const MAX_REPLY: usize = 65536;
@@ -193,6 +194,10 @@ pub fn console_path(key: &str) -> std::path::PathBuf {
 }
 
 pub fn authenticate(socket: &UnixStream) -> Result<()> {
+    require_uid(socket, 0)
+}
+
+pub fn require_uid(socket: &UnixStream, uid: u32) -> Result<()> {
     let mut peer = libc::ucred {
         pid: 0,
         uid: !0,
@@ -210,7 +215,7 @@ pub fn authenticate(socket: &UnixStream) -> Result<()> {
         )
     };
     ensure!(
-        status == 0 && size as usize == std::mem::size_of_val(&peer) && peer.uid == 0,
+        status == 0 && size as usize == std::mem::size_of_val(&peer) && peer.uid == uid,
         "unexpected peer"
     );
     Ok(())

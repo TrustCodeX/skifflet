@@ -4,6 +4,8 @@ use super::*;
 use api::OciProject;
 #[path = "changes.rs"]
 mod changes;
+#[path = "inventory.rs"]
+mod inventory;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS oci_volumes(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,project TEXT NOT NULL,service TEXT NOT NULL,target TEXT NOT NULL);
@@ -165,6 +167,9 @@ fn prepare(
             &job.options,
             Some(&oci::Recipe {
                 container: uuid()?,
+                created: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_secs(),
                 links: job.links.clone(),
                 revision: revision.into(),
                 epoch: hub::epoch().context("policy unavailable")?.into(),

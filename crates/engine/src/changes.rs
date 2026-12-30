@@ -152,11 +152,13 @@ impl Engine {
             }
             next.network = Some(g.generation.clone());
             if kind != "replace" {
-                next.process
+                let candidate = next
+                    .process
                     .as_mut()
                     .and_then(|p| p.recipe.as_mut())
-                    .context("missing candidate recipe")?
-                    .container = prior.container.clone();
+                    .context("missing candidate recipe")?;
+                candidate.container.clone_from(&prior.container);
+                candidate.created = prior.created;
             }
             if stopped && r.op != "plan" {
                 let Ok(ep) = leases.reserve(&mut next) else {
