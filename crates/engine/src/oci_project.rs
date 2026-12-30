@@ -8,6 +8,8 @@ mod changes;
 mod control;
 #[path = "inventory.rs"]
 mod inventory;
+#[path = "jobs.rs"]
+mod jobs;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS oci_volumes(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,project TEXT NOT NULL,service TEXT NOT NULL,target TEXT NOT NULL);

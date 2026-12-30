@@ -1,0 +1,7 @@
+{
+  "repositories": ["library/busybox"],
+  "require_digest": true,
+  "allow_defaults": false,
+  "allow_commands": true,
+  "allow_terminal": false
+}

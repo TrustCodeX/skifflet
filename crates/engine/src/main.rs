@@ -36,9 +36,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v0240/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v0240";
-const CONTROLLER: &str = "/system.slice/skifflet-v0240.service";
+const BIN: &str = "/opt/skifflet-v0250/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v0250";
+const CONTROLLER: &str = "/system.slice/skifflet-v0250.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 // Only the explicitly instrumented guest build checks root-owned, one-shot
@@ -183,6 +183,21 @@ fn dispatch(
     op: Operation,
 ) -> Result<Value> {
     use Operation::*;
+    if env::var_os("SKIFFLET_JOB_IMAGE").is_some()
+        && !matches!(
+            &op,
+            Info {}
+                | Ps {}
+                | Inspect { .. }
+                | Images {}
+                | ImageInspect { .. }
+                | History { .. }
+                | Wait { .. }
+                | Logs { .. }
+        )
+    {
+        return Ok(json!({"outcome":"rejected","reason":"dedicated standalone deployment"}));
+    }
     if hub::policy().is_some_and(|p| {
         matches!(&op, VolumeCreate { .. })
             || (matches!(&op, VolumeRemove { .. }) && !(p.allow_stateful_compose && lan::offline()))
@@ -369,6 +384,8 @@ fn serve() -> Result<()> {
         fs::remove_file(api::SOCKET)?;
     }
     let reader = engine.inventory_listener()?;
+    let jobs = engine.jobs_listener()?;
+    ensure!(reader.is_none() || jobs.is_none());
     let control = engine.control_listener(reader.as_ref().map(|(_, project)| project.as_str()))?;
     let logs = reader.as_ref().map(|_| engine.log_listener()).transpose()?;
     let socket = UnixListener::bind(api::SOCKET)?;
@@ -377,6 +394,9 @@ fn serve() -> Result<()> {
         pulls.tick();
         if let Err(err) = engine.tick() {
             eprintln!("reconciliation: {err:#}");
+        }
+        if let Some(jobs) = &jobs {
+            jobs.tick(&engine, &mut pulls);
         }
         if let Some(control) = &control {
             control.tick(&engine);
