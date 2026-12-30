@@ -4,7 +4,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-const FILE: &str = "/opt/skifflet-v0290/hub.json";
+const FILE: &str = "/opt/skifflet-v0300/hub.json";
 static EPOCH: OnceLock<String> = OnceLock::new();
 pub fn epoch() -> Option<&'static str> {
     EPOCH.get().map(String::as_str)
@@ -57,6 +57,10 @@ pub struct Policy {
     pub job_ports: Vec<api::jobs::Port>,
     #[serde(default)]
     pub allow_services: bool,
+    #[serde(default)]
+    pub allow_job_init: bool,
+    #[serde(default)]
+    pub allow_job_restart: bool,
 }
 
 fn component(part: &str) -> bool {
@@ -127,6 +131,10 @@ impl Policy {
                 || (self.job_volume.is_some() && port.host == 18080 && port.target == 8080))
     }
     fn checked(self) -> Result<Self> {
+        ensure!(
+            (!self.allow_job_init && !self.allow_job_restart) || self.allow_services,
+            "standalone lifecycle grants require services"
+        );
         if self.job_resources() {
             ensure!(
                 !self.allow_terminal && !self.allow_oci_compose && self.allow_commands,
@@ -468,6 +476,8 @@ mod tests {
             job_volumes: Default::default(),
             job_ports: vec![],
             allow_services: false,
+            allow_job_init: false,
+            allow_job_restart: false,
         }
     }
     #[test]

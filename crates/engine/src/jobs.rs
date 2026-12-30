@@ -1,16 +1,24 @@
-//! Standalone, single-invocation objects. The stored ID survives cleanup of runtime files.
+//! A standalone ID owns its invocation history and retained volume references.
 use super::*;
 use crate::{job_pty, lan, volume};
-use api::jobs::Resources;
+use api::jobs::{Resources, Restart};
+#[path = "recovery.rs"]
+mod recovery;
 use api::jobs::{Action, Request, MAX, SOCKET, UID};
+use recovery::Lifecycle;
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::{cell::RefCell, collections::HashMap};
 
-const ENABLE: &str = "/run/skifflet-v0290/execution-enabled";
+const DRAIN: &str = "/run/skifflet-v0300/drain";
+const ENABLE: &str = "/run/skifflet-v0300/execution-enabled";
 const SQL: &str = "
 CREATE TABLE IF NOT EXISTS standalone(
  id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,revision TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,terminal TEXT NOT NULL,
- resources TEXT NOT NULL, invocation TEXT UNIQUE REFERENCES attempts(id),retired INTEGER NOT NULL DEFAULT 0);
+ resources TEXT NOT NULL, manual INTEGER NOT NULL DEFAULT 0,drained INTEGER NOT NULL DEFAULT 0,blocked INTEGER NOT NULL DEFAULT 0,
+ restarts INTEGER NOT NULL DEFAULT 0,spent INTEGER NOT NULL DEFAULT 0, invocation TEXT UNIQUE REFERENCES attempts(id),retired INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS standalone_history(
+ container TEXT NOT NULL REFERENCES standalone(id),generation INTEGER NOT NULL,
+ invocation TEXT UNIQUE NOT NULL REFERENCES attempts(id),PRIMARY KEY(container,generation));
 CREATE TABLE IF NOT EXISTS standalone_attachments(
  container TEXT NOT NULL REFERENCES standalone(id),name TEXT NOT NULL,volume_id TEXT NOT NULL,
  released INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(container,name));
@@ -19,6 +27,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS standalone_name ON standalone(name) WHERE reti
 
 pub(crate) struct Jobs {
     scope: Scope,
+    next_check: std::cell::Cell<Instant>,
+    retries: RefCell<HashMap<String, Instant>>,
     sessions: RefCell<HashMap<String, job_pty::Session>>,
     tickets: RefCell<HashMap<String, Ticket>>,
     inbox: Receiver<(Instant, UnixStream, Request)>,
@@ -38,6 +48,7 @@ struct Job {
     argv: Vec<String>,
     terminal: Option<[u16; 2]>,
     resources: Resources,
+    life: Lifecycle,
     created: u64,
     invocation: Option<String>,
 }
@@ -142,6 +153,18 @@ fn options(policy: &hub::Policy, job: &Job) -> Result<api::Launch> {
         ..Default::default()
     };
     ensure!(r.distinct());
+    ensure!(!r.init || (policy.allow_job_init && job.terminal.is_none()));
+    if r.restart != Restart::No {
+        ensure!(
+            policy.allow_job_restart
+                && policy.allow_services
+                && r.detached
+                && matches!(
+                    r.restart,
+                    Restart::OnFailure(1..=2) | Restart::UnlessStopped
+                )
+        );
+    }
     if !r.env.is_empty() || !r.volumes.is_empty() || !r.ports.is_empty() {
         ensure!(policy.job_resources() && job.terminal.is_none());
         ensure!(r
@@ -196,6 +219,7 @@ fn intent(job: &Job) -> Result<Intent> {
         i.terminal = Some(job.id[..32].into());
     }
     i.options = options(hub::policy().context("policy")?, job)?;
+    i.job_init = job.resources.init;
     i.service = job.resources.detached && hub::policy().is_some_and(|p| p.allow_services);
     if let Some(label) = &i.options.name {
         i.job_links = Some(api::Links {
@@ -207,6 +231,12 @@ fn intent(job: &Job) -> Result<Intent> {
                 .map(|p| (p.host, p.target))
                 .collect(),
         });
+    }
+    if i.job_init {
+        ensure!(
+            matches!(store::location(key)?.join("rootfs/skifflet-init").symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound),
+            "occupied init path"
+        );
     }
     for m in &job.resources.volumes {
         let target = store::location(key)?
@@ -271,13 +301,15 @@ impl Engine {
             })?;
         Ok(Some(Jobs {
             scope,
+            next_check: std::cell::Cell::new(Instant::now()),
+            retries: Default::default(),
             inbox,
             sessions: Default::default(),
             tickets: Default::default(),
         }))
     }
     fn jobs(&self, scope: &Scope, policy: &hub::Policy) -> Result<Vec<Job>> {
-        let mut stmt=self.db.prepare("SELECT id,name,image,argv,invocation,created,revision,terminal,resources FROM standalone WHERE retired=0 ORDER BY rowid LIMIT 3")?;
+        let mut stmt=self.db.prepare("SELECT id,name,image,argv,invocation,created,revision,terminal,resources,manual,drained,blocked,restarts,spent FROM standalone WHERE retired=0 ORDER BY rowid LIMIT 3")?;
         let mut rows = stmt.query([])?;
         let mut jobs = vec![];
         while let Some(row) = rows.next()? {
@@ -291,6 +323,13 @@ impl Engine {
                 revision: row.get(6)?,
                 terminal: serde_json::from_str(&row.get::<_, String>(7)?)?,
                 resources: serde_json::from_str(&row.get::<_, String>(8)?)?,
+                life: Lifecycle {
+                    manual: row.get(9)?,
+                    drained: row.get(10)?,
+                    blocked: row.get(11)?,
+                    restarts: row.get(12)?,
+                    spent: row.get(13)?,
+                },
             };
             ensure!(
                 scope.source(policy, &j.image).as_ref() == Some(&j.image)
@@ -314,6 +353,13 @@ impl Engine {
                 p.phase.as_str(),
                 "unknown" | "quarantine" | "interrupted"
             ));
+            view["restarts"] = json!(j.life.restarts);
+            view["blocked"] = json!(j.life.blocked);
+            if j.pending(self, &i, &p)? {
+                view["state"] = json!("restarting");
+                view["clean"] = json!(false);
+                return Ok(view);
+            }
             view["state"] = json!(if p.phase == "exited" {
                 "exited"
             } else if p.phase == "running" {
@@ -346,7 +392,57 @@ impl Engine {
 }
 
 impl Jobs {
+    fn launch(&self, e: &Engine, j: &Job, changed_boot: bool) -> Result<Value> {
+        ensure!(!Path::new(DRAIN).try_exists()?);
+        ensure!(fs2_available()? > 1 << 30);
+        let mut i = intent(j)?;
+        if !j.resources.volumes.is_empty() {
+            let mut entries = vec![];
+            for m in &j.resources.volumes {
+                let id:String=e.db.query_row("SELECT volume_id FROM standalone_attachments WHERE container=? AND name=? AND released=0",params![j.id,m.name],|r|r.get(0))?;
+                entries.push((m.clone(), job_volume(e, &m.name, Some(&id))?));
+            }
+            i.mounts = Some(crate::mounts::Mounts::standalone(entries)?);
+        }
+        let Ok(lease) = e.network.reserve(&mut i) else {
+            return Ok(json!({"status":409}));
+        };
+        i.config_digest = digest(i.config());
+        let tx = e.db.unchecked_transaction()?;
+        let progress = Progress {
+            phase: "requested".into(),
+            remove: true,
+            ..Default::default()
+        };
+        tx.execute(
+            "INSERT INTO attempts(id,name,intent,progress) VALUES(?,?,?,?)",
+            params![
+                i.id,
+                i.workload,
+                serde_json::to_string(&i)?,
+                serde_json::to_string(&progress)?
+            ],
+        )?;
+        let generation = j.life.restarts + u32::from(j.invocation.is_some());
+        let spent = if changed_boot || j.invocation.is_none() {
+            0
+        } else {
+            j.life.spent + 1
+        };
+        ensure!(tx.execute("UPDATE standalone SET invocation=?,restarts=?,spent=?,drained=0 WHERE id=? AND invocation IS ? AND manual=0 AND blocked=0 AND retired=0",params![i.id,generation,spent,j.id,j.invocation])?==1);
+        tx.execute(
+            "INSERT INTO standalone_history(container,generation,invocation) VALUES(?,?,?)",
+            params![j.id, generation, i.id],
+        )?;
+        tx.commit()?;
+        e.network.commit(lease);
+        Ok(json!({"status":202,"id":j.id}))
+    }
+
     pub(crate) fn tick(&self, e: &Engine, pulls: &mut store::Pulls) {
+        if let Err(err) = self.reconcile_services(e) {
+            eprintln!("service reconciliation failed: {err:#}");
+        }
         let Ok((at, mut s, req)) = self.inbox.try_recv() else {
             return;
         };
@@ -378,6 +474,18 @@ impl Jobs {
         }
         let denied = json!({"status":403});
         let conflict = json!({"status":409});
+        if Path::new(DRAIN).try_exists()?
+            && matches!(
+                req,
+                Request::Create { .. }
+                    | Request::Member {
+                        action: Action::Start,
+                        ..
+                    }
+            )
+        {
+            return Ok(conflict);
+        }
         let mut sessions = self.sessions.borrow_mut();
         sessions.retain(|_, s| s.active());
         let mut tickets = self.tickets.borrow_mut();
@@ -549,6 +657,7 @@ impl Jobs {
                     return Ok(conflict);
                 }
                 let job = Job {
+                    life: Default::default(),
                     id,
                     resources,
 
@@ -657,7 +766,14 @@ impl Jobs {
                         if !i.service {
                             return Ok(denied);
                         }
+                        if !matches!(p.phase.as_str(), "running" | "stopping" | "exited") {
+                            return Ok(conflict);
+                        }
+                        ensure!(e.db.execute("UPDATE standalone SET manual=1,drained=0 WHERE id=? AND invocation=? AND retired=0",params![j.id,id])?==1);
                         if p.phase == "exited" && p.clean {
+                            if j.pending(e, &i, &p)? {
+                                return Ok(json!({"status":204}));
+                            }
                             return Ok(json!({"status":304}));
                         }
                         if !matches!(p.phase.as_str(), "running" | "stopping") {
@@ -684,39 +800,7 @@ impl Jobs {
                         if j.invocation.is_some() || e.active()?.len() >= profile::capacity() {
                             return Ok(conflict);
                         }
-                        ensure!(fs2_available()? > 1 << 30);
-                        let mut i = intent(j)?;
-                        if !j.resources.volumes.is_empty() {
-                            let mut entries = vec![];
-                            for m in &j.resources.volumes {
-                                let id:String=e.db.query_row("SELECT volume_id FROM standalone_attachments WHERE container=? AND name=? AND released=0",params![j.id,m.name],|r|r.get(0))?;
-                                entries.push((m.clone(), job_volume(e, &m.name, Some(&id))?));
-                            }
-                            i.mounts = Some(crate::mounts::Mounts::standalone(entries)?);
-                        }
-                        let Ok(lease) = e.network.reserve(&mut i) else {
-                            return Ok(conflict);
-                        };
-                        i.config_digest = digest(i.config());
-                        let tx = e.db.unchecked_transaction()?;
-                        let progress = Progress {
-                            phase: "requested".into(),
-                            remove: true,
-                            ..Default::default()
-                        };
-                        tx.execute(
-                            "INSERT INTO attempts(id,name,intent,progress) VALUES(?,?,?,?)",
-                            params![
-                                i.id,
-                                i.workload,
-                                serde_json::to_string(&i)?,
-                                serde_json::to_string(&progress)?
-                            ],
-                        )?;
-                        ensure!(tx.execute("UPDATE standalone SET invocation=? WHERE id=? AND invocation IS NULL",params![i.id,j.id])?==1);
-                        tx.commit()?;
-                        e.network.commit(lease);
-                        Ok(json!({"status":202,"id":j.id}))
+                        self.launch(e, j, false)
                     }
                 }
             }
@@ -747,6 +831,7 @@ mod tests {
         );
         assert!(scope.source(&p, "example.org/tool:1").is_none());
         let job = Job {
+            life: Default::default(),
             id: "a".repeat(64),
             resources: Default::default(),
 
@@ -777,6 +862,7 @@ mod tests {
             r#"{"repositories":["library/alpine"],"require_digest":false,"allow_defaults":false,"allow_commands":true,"allow_terminal":false,"environment":["MESSAGE"]}"#,
         )?;
         let mut j = Job {
+            life: Default::default(),
             id: "a".repeat(64),
             name: "web".into(),
             image: "alpine".into(),
