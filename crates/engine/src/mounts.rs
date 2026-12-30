@@ -180,6 +180,9 @@ impl Mounts {
             work,
         })
     }
+    pub fn secret_version(&self) -> Option<&str> {
+        self.secret.as_ref().map(|s| s.version.as_str())
+    }
     pub fn compatible(&self, s: Option<&Secret>) -> bool {
         self.secret.as_ref() == s
     }

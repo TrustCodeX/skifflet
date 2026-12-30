@@ -292,7 +292,24 @@ impl Network {
             let pending = self.lan(i.network.as_deref(), |l| l.pending(i));
             let address = address.filter(|_| !pending);
             let links = lan::links(i);
-            view["network"] = json!({"attachments":links.map(|l|&l.networks),"publications":links.map(|l|&l.ports),"name":name,"alias":i.options.name,"generation":i.network,
+            // The declaration remains visible when its helpers are gone. Only
+            // expose observed bindings while the current invocation owns them.
+            let mut bindings = Vec::new();
+            if let (Some(address), Some(links)) = (address, links) {
+                if let Some((_, slot)) = address.rsplit_once('.') {
+                    for network in links.networks.keys() {
+                        bindings.push(json!({"kind":"internal","segment":network,
+                            "id":digest(format!("{}-net-{network}",i.id)),
+                            "address":format!("10.42.{network}.{slot}")}));
+                    }
+                    for (host, target) in &links.ports {
+                        bindings.push(json!({"kind":"loopback","protocol":"tcp",
+                            "id":digest(format!("{}-tcp-{host}",i.id)),
+                            "address":"127.0.0.1","port":host,"target":target}));
+                    }
+                }
+            }
+            view["network"] = json!({"bindings":bindings,"attachments":links.map(|l|&l.networks),"publications":links.map(|l|&l.ports),"name":name,"alias":i.options.name,"generation":i.network,
                 "address":address,"attached":address.is_some(),"requested":i.options.publish,
                 "published":address.and(i.options.publish.as_ref()).map(|_|LOCAL)});
             return;

@@ -9,6 +9,7 @@ mod hub;
 mod lan;
 #[path = "../../../experiments/stage1/src/main.rs"]
 mod launcher;
+mod ledger;
 mod mounts;
 mod network;
 mod oci;
@@ -39,6 +40,30 @@ const BIN: &str = "/opt/skifflet-v0160/skifflet-engine";
 const BASE: &str = "/var/lib/skifflet-v0160";
 const CONTROLLER: &str = "/system.slice/skifflet-v0160.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
+
+// Only the explicitly instrumented guest build checks root-owned, one-shot
+// barriers. A Compose request cannot select a barrier or enable the feature.
+#[inline]
+fn checkpoint(_step: &str) -> Result<()> {
+    #[cfg(feature = "trial-barriers")]
+    if lan::offline() {
+        let path = Path::new(BASE).join(format!("pause-change-{_step}"));
+        if path.try_exists()? {
+            let m = path.symlink_metadata()?;
+            ensure!(
+                m.is_file()
+                    && m.uid() == 0
+                    && m.nlink() == 1
+                    && m.len() == 0
+                    && m.mode() & 0o077 == 0
+            );
+            fs::remove_file(path)?;
+            // SAFETY: stop only the calling test controller.
+            ensure!(unsafe { libc::raise(libc::SIGSTOP) } == 0);
+        }
+    }
+    Ok(())
+}
 
 fn token(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
@@ -168,7 +193,7 @@ fn dispatch(
     }
     let args = match op {
         Compose { project, action } if hub::policy().is_some() => {
-            return e.oci_compose(project, action)
+            return e.oci_compose(hello, project, action)
         }
         Compose { project, action } => return e.compose(project, action),
         Stop { .. } | Rm { .. } if !e.oci_down()? => {
@@ -316,16 +341,30 @@ fn exchange(
     api::send(sock, &reply, api::MAX_REPLY)
 }
 
+fn lock_controller() -> Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    private(Path::new(BASE))?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(Path::new(BASE).join("controller.lock"))?;
+    lock.try_lock()?;
+    Ok(lock)
+}
 fn serve() -> Result<()> {
     private(Path::new(BASE))?;
     private(Path::new(api::SOCKET).parent().unwrap())?;
-    let lock = fs::File::create(Path::new(BASE).join("controller.lock"))?;
-    lock.try_lock()?;
+    let _lock = lock_controller()?;
+    let fresh = ledger::preflight(Path::new(BASE))?;
     let mut pulls = store::Pulls::new()?;
     let session = session()?;
     let engine = engine::Engine::open()?;
     volume::init(&engine)?;
     engine.init_projects()?;
+    ledger::observe(&engine.db, fresh, &session.boot)?;
     if Path::new(api::SOCKET).try_exists()? {
         fs::remove_file(api::SOCKET)?;
     }
@@ -359,6 +398,10 @@ fn main() -> Result<()> {
     let role = args.next().unwrap_or_default();
     ensure!(args.next().is_none());
     let cg = fs::read_to_string("/proc/self/cgroup")?;
+    if role == "migrate" {
+        let _lock = lock_controller()?;
+        return ledger::migrate(Path::new(BASE), &profile::deployment()?);
+    }
     if role == "controller" {
         ensure!(cg.trim() == format!("0::{CONTROLLER}"));
         return serve();

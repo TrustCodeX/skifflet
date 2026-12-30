@@ -524,6 +524,9 @@ pub fn refusal(mode: &str) -> Result<Option<Value>> {
 impl Intent {
     pub fn describe_main(&self, view: &mut Value) {
         if let Some(process) = &self.process {
+            if let Some(recipe) = &process.recipe {
+                view["container"] = json!(recipe.container);
+            }
             view["resources"] = json!({"cpu_millis":self.options.cpu_millis,"memory_mib":self.options.memory_mib,"pids":self.options.pids});
             view["environment_keys"] = json!(self.options.keys().collect::<Vec<_>>());
             view["oci"] = json!({"args":process.args,"cwd":process.cwd,"executable":process.executable,"script":process.script,"handoff":process.handoff});

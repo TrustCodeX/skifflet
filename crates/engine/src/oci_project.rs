@@ -90,6 +90,24 @@ impl Member {
         ))
     }
 
+    fn blockers<'a>(&'a self, engine: &Engine, members: &[Member]) -> Vec<&'a str> {
+        self.dependencies
+            .iter()
+            .filter_map(|(key, condition)| {
+                let met = members.iter().any(|provider| {
+                    provider.name == *key
+                        && match condition.as_str() {
+                            "service_started" => provider.running(engine),
+                            "service_healthy" => provider.health(engine) == "healthy",
+                            "service_completed_successfully" => completed(provider, members),
+                            _ => false,
+                        }
+                });
+                (!met).then_some(key.as_str())
+            })
+            .collect()
+    }
+
     fn running(&self, engine: &Engine) -> bool {
         self.progress.phase == "running"
             && !self.progress.stop
@@ -111,12 +129,17 @@ fn completed(m: &Member, members: &[Member]) -> bool {
         })
 }
 
+fn snapshot_budget(available: u64, copies: usize) -> bool {
+    copies <= 6 && available > (1 << 30) + copies as u64 * (384 << 20)
+}
+
 fn prepare(
     model: &OciProject,
     grant: &hub::Grant,
     revision: &str,
 ) -> Result<Vec<(Intent, Option<mounts::Secret>)>> {
-    ensure!(fs2_available()? > 1 << 30, "low disk space");
+    let copies = model.jobs.iter().filter(|j| j.writable).count();
+    ensure!(snapshot_budget(fs2_available()?, copies), "snapshot budget");
     if model
         .jobs
         .iter()
@@ -141,6 +164,7 @@ fn prepare(
             false,
             &job.options,
             Some(&oci::Recipe {
+                container: uuid()?,
                 links: job.links.clone(),
                 revision: revision.into(),
                 epoch: hub::epoch().context("policy unavailable")?.into(),
@@ -250,6 +274,26 @@ impl Engine {
             generation:row.get(0)?,revision:row.get(1)?,network:row.get(2)?,phase:row.get(3)?,deadline:row.get(4)?
         })).optional()?)
     }
+    // A stopped container still has a root and can be resumed. A planned
+    // replacement may not have an attempt yet. Both pin their verified image.
+    pub fn references_image(&self, revision: &str) -> Result<bool> {
+        if self.image_in_use(revision)? {
+            return Ok(true);
+        }
+        Ok(self.db.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM oci_projects p JOIN oci_members m USING(generation)
+                JOIN attempts a ON m.invocation=a.id
+                WHERE p.phase!='down' AND json_extract(a.intent,'$.revision')=?1
+                UNION ALL
+                SELECT 1 FROM oci_changes c JOIN oci_projects p USING(generation)
+                WHERE p.phase='updating' AND c.phase IN ('planned','stopping','starting')
+                AND json_extract(c.candidate,'$.revision')=?1)",
+            [revision],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn oci_down(&self) -> Result<bool> {
         Ok(self.db.query_row(
             "SELECT NOT EXISTS(SELECT 1 FROM oci_projects WHERE phase!='down')",
@@ -290,28 +334,48 @@ impl Engine {
     }
     fn oci_view(
         &self,
+        session: &api::Session,
         name: &str,
         group: Option<&Group>,
         logs: bool,
         filter: Option<&str>,
     ) -> Result<Value> {
+        let project_id = digest(serde_json::to_vec(&(
+            &session.engine,
+            &session.scope,
+            name,
+        ))?);
         let mut items = vec![];
         if let Some(g) = group.filter(|g| g.phase != "down") {
-            for m in self.members(g)? {
+            let members = self.members(g)?;
+            for m in &members {
                 if filter.is_some_and(|label| label != m.name) || (m.progress.clean && logs) {
                     continue;
                 }
                 let health = m.health(self);
-                let p = m.progress;
-                let i = m.intent;
-                let mut view = p.view(&i);
-                self.network.inspect(&i, &mut view);
-                let mut row = json!({"service":m.name,"dependencies":m.dependencies,"service_id":digest(serde_json::to_vec(&(name,&m.name))?),"health":health,"restarts":m.restarts,"max_restarts":m.budget,"image":m.image,"phase":p.phase,"instance":view["instance"],
+                let p = &m.progress;
+                let i = &m.intent;
+                let mut view = p.view(i);
+                self.network.inspect(i, &mut view);
+                let blocked = if p.phase == "held" {
+                    m.blockers(self, &members)
+                } else {
+                    vec![]
+                };
+                let mut row = json!({"service":m.name,"dependencies":m.dependencies,"blocked_by":blocked,
+                    "service_id":digest(serde_json::to_vec(&(&project_id,&m.name))?),
+                    "service_revision":self.service_revision(m)?,
+                    "container":view["container"],
+                    "live_instance":m.running(self).then_some(&view["instance"]),
+                    "health":health,"restarts":m.restarts,"max_restarts":m.budget,"image":m.image,"phase":p.phase,"instance":view["instance"],
                     "storage":view["storage"],"invocation":i.id,"network":g.network,"address":view["network"]["address"],
                     "attachments":view["network"]["attachments"],"publications":view["network"]["publications"],"published":view["network"]["published"],"requested":i.options.publish,"exit":view["result"]["code"]});
+                if !logs {
+                    row["bindings"] = view["network"]["bindings"].clone();
+                }
                 if logs {
                     let evidence = if p.events.contains_key("launcher") {
-                        host::logs(&i, &p.manager()?)?
+                        host::logs(i, &p.manager()?)?
                     } else {
                         json!({"lines":[],"coverage":"missing"})
                     };
@@ -328,12 +392,17 @@ impl Engine {
             }
         }
         Ok(
-            json!({"outcome":"ok","project":name,"phase":group.map_or("down",|g|&g.phase),
+            json!({"outcome":"ok","project":name,"project_id":project_id,"phase":group.map_or("down",|g|&g.phase),
             "changes":self.change_view(group)?,"generation":group.map(|g|&g.generation),"revision":group.map(|g|&g.revision),"items":items}),
         )
     }
 
-    pub fn oci_compose(&self, mut project: Value, action: ComposeAction) -> Result<Value> {
+    pub fn oci_compose(
+        &self,
+        session: &api::Session,
+        mut project: Value,
+        action: ComposeAction,
+    ) -> Result<Value> {
         let reject = |reason: &str| json!({"outcome":"rejected","reason":reason});
         if !lan::offline()
             || !hub::policy().is_some_and(|p| p.allow_oci_compose && p.allow_private_network)
@@ -349,7 +418,10 @@ impl Engine {
         };
         if matches!(
             action,
-            ComposeAction::Up { .. } | ComposeAction::Apply { .. } | ComposeAction::Restart { .. }
+            ComposeAction::Up { .. }
+                | ComposeAction::Apply { .. }
+                | ComposeAction::Restart { .. }
+                | ComposeAction::Plan {}
         ) && (!hub::current() || epoch.as_ref().and_then(Value::as_str) != hub::epoch())
         {
             return Ok(reject("stale project policy"));
@@ -367,7 +439,43 @@ impl Engine {
         let mut selected = None;
         let mut expected = None;
         let (op, key) = match action {
-            ComposeAction::Ps {} => return self.oci_view(name, group.as_ref(), false, None),
+            ComposeAction::Plan {} => {
+                if let Some(g) = active {
+                    return self.begin_changes(
+                        g,
+                        &project,
+                        &mut model,
+                        changes::Request {
+                            op: "plan",
+                            key: "",
+                            target: &revision,
+                            fingerprint: "",
+                            selected: None,
+                        },
+                    );
+                }
+                let Some(grant) = hub::policy().and_then(|p| p.projects.get(&revision)) else {
+                    return Ok(reject("project revision not granted"));
+                };
+                for job in &mut model.jobs {
+                    let Some(uid) = grant.users.get(&job.name) else {
+                        return Ok(reject("missing identity"));
+                    };
+                    job.uid = *uid;
+                }
+                if grant.users.len() != model.jobs.len()
+                    || prepare(&model, grant, &revision).is_err()
+                    || volume::preflight(self, &model).is_err()
+                {
+                    return Ok(reject("admission preflight failed"));
+                }
+                return Ok(
+                    json!({"outcome":"ok","target_revision":revision,"reserved":false,"services":model.jobs.iter().map(|j|json!({"service":j.name,"action":"create","retained_volumes":j.mounts})).collect::<Vec<_>>() }),
+                );
+            }
+            ComposeAction::Ps {} => {
+                return self.oci_view(session, name, group.as_ref(), false, None)
+            }
             ComposeAction::Logs { service } => {
                 if service
                     .as_ref()
@@ -375,7 +483,7 @@ impl Engine {
                 {
                     return Ok(reject("unknown service"));
                 }
-                return self.oci_view(name, group.as_ref(), true, service.as_deref());
+                return self.oci_view(session, name, group.as_ref(), true, service.as_deref());
             }
             ComposeAction::Up { request } => ("up", request),
             ComposeAction::Down { request } => ("down", request),
@@ -415,6 +523,9 @@ impl Engine {
             }
         }
         if let Some(g) = active {
+            if g.phase == "recovery" {
+                return Ok(conflict("boot changed, operator review required"));
+            }
             if matches!(
                 g.phase.as_str(),
                 "updating" | "pausing" | "stopping" | "aborting"
@@ -480,10 +591,6 @@ impl Engine {
                 }
                 if model.jobs.iter().any(|j|j.output)&&self.db.query_row("SELECT EXISTS(SELECT 1 FROM oci_members m JOIN oci_projects p USING(generation) JOIN attempts a ON m.invocation=a.id WHERE p.phase!='down' AND json_extract(a.intent,'$.mounts.output') IS NOT NULL)",[],|r|r.get::<_,bool>(0))? {
                     return Ok(conflict("output bind already reserved"));
-                }
-                let copies = model.jobs.iter().filter(|j| j.writable).count() as u64;
-                if copies > 0 && fs2_available()? < (1 << 30) + copies * (384 << 20) {
-                    return Ok(reject("snapshot budget"));
                 }
                 let mut prepared = match prepare(&model, grant, &revision) {
                     Ok(v) => v,
@@ -638,7 +745,6 @@ impl Engine {
         let old = &m.intent;
         let mut next = Intent::new(&old.workload, &old.profile, old.storage.clone())?;
         ensure!(next.revision == old.revision && next.fixture == old.fixture);
-        next.instance = old.instance.clone();
         next.mounts = old.mounts.clone();
         if let Some(m) = &next.mounts {
             m.verify_sources()?;
@@ -669,7 +775,7 @@ impl Engine {
 
     pub(super) fn oci_tick(&self) -> Result<()> {
         let mut query = self.db.prepare(
-            "SELECT project FROM oci_projects WHERE phase NOT IN ('down','failed','partial','stopped') ORDER BY rowid",
+            "SELECT project FROM oci_projects WHERE phase NOT IN ('down','failed','partial','stopped','recovery') ORDER BY rowid",
         )?;
         let projects = query
             .query_map([], |r| r.get::<_, String>(0))?
@@ -783,21 +889,7 @@ impl Engine {
                 continue;
             }
             pending = true;
-            if m.progress.phase == "held"
-                && m.dependencies.iter().all(|(id, cond)| {
-                    members.iter().any(|provider| {
-                        provider.name == *id
-                            && match cond.as_str() {
-                                "service_started" => provider.running(self),
-                                "service_healthy" => {
-                                    provider.running(self) && provider.health(self) == "healthy"
-                                }
-                                "service_completed_successfully" => completed(provider, &members),
-                                _ => false,
-                            }
-                    })
-                })
-            {
+            if m.progress.phase == "held" && m.blockers(self, &members).is_empty() {
                 let mut p = self.load(&m.intent.id)?.context("missing held attempt")?.1;
                 p.phase = "requested".into();
                 self.save(&m.intent, &p)?;
@@ -816,6 +908,15 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reserve_headroom_for_every_writable_root() {
+        assert!(!snapshot_budget(0, 0));
+        assert!(!snapshot_budget(1 << 30, 0));
+        assert!(!snapshot_budget((1 << 30) + (384 << 20), 2));
+        assert!(snapshot_budget((1 << 30) + (768 << 20) + 1, 2));
+        assert!(!snapshot_budget(u64::MAX, usize::MAX));
+    }
+
     #[test]
     fn require_fresh_monotonic_evidence() {
         assert_eq!(observation_tag("sfHa\n", 11), "healthy");

@@ -282,7 +282,7 @@ pub fn inspect(reference: &str, engine: &engine::Engine) -> Result<Value> {
         json!({"outcome":"ok","image":name,"platform":"linux/amd64","digest":revision,
         "tag":binding,"tree":tree,"config_digest":config["digest"],"layers":chain,
         "compressed_layer_bytes":layers.iter().filter_map(|l|l["size"].as_u64()).sum::<u64>(),
-        "referenced":engine.image_in_use(&revision)?}),
+        "referenced":engine.references_image(&revision)?}),
     )
 }
 
@@ -431,7 +431,7 @@ impl Pulls {
             .jobs
             .get(job_key)
             .is_some_and(|job| job.child.is_some())
-            || engine.image_in_use(&digest)?
+            || engine.references_image(&digest)?
         {
             return Ok(
                 json!({"outcome":"conflict","reason":"pull or container still references this image"}),

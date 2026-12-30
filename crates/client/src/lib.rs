@@ -65,6 +65,7 @@ pub enum ComposeAction {
         request: String,
         service: Option<String>,
     },
+    Plan {},
     Ps {},
     Logs {
         service: Option<String>,
@@ -284,7 +285,7 @@ impl Client {
         if op["op"] == "compose"
             && matches!(
                 op["action"]["command"].as_str(),
-                Some("up" | "restart" | "apply")
+                Some("up" | "restart" | "apply" | "plan")
             )
         {
             if let Some(epoch) = hello
