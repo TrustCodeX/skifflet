@@ -123,7 +123,7 @@ impl Project {
                     };
                     services.push(json!({"service":job.name,"image":job.image,"expected_digest":digest,"local":local,
                         "depends_on":self.services[&job.name].depends_on,"blockers":blockers,
-                        "uid":job.uid,"gid":job.uid,"external_secret":job.secret,"named_mounts":job.mounts,"input_bind":job.bind,"volume":job.volume,"read_only":!job.writable,"health_port":job.probe,"max_restarts":job.retries,"publish":job.options.publish,"memory_mib":job.options.memory_mib,"tasks":job.options.pids,"cpu_millis":job.options.cpu_millis}));
+                        "uid":job.uid,"gid":job.uid,"external_secret":job.secret,"named_mounts":job.mounts,"input_bind":job.bind,"volume":job.volume,"read_only":!job.writable,"health_port":job.probe.and_then(skifflet_client::Probe::http_port),"probe":job.probe,"max_restarts":job.retries,"publish":job.options.publish,"memory_mib":job.options.memory_mib,"tasks":job.options.pids,"cpu_millis":job.options.cpu_millis}));
                 }
                 return Ok(
                     json!({"project":self.name,"mode":"review","execution_supported":blocked.is_empty(),
