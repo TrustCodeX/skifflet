@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Skifflet — A lighter way to run Linux containers</title>
-  <meta name="description" content="Explore Skifflet, an experimental Rust engine for Linux containers. See tested Docker CLI commands, a four-service Compose trial and live traffic results.">
+  <meta name="description" content="Explore Skifflet, an experimental Rust engine for Linux containers. See how the Docker CLI pulled and ran BusyBox without a Docker daemon in the Linux 0.25 trial.">
   <meta name="theme-color" content="#fbf9f2">
   <link rel="canonical" href="https://skifflet.com/">
   <meta property="og:title" content="Skifflet — A lighter way to run Linux containers">
-  <meta property="og:description" content="Explore Skifflet, an experimental Rust engine for Linux containers. See tested Docker CLI commands, a four-service Compose trial and live traffic results.">
+  <meta property="og:description" content="Explore Skifflet, an experimental Rust engine for Linux containers. See how the Docker CLI pulled and ran BusyBox without a Docker daemon in the Linux 0.25 trial.">
   <meta property="og:url" content="https://skifflet.com/">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://skifflet.com/social.png">
@@ -54,25 +54,42 @@
 
     <section class="wrap feature" id="docker">
       <div>
-        <div class="eyebrow stage">Linux amd64 <i></i> v0.22–0.24</div>
+        <div class="eyebrow stage">Linux amd64 <i></i> v0.22–0.25</div>
         <h2>Use the Docker CLI you already know<span>.</span></h2>
-        <p>We tested the original Docker CLI 29.9.3 against Skifflet’s optional adapter. A reader can inspect one project. A separate account can stop, start or restart individual containers and remove stopped ones.</p>
+        <p>On Debian, we used the original Docker CLI 29.9.3 to pull BusyBox from Docker Hub and run two jobs without a Docker daemon. One printed “skifflet” while the other ran in the background.</p>
         <details>
-          <summary>Which read commands were tested?</summary>
-          <p>Start with <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/validation/v0220/README.md">ps and filters ↗</a>. The <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/validation/v0230/README.md">observation trial ↗</a> covers inspect, images, logs, stats, network ls and volume ls with selected options.</p>
+          <summary>What can the standalone trial run?</summary>
+          <p>One BusyBox 1.37.0-musl image pinned by digest. The five allowed commands are <code>true</code>, <code>false</code>, <code>echo skifflet</code>, <code>id -u</code> and <code>sleep 8</code>. The endpoint retains up to two single-use containers. Each runs offline with a read-only root, one CPU, 64 MiB of memory and a limit of 32 tasks.</p>
         </details>
-        <a class="report" href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/validation/v0240/README.md">See the control commands ↗</a>
+        <a class="report" href="https://github.com/TrustCodeX/skifflet/blob/9a91f6e908998a459b9252256fd2588955ce44f8/validation/v0250/README.md">Read the standalone trial ↗</a>
       </div>
       <div class="terminal">
-        <div class="eyebrow">Example commands <i></i> API 1.56</div>
-        <pre><code><em># Read one project</em>
-<b>$</b> docker --context skifflet ps
-<b>$</b> docker --context skifflet stats --no-stream
-<b>$</b> docker --context skifflet logs --tail 1 inventory-cache-1
+        <div class="eyebrow">Standalone jobs <i></i> API 1.56</div>
+        <pre><code><em># Pull the approved image during setup</em>
+<b>$</b> docker --context skifflet-jobs pull "$image"
 
-<em># Control one approved container</em>
-<b>$</b> docker --context skifflet-control restart inventory-cache-1</code></pre>
-        <p>Requires lab setup and a project created with Skifflet. The trials exclude Docker run, build, exec and the Docker Compose plugin.</p>
+<em># Once the operator restores isolation</em>
+<b>$</b> docker --context skifflet-jobs run "$image" echo skifflet
+skifflet</code></pre>
+        <p>After <a href="https://github.com/TrustCodeX/skifflet/blob/9a91f6e908998a459b9252256fd2588955ce44f8/validation/v0250/README.md#reproduce-on-a-fresh-isolated-guest">lab setup ↗</a>, set <code>$image</code> to the <a href="https://github.com/TrustCodeX/skifflet/blob/9a91f6e908998a459b9252256fd2588955ce44f8/README.md#pull-create-and-run-with-the-docker-cli">pinned BusyBox reference ↗</a>. The operator enables execution separately.</p>
+      </div>
+      <div class="trials">
+        <h3>What we tested with the Docker CLI</h3>
+        <ol>
+          <li><a href="https://github.com/TrustCodeX/skifflet/blob/9a91f6e908998a459b9252256fd2588955ce44f8/validation/v0220/README.md">v0.22 ↗</a><strong>List</strong><p>List and filter containers in one project.</p></li>
+          <li><a href="https://github.com/TrustCodeX/skifflet/blob/9a91f6e908998a459b9252256fd2588955ce44f8/validation/v0230/README.md">v0.23 ↗</a><strong>Inspect</strong><p>Read logs and stats. List images, networks and volumes.</p></li>
+          <li><a href="https://github.com/TrustCodeX/skifflet/blob/9a91f6e908998a459b9252256fd2588955ce44f8/validation/v0240/README.md">v0.24 ↗</a><strong>Control</strong><p>Stop, start or restart one container. Remove it once stopped.</p></li>
+          <li><a href="https://github.com/TrustCodeX/skifflet/blob/9a91f6e908998a459b9252256fd2588955ce44f8/validation/v0250/README.md">v0.25 ↗</a><strong>Run</strong><p>Pull, create and run standalone jobs. Read their exit codes with wait.</p></li>
+        </ol>
+        <details>
+          <summary>See project commands</summary>
+          <p>Use the reader account for observations and the control account for changes to an approved Skifflet project.</p>
+          <pre><code>docker --context skifflet ps
+docker --context skifflet stats --no-stream
+docker --context skifflet logs --tail 1 inventory-cache-1
+docker --context skifflet-control restart inventory-cache-1</code></pre>
+        </details>
+        <p>These trials cover selected commands. Docker build, exec, interactive shells and the Docker Compose plugin remain outside their scope.</p>
       </div>
     </section>
 
@@ -352,7 +369,7 @@
         <h2>Try Skifflet in a disposable VM<span>.</span></h2>
         <p class="lead">Choose the Linux source build for the Docker CLI trial. The packaged alpha has a smaller, fixed workload profile.</p>
         <div class="options">
-          <article><h3>Linux amd64</h3><p>Build 0.24.0-dev.1 from source to reproduce the adapter trial on Debian 13.</p><a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/validation/v0240/README.md#reproduction">Try the Linux preview ↗</a></article>
+          <article><h3>Linux amd64</h3><p>Build 0.25.0-dev.1 from source to run the standalone BusyBox trial on Debian 13.</p><a href="https://github.com/TrustCodeX/skifflet/blob/9a91f6e908998a459b9252256fd2588955ce44f8/validation/v0250/README.md#reproduce-on-a-fresh-isolated-guest">Try the Linux preview ↗</a></article>
           <article><h3>Debian &amp; Ubuntu</h3><p>Install 0.1.0-alpha.1 from the beta APT suite on Debian 13 or Ubuntu 26.04 amd64.</p><a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/packaging/deb/BETA.md">Read the setup guide ↗</a></article>
           <article><h3>macOS on Apple silicon</h3><p>Build the local experiment to open an Alpine shell in a disposable ARM64 Linux guest.</p><a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/experiments/macos/README.md">Explore the Mac experiment ↗</a></article>
         </div>
@@ -374,6 +391,7 @@
         <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/docs/adr/0060-read-only-docker-inventory.md"><code>0060</code>Read-only Docker inventory<span>↗</span></a>
         <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/docs/adr/0061-observe-docker-project.md"><code>0061</code>Logs, resources and live usage<span>↗</span></a>
         <a href="https://github.com/TrustCodeX/skifflet/blob/97304455bc0f83d2275103bb6c410903a0580ba9/docs/adr/0062-docker-container-lifecycle.md"><code>0062</code>Individual container control<span>↗</span></a>
+        <a href="https://github.com/TrustCodeX/skifflet/blob/9a91f6e908998a459b9252256fd2588955ce44f8/docs/adr/0063-docker-pull-create-run.md"><code>0063</code>Standalone Docker CLI jobs<span>↗</span></a>
       </div>
     </section>
   </main>

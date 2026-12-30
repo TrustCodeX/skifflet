@@ -235,3 +235,20 @@ footer .brand { margin-right: auto; font-size: 1.3rem }
   .shop-map { padding-inline: 12px }
   .stage::before { display: none }
 }
+
+#docker { row-gap: 42px }
+.terminal p a { color: #ffab89 }
+.trials { grid-column: 1 / -1 }
+.trials h3 { font-size: 1.45rem; letter-spacing: -.04em; margin: 0 0 24px }
+.trials ol { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; padding: 0 }
+.trials li { border-top: 2px solid var(--rule); padding-top: 14px }
+.trials li:last-child { border-color: var(--accent) }
+.trials li a { font: 700 .86rem var(--mono); color: #b7350b }
+.trials strong { display: block; margin: 8px 0 4px; font-size: 1.18rem }
+.trials p { font-size: .94rem }
+.trials details { margin-bottom: 12px }
+.trials pre { white-space: pre-wrap; overflow-wrap: anywhere }
+@media (max-width: 790px) {
+  .trials { margin-top: 36px }
+  .trials ol { grid-template-columns: repeat(2, 1fr); gap: 18px }
+}
