@@ -186,7 +186,29 @@ package downloads. The default shell stays offline and unprivileged.
 The [offline smoke test](experiments/macos/results/README.md) still runs
 three fixed workloads. These trials are separate from the amd64 evaluation.
 
-## List services with the original Docker CLI
+## Observe services with the original Docker CLI
+
+**Linux 0.23.0-dev.1** · [Docker API observations](validation/v0230/README.md).
+
+With the optional adapter and dedicated reader context configured, inspect
+one operator-selected project from the unmodified Docker CLI 29.9.3.
+
+```sh
+docker --context skifflet ps
+docker --context skifflet inspect inventory-cache-1
+docker --context skifflet images --digests
+docker --context skifflet logs --tail 1 inventory-cache-1
+docker --context skifflet stats --no-stream
+docker --context skifflet network ls
+docker --context skifflet volume ls
+```
+
+Images are limited to project references. Logs contain approved fixture
+messages only. The CLI may display zero for unavailable block I/O.
+Use the native CLI to change state. This developer preview targets a
+dedicated Linux guest with no Docker daemon.
+
+### Earlier container listing trial
 
 **Linux 0.22.0-dev.1** · [Read-only Docker API trial](validation/v0220/README.md).
 
