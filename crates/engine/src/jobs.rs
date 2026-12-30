@@ -31,6 +31,9 @@ enum Scope {
 }
 impl Scope {
     fn source(&self, policy: &hub::Policy, input: &str) -> Option<String> {
+        if input.starts_with("localhost/") {
+            return None;
+        }
         let source = policy.canonical(input).ok()?;
         match self {
             Self::Fixed(pin) if pin != &source => None,
