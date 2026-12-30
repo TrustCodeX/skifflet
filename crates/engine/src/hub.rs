@@ -4,7 +4,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-const FILE: &str = "/opt/skifflet-v0270/hub.json";
+const FILE: &str = "/opt/skifflet-v0280/hub.json";
 static EPOCH: OnceLock<String> = OnceLock::new();
 pub fn epoch() -> Option<&'static str> {
     EPOCH.get().map(String::as_str)
@@ -49,6 +49,8 @@ pub struct Policy {
     pub allow_defaults: bool,
     pub allow_commands: bool,
     pub allow_terminal: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_volume: Option<String>,
 }
 
 fn component(part: &str) -> bool {
@@ -100,6 +102,15 @@ impl Policy {
                 .all(|key| self.environment.iter().any(|allowed| allowed == key))
     }
     fn checked(self) -> Result<Self> {
+        if let Some(name) = &self.job_volume {
+            ensure!(
+                volume::valid(name)
+                    && !self.allow_terminal
+                    && !self.allow_oci_compose
+                    && self.allow_commands,
+                "invalid standalone resource grant"
+            );
+        }
         ensure!(
             !self.allow_compose_mounts || self.allow_stateful_compose,
             "mounts require stateful Compose"
@@ -391,6 +402,7 @@ mod tests {
             allow_defaults: false,
             allow_commands: false,
             allow_terminal: false,
+            job_volume: None,
         }
     }
     #[test]

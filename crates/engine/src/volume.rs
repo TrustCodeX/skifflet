@@ -372,7 +372,27 @@ pub fn remove(engine: &Engine, name: &str, id: &str) -> Result<Value> {
     }
     v.verify()?;
     let public = hub::policy().is_some();
-    let known = if public {
+    let standalone = hub::policy().and_then(|p| p.job_volume.as_deref());
+    let known = if let Some(approved) = standalone {
+        if approved != name
+            || !engine.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM standalone WHERE volume_id=?)",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Ok(rejected());
+        }
+        if engine.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM standalone WHERE volume_id=? AND retired=0)",
+            [id],
+            |r| r.get::<_, bool>(0),
+        )? || fs::read_dir(v.path())?.next().is_some()
+        {
+            return Ok(json!({"outcome":"conflict","reason":"volume must be unused and empty"}));
+        }
+        None
+    } else if public {
         if engine.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM oci_volumes v JOIN oci_projects p USING(project)
              WHERE v.id=? AND p.phase!='down')",
@@ -421,7 +441,7 @@ pub fn remove(engine: &Engine, name: &str, id: &str) -> Result<Value> {
     fs::remove_dir(v.path())?;
     fs::File::open(root())?.sync_all()?;
     let tx = engine.db.unchecked_transaction()?;
-    if public {
+    if public && standalone.is_none() {
         ensure!(tx.execute("DELETE FROM oci_volumes WHERE id=?", [id])? == 1);
     }
     ensure!(
