@@ -25,12 +25,15 @@ impl Engine {
             .ok()
             .filter(|s| project_name(s))
             .context("invalid inventory project")?;
-        Ok(Some((Self::bind_reader(Path::new(SOCKET))?, project)))
+        Ok(Some((
+            Self::bind_projection(Path::new(SOCKET), UID)?,
+            project,
+        )))
     }
     pub(crate) fn log_listener(&self) -> Result<UnixListener> {
-        Self::bind_reader(Path::new(LOGS))
+        Self::bind_projection(Path::new(LOGS), UID)
     }
-    fn bind_reader(path: &Path) -> Result<UnixListener> {
+    pub(super) fn bind_projection(path: &Path, uid: u32) -> Result<UnixListener> {
         let parent = path
             .parent()
             .context("reader directory")?
@@ -38,7 +41,7 @@ impl Engine {
         ensure!(
             parent.is_dir()
                 && parent.uid() == 0
-                && parent.gid() == UID
+                && parent.gid() == uid
                 && parent.mode() & 0o7777 == 0o750
         );
         if path.try_exists()? {
@@ -48,7 +51,7 @@ impl Engine {
         }
         let listener = UnixListener::bind(path)?;
         listener.set_nonblocking(true)?;
-        chown(path, None, Some(UID))?;
+        chown(path, None, Some(uid))?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o660))?;
         Ok(listener)
     }
@@ -111,7 +114,7 @@ impl Engine {
                 "published ports not supported"
             );
             let mut sample = None;
-            let exit = if group.phase == "stopped" {
+            let exit = if group.phase == "stopped" || m.halted {
                 ensure!(m.progress.clean && m.progress.phase == "exited");
                 Some(
                     m.progress

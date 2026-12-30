@@ -241,7 +241,7 @@ impl Engine {
                 g,
                 members
                     .iter()
-                    .all(|m| m.running(self) || completed(m, members)),
+                    .all(|m| m.halted || m.running(self) || completed(m, members)),
             );
         };
         let change = Change {
@@ -297,6 +297,19 @@ impl Engine {
                 p.remove = true;
                 self.save(&m.intent, &p)?;
             }
+            return Ok(());
+        }
+        if change.kind == "halt" {
+            if m.progress.phase != "exited"
+                || m.progress
+                    .result
+                    .as_ref()
+                    .and_then(|v| v["code"].as_i64())
+                    .is_none()
+            {
+                return self.finish_changes(g, false);
+            }
+            ensure!(self.db.execute("UPDATE oci_changes SET phase='done' WHERE generation=? AND request=? AND owner=? AND phase='stopping'",params![g.generation,change.request,change.owner])?==1);
             return Ok(());
         }
         if let Err(err) = self.transfer(g, m, change) {
