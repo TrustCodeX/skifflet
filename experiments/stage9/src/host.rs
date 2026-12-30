@@ -105,7 +105,7 @@ pub fn launch(i: &Intent) -> Result<()> {
         c.args(["-p", "RuntimeMaxSec=60s"]);
     } else if i.terminal.is_some() {
         c.args(["-p", "RuntimeMaxSec=600s"]);
-    } else if i.capture {
+    } else if i.capture && !i.service {
         c.args(["-p", "RuntimeMaxSec=12s"]);
     }
     output(c.arg(BIN))?;
@@ -258,7 +258,7 @@ pub fn live(i: &Intent, child: &Fields, waiting: bool) -> Result<()> {
         "1min"
     } else if i.terminal.is_some() {
         "10min"
-    } else if i.capture {
+    } else if i.capture && !i.service {
         "12s"
     } else {
         runtime

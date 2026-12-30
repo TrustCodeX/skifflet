@@ -24,7 +24,9 @@ const ADDRESSES: [&str; 12] = [
 ];
 
 pub fn links(i: &Intent) -> Option<&api::Links> {
-    Some(&i.process.as_ref()?.recipe.as_ref()?.links)
+    i.job_links
+        .as_ref()
+        .or_else(|| Some(&i.process.as_ref()?.recipe.as_ref()?.links))
 }
 struct Helper(Child);
 impl Drop for Helper {
