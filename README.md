@@ -5,6 +5,20 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Recover a service after an orderly reboot
+
+**Linux 0.30.0-dev.1** · [Docker CLI trial and setup](validation/v0300/README.md)
+
+In the dedicated offline profile, `docker run -d --init --restart=on-failure:2`
+retries a failing command twice. With `--restart=unless-stopped`, a service
+can also return after an operator drains the guest and authorizes the new
+boot. A manual stop survives the reboot. The trial recovered the same
+HTTP container and volume while leaving its stopped peer alone.
+
+The controller limits same-boot retries to two even for `unless-stopped`.
+Recovery requires a fresh execution grant and a confirmed clean shutdown.
+Power loss and unattended installation are outside this preview.
+
 ## Run long-lived services with the Docker CLI
 
 **Linux 0.29.0-dev.1** · [Two HTTP endpoints, setup and results](validation/v0290/README.md)
@@ -131,6 +145,7 @@ has a separate, fixed workload profile.
 
 | Linux preview | Context | Verified operations |
 | --- | --- | --- |
+| [0.30](validation/v0300/README.md) | `skifflet-jobs` | Forward TERM with `--init`, retry failed commands and recover services after an orderly reboot |
 | [0.29](validation/v0290/README.md) | `skifflet-jobs` | Run, inspect, wait for and stop detached services with multiple volumes and ports |
 | [0.28](validation/v0280/README.md) | `skifflet-jobs` | Pass environment values, retain a named volume and publish a loopback HTTP service |
 | [0.27](validation/v0270/README.md) | `skifflet-jobs` | Start an interactive shell, enter a running job, resize and disconnect |
