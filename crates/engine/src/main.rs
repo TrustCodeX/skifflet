@@ -135,6 +135,10 @@ fn session() -> Result<api::Session> {
                     .extend(["stateful-compose".into(), "volumeremove".into()]);
             }
             if p.allow_oci_compose {
+                session.capabilities.push(format!(
+                    "compose-policy:{}",
+                    hub::epoch().context("missing policy")?
+                ));
                 session
                     .capabilities
                     .extend(["compose".into(), "oci-compose".into()]);

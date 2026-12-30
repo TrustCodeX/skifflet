@@ -62,7 +62,7 @@ impl Volume {
             m.is_dir()
                 && m.dev() == self.device
                 && m.ino() == self.inode
-                && matches!(self.uid, OWNER | 70)
+                && (1..=65532).contains(&self.uid)
                 && m.uid() == self.uid
                 && m.gid() == self.uid
                 && m.mode() & 0o7777 == 0o700,
@@ -194,7 +194,7 @@ pub fn create(engine: &Engine, name: &str) -> Result<Value> {
     create_owned(engine, name, OWNER)
 }
 fn create_owned(engine: &Engine, name: &str, uid: u32) -> Result<Value> {
-    ensure!(matches!(uid, OWNER | 70));
+    ensure!((1..=65532).contains(&uid));
     if !valid(name) {
         return Ok(rejected());
     }

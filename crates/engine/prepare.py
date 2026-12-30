@@ -125,6 +125,10 @@ def select(raw, expected=None):
     }
 
 
+def pinned_ref(name):
+    return "@sha256:" in name
+
+
 def source(name, cache, resolve=False, admission=None, *, public=None):
     hub = admission["hub"] if resolve and admission else None
     if hub:
@@ -140,7 +144,10 @@ def source(name, cache, resolve=False, admission=None, *, public=None):
             name,
         )
         require(
-            match is not None and len(name) <= 400 and not cache and not resolve,
+            match is not None
+            and len(name) <= 400
+            and not resolve
+            and (not cache or pinned_ref(name)),
             "invalid public reference",
         )
         repo, tag, pinned = match.groups()
@@ -156,16 +163,28 @@ def source(name, cache, resolve=False, admission=None, *, public=None):
         return "Bearer " + token
 
     if public is not None:
-        raw = get(
-            "https://registry-1.docker.io/v2/" + repo + "/manifests/" + (tag or pinned),
-            {
-                "Authorization": auth(),
-                "Accept": ", ".join(
-                    [INDEX, LIST, MANIFEST, DOCKER["manifest.v1+json"]]
-                ),
-            },
-            262144,
-        )
+        if cache:
+            require(pinned is not None, "offline digest required")
+            with (cache / pinned[7:]).open("rb") as stream:
+                raw = stream.read(262145)
+            require(
+                len(raw) <= 262144 and digest(raw) == pinned[7:],
+                "offline manifest mismatch",
+            )
+        else:
+            raw = get(
+                "https://registry-1.docker.io/v2/"
+                + repo
+                + "/manifests/"
+                + (tag or pinned),
+                {
+                    "Authorization": auth(),
+                    "Accept": ", ".join(
+                        [INDEX, LIST, MANIFEST, DOCKER["manifest.v1+json"]]
+                    ),
+                },
+                262144,
+            )
         public.update(select(raw, pinned), response=raw.decode("utf-8"), source=name)
     if resolve:
         require(cache is None, "tag refresh requires registry access")
@@ -557,9 +576,8 @@ def worker(name, offline, mode):
         "worker credentials",
     )
     if mode == "public":
-        require(offline is None, "offline deployment")
         pin = {}
-        read = source(name, None, public=pin)
+        read = source(name, offline, public=pin)
         name = "oci@sha256:" + pin["manifest"]
     elif generic(name):
         policy = json.loads(Path(__file__).with_name("oci.json").read_bytes())

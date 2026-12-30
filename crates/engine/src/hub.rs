@@ -5,8 +5,22 @@ use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 const FILE: &str = "/opt/skifflet-v0160/hub.json";
+static EPOCH: OnceLock<String> = OnceLock::new();
+pub fn epoch() -> Option<&'static str> {
+    EPOCH.get().map(String::as_str)
+}
+pub fn current() -> bool {
+    epoch().is_some_and(|e| fs::read(FILE).is_ok_and(|b| digest(b) == e))
+}
 static POLICY: OnceLock<Policy> = OnceLock::new();
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grant {
+    pub users: std::collections::BTreeMap<String, u32>,
+    #[serde(default)]
+    pub secrets: std::collections::BTreeMap<String, String>,
+}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
@@ -27,7 +41,7 @@ pub struct Policy {
     #[serde(default)]
     pub ipc_image: Option<String>,
     #[serde(default)]
-    pub secret_application_digest: Option<String>,
+    pub projects: std::collections::BTreeMap<String, Grant>,
     #[serde(default)]
     pub allow_loopback_publish: bool,
     pub allow_defaults: bool,
@@ -88,21 +102,19 @@ impl Policy {
             !self.allow_compose_mounts || self.allow_stateful_compose,
             "mounts require stateful Compose"
         );
-        ensure!(
-            self.secret_application_digest.is_none()
-                || (self.input_digest.is_some()
-                    && self.ipc_image.is_some()
-                    && self.allow_loopback_publish),
-            "incomplete credential policy"
-        );
-        for digest in [
-            &self.input_digest,
-            &self.ipc_image,
-            &self.secret_application_digest,
-        ]
-        .into_iter()
-        .flatten()
-        {
+        for (hash, grant) in &self.projects {
+            ensure!(
+                oci::hex(hash)
+                    && self.allow_compose_mounts
+                    && !grant.users.is_empty()
+                    && grant.users.values().all(|u| (1..=65532).contains(u))
+                    && grant.secrets.values().all(|v| !v.is_empty()
+                        && v.len() <= 32
+                        && v.bytes().all(|b| b.is_ascii_alphanumeric())),
+                "invalid project grant"
+            );
+        }
+        for digest in [&self.input_digest, &self.ipc_image].into_iter().flatten() {
             ensure!(
                 self.allow_compose_mounts
                     && digest.len() == 64
@@ -191,7 +203,9 @@ pub fn load() -> Result<()> {
             && m.len() <= 16384,
         "untrusted Hub policy"
     );
-    let p: Policy = serde_json::from_slice(&fs::read(file)?)?;
+    let bytes = fs::read(file)?;
+    let p: Policy = serde_json::from_slice(&bytes)?;
+    ensure!(EPOCH.set(digest(bytes)).is_ok());
     ensure!(POLICY.set(p.checked()?).is_ok());
     Ok(())
 }
@@ -370,7 +384,7 @@ mod tests {
             allow_compose_mounts: false,
             input_digest: None,
             ipc_image: None,
-            secret_application_digest: None,
+            projects: Default::default(),
             allow_loopback_publish: false,
             allow_defaults: false,
             allow_commands: false,

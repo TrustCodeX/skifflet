@@ -602,23 +602,31 @@ impl Intent {
         if let Some(p) = &self.process {
             let mut spec: Value =
                 serde_json::from_str(&TEMPLATE.replace("@ID@", &self.id)).expect("static policy");
-            spec["process"]["args"] = if let Some(path) = &p.scratch_volume {
+            if let Some(path) = &p.scratch_volume {
                 let uid = self.mounts.as_ref().map_or(65532, |m| m.uid);
                 spec["mounts"].as_array_mut().unwrap().push(json!({"destination":path,"source":"tmpfs","type":"tmpfs","options":["nosuid","nodev","noexec","size=1m","mode=700",format!("uid={uid}"),format!("gid={uid}")]}));
-                let mode = match self.probe {
-                    Some(api::Probe::Postgres) => "check-db",
-                    Some(api::Probe::Web) => "check-web",
-                    _ => "interrupt",
-                };
-                let mut args = vec!["/skifflet-init".to_string(), mode.to_string()];
-                args.extend(p.args.clone());
-                json!(args)
-            } else if let Some(api::Probe::Http(port)) = self.probe {
+            }
+            spec["process"]["args"] = if self.supervised() {
                 let mut args = vec![
-                    "/skifflet-init".to_string(),
-                    "supervise".into(),
-                    port.to_string(),
+                    "/skifflet-init".to_owned(),
+                    if self.ipc() {
+                        "interrupt".into()
+                    } else {
+                        "monitor".into()
+                    },
                 ];
+                if let Some(h) = &self.probe {
+                    args.extend([
+                        h.interval.to_string(),
+                        h.timeout.to_string(),
+                        h.grace.to_string(),
+                        h.retries.to_string(),
+                        h.args.len().to_string(),
+                    ]);
+                    args.extend(h.args.clone());
+                } else {
+                    args.push("0".into());
+                }
                 args.extend(p.args.clone());
                 json!(args)
             } else {
@@ -663,6 +671,8 @@ impl Intent {
             }
             if self.ipc() {
                 ipc_syscalls(&mut spec);
+            } else if self.probe.is_some() {
+                probe_devices(&mut spec);
             }
             return spec.to_string();
         }
@@ -678,7 +688,7 @@ impl Intent {
 
 // Private IPC and Unix sockets are confined to this container's IPC,
 // mount and network namespaces. No host IPC endpoint is mounted.
-fn ipc_syscalls(spec: &mut Value) {
+fn probe_devices(spec: &mut Value) {
     // readonlyPaths adds nodev. The root-owned private tmpfs can
     // deny directory writes while keeping /dev/null usable.
     let dev = spec["mounts"]
@@ -692,6 +702,9 @@ fn ipc_syscalls(spec: &mut Value) {
         .as_array_mut()
         .unwrap()
         .retain(|p| p != "/dev");
+}
+fn ipc_syscalls(spec: &mut Value) {
+    probe_devices(spec);
     let rules = spec["linux"]["seccomp"]["syscalls"].as_array_mut().unwrap();
     rules.push(json!({"action":"SCMP_ACT_ALLOW","names":[
         "signalfd","signalfd4","shmget","shmat","shmctl","shmdt","semget","semop","semctl","semtimedop",
@@ -718,28 +731,8 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
     if oci::find(name).is_some() {
         let p = intent.process.as_ref().context("missing OCI process")?;
         ensure!(intent.setting.is_none());
-        if intent.ipc() {
-            ensure!(
-                intent.mounts.is_some()
-                    && intent.network.is_some()
-                    && !matches!(intent.probe, Some(api::Probe::Http(_)))
-            );
-            ensure!(
-                init_digest(&bundle.join("rootfs/skifflet-init"))? == init_digest(Path::new(INIT))?
-            );
-        }
-        if matches!(intent.probe, Some(api::Probe::Postgres | api::Probe::Web)) {
-            ensure!(
-                intent.ipc()
-                    && hub::policy().is_some_and(|p| p.secret_application_digest.is_some())
-            );
-        }
-        if let Some(api::Probe::Http(port)) = intent.probe {
-            ensure!(
-                port >= 1024
-                    && intent.network.is_some()
-                    && hub::policy().is_some_and(|p| p.allow_stateful_compose)
-            );
+        if intent.supervised() {
+            ensure!(intent.mounts.is_some() && intent.network.is_some() && p.recipe.is_some());
             ensure!(
                 init_digest(&bundle.join("rootfs/skifflet-init"))? == init_digest(Path::new(INIT))?
             );
@@ -761,7 +754,7 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
                 &p.replacement,
                 intent.terminal.is_some(),
                 &intent.options,
-                intent.ipc()
+                p.recipe.as_ref()
             )?,
             "image process changed"
         );

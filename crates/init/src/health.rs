@@ -41,12 +41,6 @@ fn successful(reply: &[u8]) -> bool {
         && reply.windows(4).any(|s| s == b"\r\n\r\n")
 }
 
-pub enum Check {
-    Http(u16),
-    Database,
-    Web,
-}
-
 fn execute(args: &[&str], budget: Duration) -> io::Result<bool> {
     use std::process::{Command, Stdio};
     let end = Instant::now() + budget;
@@ -69,51 +63,68 @@ fn execute(args: &[&str], budget: Duration) -> io::Result<bool> {
         }
     }
 }
-impl Check {
-    fn run(&self) -> io::Result<bool> {
-        match self {
-            Self::Http(port) => check(*port),
-            Self::Database => execute(
-                &[
-                    "/usr/local/bin/pg_isready",
-                    "-q",
-                    "-h",
-                    "127.0.0.1",
-                    "-U",
-                    "postgres",
-                    "-d",
-                    "postgres",
-                ],
-                SECOND,
-            ),
-            Self::Web => execute(&["/skifflet-init", "probe-http", "8080"], SECOND),
-        }
-    }
-}
 pub struct Monitor {
-    check: Check,
+    args: Vec<String>,
     next: Instant,
+    interval: Duration,
+    timeout: Duration,
+    grace: Instant,
+    retries: u8,
     failures: u8,
 }
 impl Monitor {
-    pub fn new(check: Check) -> Self {
-        Self {
-            check,
-            next: Instant::now(),
-            failures: 0,
+    pub fn parse(args: &mut impl Iterator<Item = String>) -> Option<Option<Self>> {
+        let interval = args.next()?.parse::<u64>().ok()?;
+        if interval == 0 {
+            return Some(None);
         }
+        let timeout = args.next()?.parse::<u64>().ok()?;
+        let grace = args.next()?.parse::<u64>().ok()?;
+        let retries = args.next()?.parse::<u8>().ok()?;
+        let count = args.next()?.parse::<usize>().ok()?;
+        if !(1..=5).contains(&interval)
+            || !(1..=3).contains(&timeout)
+            || grace > 10
+            || !(1..=5).contains(&retries)
+            || !(1..=16).contains(&count)
+        {
+            return None;
+        }
+        let cmd = args.take(count).collect::<Vec<_>>();
+        if cmd.len() != count || !cmd[0].starts_with('/') {
+            return None;
+        }
+        let next = Instant::now();
+        Some(Some(Self {
+            args: cmd,
+            next,
+            interval: Duration::from_secs(interval),
+            timeout: Duration::from_secs(timeout),
+            grace: next + Duration::from_secs(grace),
+            retries,
+            failures: 0,
+        }))
     }
     pub fn wait(&mut self) -> libc::timespec {
         if Instant::now() >= self.next {
-            self.failures = if self.check.run().unwrap_or(false) {
-                0
+            let success = execute(
+                &self.args.iter().map(String::as_str).collect::<Vec<_>>(),
+                self.timeout,
+            )
+            .unwrap_or(false);
+            let state = if success {
+                self.failures = 0;
+                self.grace = Instant::now();
+                'H'
             } else {
-                self.failures.saturating_add(1)
-            };
-            let state = match self.failures {
-                0 => 'H',
-                1 => 'D',
-                _ => 'U',
+                if Instant::now() >= self.grace {
+                    self.failures = self.failures.saturating_add(1);
+                }
+                if self.failures >= self.retries {
+                    'U'
+                } else {
+                    'D'
+                }
             };
             // Only the thread group leader writes its own comm. The host
             // checks its executable, start time, cgroup and invocation ID.
@@ -128,7 +139,7 @@ impl Monitor {
                     libc::prctl(libc::PR_SET_NAME, tag.as_ptr(), 0, 0, 0);
                 }
             }
-            self.next = Instant::now() + SECOND;
+            self.next = Instant::now() + self.interval;
         }
         let d = self.next.saturating_duration_since(Instant::now());
         libc::timespec {

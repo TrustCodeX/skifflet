@@ -190,17 +190,28 @@ pub fn process(
     terminal: bool,
     options: &api::Launch,
 ) -> Result<oci::Process> {
-    service_process(name, cmd, terminal, options, false)
+    service_process(name, cmd, terminal, options, None)
 }
 pub fn service_process(
     name: &str,
     cmd: &[String],
     terminal: bool,
     options: &api::Launch,
-    ipc: bool,
+    recipe: Option<&oci::Recipe>,
 ) -> Result<oci::Process> {
     let policy = oci::find(name).context("missing admission")?;
-    if terminal {
+    if let Some(r) = recipe {
+        ensure!(
+            hub::current()
+                && hub::epoch() == Some(r.epoch.as_str())
+                && !terminal
+                && options.network.is_some()
+        );
+        let grant = hub::policy()
+            .and_then(|p| p.projects.get(&r.revision))
+            .context("missing grant")?;
+        ensure!(options.name.as_ref().and_then(|k| grant.users.get(k)) == Some(&r.uid));
+    } else if terminal {
         ensure!(policy.shell() && cmd == ["sh"]);
     } else {
         ensure!(policy.permits(&cmd.iter().map(String::as_str).collect::<Vec<_>>()));
@@ -210,18 +221,9 @@ pub fn service_process(
     let root = path.join("rootfs");
     profile::verify(&root, name)?;
     let cfg = metadata(&path, &manifest)?;
-    let mut process = if ipc {
-        ensure!(
-            !terminal
-                && options.network.is_some()
-                && (options.publish.is_none()
-                    || (options.target()? == Some(8080)
-                        && cmd == ["-ec", "exec /skifflet-app"]
-                        && hub::policy().is_some_and(|p| p.secret_application_digest.is_some())))
-                && hub::policy().and_then(|p| p.ipc_image.as_ref()) == Some(&policy.manifest),
-            "IPC grant requires the pinned image and private network"
-        );
-        oci::overridden(&root, cfg, cmd)?
+    let mut process = if let Some(r) = recipe {
+        let ipc = hub::policy().and_then(|p| p.ipc_image.as_ref()) == Some(&policy.manifest);
+        oci::authorized(&root, cfg, cmd, r, ipc)?
     } else {
         oci::process(&root, &cfg, cmd)?
     };
@@ -524,7 +526,11 @@ impl Pulls {
                 json!({"outcome":"ok","image":e.key,"digest":profile::revision(&e.key)?,"tag":source,"cached":job.refresh}),
             );
         }
-        if env::var_os("SKIFFLET_OFFLINE").is_some() {
+        if env::var_os("SKIFFLET_OFFLINE").is_some()
+            && !(lan::offline()
+                && source.contains("@sha256:")
+                && hub::policy().is_some_and(|p| !p.projects.is_empty()))
+        {
             return Ok(json!({"outcome":"unavailable","reason":"offline controller"}));
         }
         if self.jobs.values().any(|j| j.child.is_some()) {
