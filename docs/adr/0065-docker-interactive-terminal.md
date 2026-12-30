@@ -74,3 +74,13 @@ stopped targets, stale sessions, concurrent attachment and privilege
 changes. Check the non-interactive path and account for every process,
 socket and terminal after cleanup. Record results and limitations before
 claiming either operation.
+
+## Outcome
+
+The [Linux terminal trial](../../validation/v0270/README.md) verified
+both flows with the original client. The exec shell shared all six
+namespaces and the existing workload cgroup. It returned 31 without
+changing the main process result. A disconnected exec preserved the
+parent. An idle foreground shell exited with status 0 at the deadline.
+This proposal leaves reconnect, general exec commands and separate
+timeout reporting open.

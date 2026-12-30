@@ -103,6 +103,8 @@ starts the original-client suite with Docker container listings.
 [standalone pull, create and run trial](../../validation/v0250/README.md).
 [ADR 0064](0064-public-docker-jobs.md) extends the standalone profile to
 [public Hub jobs with custom arguments](../../validation/v0260/README.md).
+[ADR 0065](0065-docker-interactive-terminal.md) adds a separate
+[interactive terminal trial](../../validation/v0270/README.md) for run and exec.
 
 ## Product architecture after the limited alpha
 
