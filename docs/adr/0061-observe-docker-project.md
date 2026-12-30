@@ -56,5 +56,6 @@ Reject a claim on leaked data, false success or unbounded collection.
 
 ## Outcome
 
-Proposed for the v0.23 Linux developer preview. This decision does not
+The [v0.23 Linux trial](../../validation/v0230/README.md) records the
+client behavior, missing counters and exact limits of each operation. This decision does not
 qualify mutations, a Compose client or a release.

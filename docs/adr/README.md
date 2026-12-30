@@ -91,6 +91,8 @@ separately from original Docker client support, Mac behavior and
 The [v0.22.0 report](../../validation/v0220/README.md) for the
 [read-only adapter trial](0060-read-only-docker-inventory.md)
 starts the original-client suite with Docker container listings.
+[ADR 0061](0061-observe-docker-project.md) extends the suite with
+[project observations](../../validation/v0230/README.md) through the same client.
 
 ## Product architecture after the limited alpha
 
