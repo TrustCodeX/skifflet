@@ -372,11 +372,11 @@ pub fn remove(engine: &Engine, name: &str, id: &str) -> Result<Value> {
     }
     v.verify()?;
     let public = hub::policy().is_some();
-    let standalone = hub::policy().and_then(|p| p.job_volume.as_deref());
+    let standalone = hub::policy().filter(|p| p.job_resources());
     let known = if let Some(approved) = standalone {
-        if approved != name
+        if approved.job_target(name).is_none()
             || !engine.db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM standalone WHERE volume_id=?)",
+                "SELECT EXISTS(SELECT 1 FROM standalone_attachments WHERE volume_id=?)",
                 [id],
                 |r| r.get::<_, bool>(0),
             )?
@@ -384,7 +384,7 @@ pub fn remove(engine: &Engine, name: &str, id: &str) -> Result<Value> {
             return Ok(rejected());
         }
         if engine.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM standalone WHERE volume_id=? AND retired=0)",
+            "SELECT EXISTS(SELECT 1 FROM standalone_attachments WHERE volume_id=? AND released=0)",
             [id],
             |r| r.get::<_, bool>(0),
         )? || fs::read_dir(v.path())?.next().is_some()

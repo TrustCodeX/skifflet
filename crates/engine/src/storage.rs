@@ -70,7 +70,6 @@ enum Source {
 }
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy)]
 enum Job {
-    Standalone,
     Application,
     Counter,
     Copy,
@@ -157,16 +156,6 @@ pub fn attachment(engine: &Engine, cmd: &[&str]) -> Result<Option<Attachment>> {
     Ok(Some(Attachment { source, job }))
 }
 impl Attachment {
-    pub fn standalone(volume: Volume, readonly: bool) -> Self {
-        Self {
-            job: Job::Standalone,
-            source: Source::Local { volume, readonly },
-        }
-    }
-    pub fn approved_job(&self) -> bool {
-        self.job == Job::Standalone
-            && matches!(&self.source, Source::Local{volume,..} if volume.uid == OWNER && hub::policy().and_then(|p|p.job_volume.as_ref()) == Some(&volume.name))
-    }
     pub fn application(volume: Option<Volume>) -> Self {
         Self {
             job: Job::Application,
@@ -251,7 +240,7 @@ impl Attachment {
                 .as_array_mut()
                 .unwrap()
                 .extend(["lstat", "pwritev", "pwritev2"].map(|s| json!(s))),
-            Job::Standalone | Job::Sleep | Job::Counter => {}
+            Job::Sleep | Job::Counter => {}
         }
         let (source, access) = match &self.source {
             Source::Local { volume, readonly } => {
@@ -299,9 +288,7 @@ impl Attachment {
         match &self.source {
             Source::Local { volume, .. } => {
                 volume.verify()?;
-                if self.job == Job::Standalone {
-                    ensure!(self.approved_job());
-                } else if self.job == Job::Application {
+                if self.job == Job::Application {
                     volume.database()?;
                 } else if self.job == Job::Counter {
                     volume.has_count()?;

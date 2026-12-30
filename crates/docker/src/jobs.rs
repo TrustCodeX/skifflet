@@ -156,7 +156,8 @@ fn run_resources(v: &Value, defaults: &mut Value) -> Result<Resources> {
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"-_".contains(&c))
                 && matches!(target, "/data" | "/data:rw" | "/data:ro")
         );
-        resources.volume = Some(Mount {
+        resources.volumes.push(Mount {
+            target: "/data".into(),
             name: name.into(),
             readonly: target == "/data:ro",
         });
@@ -166,7 +167,10 @@ fn run_resources(v: &Value, defaults: &mut Value) -> Result<Resources> {
         ensure!(v["HostConfig"]["NetworkMode"] == "default");
         defaults["HostConfig"]["PortBindings"] = bindings();
         defaults["ExposedPorts"] = json!({"8080/tcp":{}});
-        resources.publish = true;
+        resources.ports.push(api::jobs::Port {
+            host: 18080,
+            target: 8080,
+        });
     }
     Ok(resources)
 }
@@ -420,7 +424,10 @@ fn exec_body(body: &[u8], start: bool) -> Result<[u16; 2]> {
 }
 
 fn published(v: &Value) -> bool {
-    v["resources"]["publish"] == true && v["state"] == "running"
+    v["resources"]["ports"]
+        .as_array()
+        .is_some_and(|a| !a.is_empty())
+        && v["state"] == "running"
 }
 fn ports(v: &Value) -> Value {
     if published(v) {
@@ -431,13 +438,13 @@ fn ports(v: &Value) -> Value {
 }
 fn inspect(v: &Value) -> Value {
     let r = &v["resources"];
-    let volume = &r["volume"];
+    let volume = &r["volumes"][0];
     let mounts = if volume.is_null() {
         json!([])
     } else {
         json!([{"Type":"volume","Name":volume["name"],"Destination":"/data","Driver":"local","RW":volume["readonly"]==false}])
     };
-    let requested = r["publish"] == true;
+    let requested = r["ports"].as_array().is_some_and(|a| !a.is_empty());
     json!({"Id":v["id"],"Created":v["created"].as_u64().map(|t|resources::timestamp(t.saturating_mul(1000000000))),"Name":format!("/{}",v["name"].as_str().unwrap_or_default()),
         "Mounts":mounts,
         "NetworkSettings":{"Ports":if published(v) {bindings()} else {json!({})}},
@@ -768,7 +775,7 @@ mod tests {
             panic!()
         };
         assert_eq!(r.env, ["MESSAGE=a=b"]);
-        assert!(r.publish && r.volume.as_ref().unwrap().readonly);
+        assert!(r.ports.len() == 1 && r.volumes[0].readonly);
         let mut state = json!({"state":"created","resources":r});
         assert_eq!(inspect(&state)["Mounts"][0]["RW"], false);
         assert_eq!(inspect(&state)["NetworkSettings"]["Ports"], json!({}));

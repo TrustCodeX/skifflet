@@ -4,19 +4,43 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct Resources {
     pub env: Vec<String>,
-    pub volume: Option<Mount>,
-    // The only mapping in this protocol is loopback 18080 -> 8080/tcp.
-    pub publish: bool,
+    pub volumes: Vec<Mount>,
+    pub ports: Vec<Port>,
+    pub detached: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Port {
+    pub host: u16,
+    pub target: u16,
+}
+impl Resources {
+    pub fn distinct(&self) -> bool {
+        self.volumes.len() <= 2
+            && self.ports.len() <= 2
+            && self.volumes.iter().enumerate().all(|(i, m)| {
+                self.volumes[..i]
+                    .iter()
+                    .all(|other| m.name != other.name && m.target != other.target)
+            })
+            && self.ports.iter().enumerate().all(|(i, p)| {
+                self.ports[..i]
+                    .iter()
+                    .all(|other| p.host != other.host && p.target != other.target)
+            })
+    }
 }
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Mount {
     pub name: String,
+    pub target: String,
     pub readonly: bool,
 }
 pub const UID: u32 = 65524;
-pub const SOCKET: &str = "/run/skifflet-v0280-jobs/native.sock";
-pub const MAX: usize = 2048;
+pub const SOCKET: &str = "/run/skifflet-v0290-jobs/native.sock";
+pub const MAX: usize = 4096;
 pub const STREAM: usize = 4096;
 // JSON byte arrays need at most four characters per byte, plus object metadata.
 pub const REPLY: usize = 8 * STREAM + 8192;
@@ -63,6 +87,7 @@ pub enum Request {
 pub enum Action {
     Inspect,
     Start,
+    Stop,
     Output,
     Remove,
 }

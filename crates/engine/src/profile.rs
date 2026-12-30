@@ -5,8 +5,8 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 pub use storage::{attachment, Attachment};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v0280/skifflet-init";
-const NET: &str = "/opt/skifflet-v0280/skifflet-net";
+const INIT: &str = "/opt/skifflet-v0290/skifflet-init";
+const NET: &str = "/opt/skifflet-v0290/skifflet-net";
 fn extension(mode: &str) -> bool {
     mode == "alpine-sleep" || network::enabled(mode)
 }
@@ -767,15 +767,31 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
         }
         if let Some(a) = &intent.storage {
             ensure!(
-                (a.is_application()
+                a.is_application()
                     && intent.network.is_some()
-                    && hub::policy().is_some_and(|p| p.allow_stateful_compose))
-                    || (a.approved_job()
-                        && intent.capture
-                        && intent.terminal.is_none()
-                        && p.recipe.is_none()
-                        && intent.mounts.is_none())
+                    && hub::policy().is_some_and(|p| p.allow_stateful_compose)
             );
+        }
+        if intent.service || intent.job_links.is_some() {
+            let policy = hub::policy().context("missing standalone policy")?;
+            ensure!(
+                policy.job_resources()
+                    && intent.capture
+                    && intent.terminal.is_none()
+                    && p.recipe.is_none()
+            );
+            ensure!(!intent.service || policy.allow_services);
+            if let Some(links) = &intent.job_links {
+                ensure!(
+                    intent.network.is_some()
+                        && (1..=2).contains(&links.ports.len())
+                        && links
+                            .ports
+                            .iter()
+                            .all(|(&host, &target)| policy
+                                .job_port(&api::jobs::Port { host, target }))
+                );
+            }
         }
         ensure!(intent.network.is_some() == intent.options.network.is_some());
         if let Some(generation) = &intent.network {
@@ -796,7 +812,16 @@ fn verified_bundle(id: &str, name: &str) -> Result<PathBuf> {
     }
     let root = bundle.join("rootfs");
     if let Some(m) = &intent.mounts {
-        ensure!(intent.storage.is_none() && intent.process.is_some() && intent.network.is_some());
+        ensure!(intent.storage.is_none() && intent.process.is_some());
+        if m.is_standalone() {
+            ensure!(
+                intent.capture
+                    && intent.terminal.is_none()
+                    && intent.process.as_ref().is_some_and(|p| p.recipe.is_none())
+            );
+        } else {
+            ensure!(intent.network.is_some());
+        }
         m.verify(&root, false)?;
     }
     let tree = verify_tree(&root, name, None, Some(&intent))?;

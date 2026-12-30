@@ -6,12 +6,15 @@ use api::jobs::{Action, Request, MAX, SOCKET, UID};
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::{cell::RefCell, collections::HashMap};
 
-const ENABLE: &str = "/run/skifflet-v0280/execution-enabled";
+const ENABLE: &str = "/run/skifflet-v0290/execution-enabled";
 const SQL: &str = "
 CREATE TABLE IF NOT EXISTS standalone(
  id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,revision TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,terminal TEXT NOT NULL,
- resources TEXT NOT NULL, volume_id TEXT, invocation TEXT UNIQUE REFERENCES attempts(id),retired INTEGER NOT NULL DEFAULT 0);
-CREATE UNIQUE INDEX IF NOT EXISTS standalone_attachment ON standalone(volume_id) WHERE retired=0;
+ resources TEXT NOT NULL, invocation TEXT UNIQUE REFERENCES attempts(id),retired INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS standalone_attachments(
+ container TEXT NOT NULL REFERENCES standalone(id),name TEXT NOT NULL,volume_id TEXT NOT NULL,
+ released INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(container,name));
+CREATE UNIQUE INDEX IF NOT EXISTS standalone_holder ON standalone_attachments(volume_id) WHERE released=0;
 CREATE UNIQUE INDEX IF NOT EXISTS standalone_name ON standalone(name) WHERE retired=0;";
 
 pub(crate) struct Jobs {
@@ -35,7 +38,6 @@ struct Job {
     argv: Vec<String>,
     terminal: Option<[u16; 2]>,
     resources: Resources,
-    volume_id: Option<String>,
     created: u64,
     invocation: Option<String>,
 }
@@ -139,18 +141,20 @@ fn options(policy: &hub::Policy, job: &Job) -> Result<api::Launch> {
         cpu_millis: 1000,
         ..Default::default()
     };
-    if r != &Resources::default() {
-        let approved = policy
-            .job_volume
-            .as_ref()
-            .context("standalone resources disabled")?;
-        ensure!(job.terminal.is_none() && r.volume.as_ref().is_none_or(|m| &m.name == approved));
-        if r.publish {
+    ensure!(r.distinct());
+    if !r.env.is_empty() || !r.volumes.is_empty() || !r.ports.is_empty() {
+        ensure!(policy.job_resources() && job.terminal.is_none());
+        ensure!(r
+            .volumes
+            .iter()
+            .all(|m| policy.job_target(&m.name) == Some(m.target.as_str())));
+        if !r.ports.is_empty() {
+            ensure!(r.ports.iter().all(|port| policy.job_port(port)));
             options.network = Some("private".into());
             options.name = Some(format!("job-{}", &job.id[..12]));
-            options.publish = Some("127.0.0.1:18080:8080".into());
         }
     }
+    ensure!(!r.detached || job.terminal.is_none());
     ensure!(policy.grants(&options));
     Ok(options)
 }
@@ -160,7 +164,7 @@ fn options(policy: &hub::Policy, job: &Job) -> Result<api::Launch> {
 fn job_volume(e: &Engine, name: &str, expected: Option<&str>) -> Result<volume::Volume> {
     let v = if let Some(existing) = volume::lookup(e, name)? {
         ensure!(e.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM standalone WHERE volume_id=?)",
+            "SELECT EXISTS(SELECT 1 FROM standalone_attachments WHERE volume_id=?)",
             [&existing.id],
             |r| r.get::<_, bool>(0)
         )?);
@@ -192,9 +196,24 @@ fn intent(job: &Job) -> Result<Intent> {
         i.terminal = Some(job.id[..32].into());
     }
     i.options = options(hub::policy().context("policy")?, job)?;
-    if job.resources.volume.is_some() {
+    i.service = job.resources.detached && hub::policy().is_some_and(|p| p.allow_services);
+    if let Some(label) = &i.options.name {
+        i.job_links = Some(api::Links {
+            networks: [(0, vec![label.clone()])].into(),
+            ports: job
+                .resources
+                .ports
+                .iter()
+                .map(|p| (p.host, p.target))
+                .collect(),
+        });
+    }
+    for m in &job.resources.volumes {
+        let target = store::location(key)?
+            .join("rootfs")
+            .join(m.target.trim_start_matches('/'));
         ensure!(
-            matches!(store::location(key)?.join("rootfs/data").symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound),
+            matches!(target.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound),
             "occupied mount target"
         );
     }
@@ -225,9 +244,8 @@ impl Engine {
         ensure!(
             hub::current()
                 && policy.allow_commands
-                && (policy.job_volume.is_some() || !policy.allow_private_network)
-                && (policy.job_volume.is_none()
-                    || (matches!(scope, Scope::Public) && lan::offline()))
+                && (policy.job_resources() || !policy.allow_private_network)
+                && (!policy.job_resources() || (matches!(scope, Scope::Public) && lan::offline()))
                 && (!policy.allow_terminal
                     || (matches!(scope, Scope::Public)
                         && env::var("SKIFFLET_OFFLINE").as_deref() == Ok("1")))
@@ -259,7 +277,7 @@ impl Engine {
         }))
     }
     fn jobs(&self, scope: &Scope, policy: &hub::Policy) -> Result<Vec<Job>> {
-        let mut stmt=self.db.prepare("SELECT id,name,image,argv,invocation,created,revision,terminal,resources,volume_id FROM standalone WHERE retired=0 ORDER BY rowid LIMIT 3")?;
+        let mut stmt=self.db.prepare("SELECT id,name,image,argv,invocation,created,revision,terminal,resources FROM standalone WHERE retired=0 ORDER BY rowid LIMIT 3")?;
         let mut rows = stmt.query([])?;
         let mut jobs = vec![];
         while let Some(row) = rows.next()? {
@@ -273,11 +291,9 @@ impl Engine {
                 revision: row.get(6)?,
                 terminal: serde_json::from_str(&row.get::<_, String>(7)?)?,
                 resources: serde_json::from_str(&row.get::<_, String>(8)?)?,
-                volume_id: row.get(9)?,
             };
             ensure!(
-                j.resources.volume.is_some() == j.volume_id.is_some()
-                    && scope.source(policy, &j.image).as_ref() == Some(&j.image)
+                scope.source(policy, &j.image).as_ref() == Some(&j.image)
                     && j.id.len() == 64
                     && j.id.bytes().all(|b| b.is_ascii_hexdigit())
                     && valid(&j.name)
@@ -532,10 +548,10 @@ impl Jobs {
                 if jobs.len() >= 2 || jobs.iter().any(|j| j.name == name) {
                     return Ok(conflict);
                 }
-                let mut job = Job {
+                let job = Job {
                     id,
                     resources,
-                    volume_id: None,
+
                     name,
                     image: source,
                     revision: profile::revision(&entry.key)?,
@@ -554,23 +570,33 @@ impl Jobs {
                     return Ok(denied);
                 }
                 intent(&job)?;
-                if let Some(m) = &job.resources.volume {
-                    if jobs.iter().any(|other| other.volume_id.is_some()) {
+                // Check the entire set before allocating a missing member.
+                for m in &job.resources.volumes {
+                    if jobs
+                        .iter()
+                        .any(|other| other.resources.volumes.iter().any(|a| a.name == m.name))
+                    {
                         return Ok(conflict);
                     }
-                    job.volume_id = Some(job_volume(e, &m.name, None)?.id);
+                    if let Some(v) = volume::lookup(e, &m.name)? {
+                        job_volume(e, &m.name, Some(&v.id))?;
+                    }
                 }
-                e.db.execute(
-                    "INSERT INTO standalone(id,name,image,revision,argv,created,terminal,resources,volume_id) VALUES(?,?,?,?,?,?,?,?,?)",
-                    params![
-                        job.id,
-                        job.name,
-                        job.image,
-                        job.revision,
-                        serde_json::to_string(&job.argv)?,
-                        job.created,serde_json::to_string(&job.terminal)?,serde_json::to_string(&job.resources)?,job.volume_id
-                    ],
+                let volumes = job
+                    .resources
+                    .volumes
+                    .iter()
+                    .map(|m| job_volume(e, &m.name, None))
+                    .collect::<Result<Vec<_>>>()?;
+                let tx = e.db.unchecked_transaction()?;
+                tx.execute(
+                    "INSERT INTO standalone(id,name,image,revision,argv,created,terminal,resources) VALUES(?,?,?,?,?,?,?,?)",
+                    params![job.id,job.name,job.image,job.revision,serde_json::to_string(&job.argv)?,job.created,serde_json::to_string(&job.terminal)?,serde_json::to_string(&job.resources)?],
                 )?;
+                for v in volumes {
+                    tx.execute("INSERT INTO standalone_attachments(container,name,volume_id) VALUES(?,?,?)",params![job.id,v.name,v.id])?;
+                }
+                tx.commit()?;
                 Ok(json!({"status":201,"id":job.id}))
             }
             Request::List => {
@@ -608,13 +634,40 @@ impl Jobs {
                         if j.invocation.is_some() && e.job_view(j, false)?["clean"] != true {
                             return Ok(conflict);
                         }
+                        let tx = e.db.unchecked_transaction()?;
+                        ensure!(tx.execute("UPDATE standalone_attachments SET released=1 WHERE container=? AND released=0",[&j.id])? == j.resources.volumes.len());
                         ensure!(
-                            e.db.execute(
+                            tx.execute(
                                 "UPDATE standalone SET retired=1 WHERE id=? AND retired=0",
                                 [&j.id]
                             )? == 1
                         );
+                        tx.commit()?;
                         Ok(json!({"status":204}))
+                    }
+                    Action::Stop => {
+                        let Some(id) = &j.invocation else {
+                            return Ok(conflict);
+                        };
+                        let (i, mut p) = e.load(id)?.context("missing attempt")?;
+                        ensure!(
+                            i.workload == format!("job-{}", &j.id[..24])
+                                && i.revision == j.revision
+                        );
+                        if !i.service {
+                            return Ok(denied);
+                        }
+                        if p.phase == "exited" && p.clean {
+                            return Ok(json!({"status":304}));
+                        }
+                        if !matches!(p.phase.as_str(), "running" | "stopping") {
+                            return Ok(conflict);
+                        }
+                        if !p.stop {
+                            p.stop = true;
+                            e.save(&i, &p)?;
+                        }
+                        Ok(json!({"status":202,"id":j.id}))
                     }
                     Action::Start => {
                         if !activation
@@ -633,12 +686,13 @@ impl Jobs {
                         }
                         ensure!(fs2_available()? > 1 << 30);
                         let mut i = intent(j)?;
-                        if let Some(m) = &j.resources.volume {
-                            let id = j.volume_id.as_deref().context("missing volume identity")?;
-                            i.storage = Some(profile::Attachment::standalone(
-                                job_volume(e, &m.name, Some(id))?,
-                                m.readonly,
-                            ));
+                        if !j.resources.volumes.is_empty() {
+                            let mut entries = vec![];
+                            for m in &j.resources.volumes {
+                                let id:String=e.db.query_row("SELECT volume_id FROM standalone_attachments WHERE container=? AND name=? AND released=0",params![j.id,m.name],|r|r.get(0))?;
+                                entries.push((m.clone(), job_volume(e, &m.name, Some(&id))?));
+                            }
+                            i.mounts = Some(crate::mounts::Mounts::standalone(entries)?);
                         }
                         let Ok(lease) = e.network.reserve(&mut i) else {
                             return Ok(conflict);
@@ -695,7 +749,7 @@ mod tests {
         let job = Job {
             id: "a".repeat(64),
             resources: Default::default(),
-            volume_id: None,
+
             name: String::new(),
             image: "library/alpine:3.22".into(),
             revision: format!("sha256:{}", "a".repeat(64)),
@@ -731,10 +785,9 @@ mod tests {
             terminal: None,
             resources: Resources {
                 env: vec!["MESSAGE=a=b".into()],
-                volume: None,
-                publish: false,
+                ..Default::default()
             },
-            volume_id: None,
+
             invocation: None,
             created: 0,
         };
@@ -754,19 +807,54 @@ mod tests {
             assert!(options(&p, &j).is_err());
             j.resources.env.pop();
         }
-        j.resources.publish = true;
+        j.resources.ports.push(api::jobs::Port {
+            host: 18080,
+            target: 8080,
+        });
         assert!(options(&p, &j).is_err());
         p.allow_private_network = true;
         assert!(options(&p, &j).is_err());
         p.allow_loopback_publish = true;
-        assert_eq!(options(&p, &j)?.target()?, Some(8080));
-        j.resources.volume = Some(api::jobs::Mount {
+        assert_eq!(options(&p, &j)?.network.as_deref(), Some("private"));
+        j.resources.volumes.push(api::jobs::Mount {
+            target: "/data".into(),
             name: "other".into(),
             readonly: false,
         });
         assert!(options(&p, &j).is_err());
-        j.resources.volume.as_mut().unwrap().name = "demo-data".into();
+        j.resources.volumes[0].name = "demo-data".into();
         assert!(options(&p, &j).is_ok());
+        p.job_volume = None;
+        p.job_volumes = [
+            ("demo-data".into(), "/data".into()),
+            ("demo-assets".into(), "/assets".into()),
+        ]
+        .into();
+        p.job_ports = vec![
+            api::jobs::Port {
+                host: 18080,
+                target: 8081,
+            },
+            api::jobs::Port {
+                host: 18081,
+                target: 8080,
+            },
+        ];
+        assert!(options(&p, &j).is_err());
+        j.resources.ports = p.job_ports.clone();
+        j.resources.volumes.push(api::jobs::Mount {
+            name: "demo-assets".into(),
+            target: "/assets".into(),
+            readonly: true,
+        });
+        j.resources.detached = true;
+        assert!(options(&p, &j).is_ok());
+        j.resources.volumes[1].name = "demo-data".into();
+        assert!(options(&p, &j).is_err());
+        j.resources.volumes[1].name = "demo-assets".into();
+        j.resources.ports[0].target = 8080;
+        assert!(options(&p, &j).is_err());
+        j.resources.ports = p.job_ports.clone();
         j.terminal = Some([24, 80]);
         assert!(options(&p, &j).is_err());
         Ok(())

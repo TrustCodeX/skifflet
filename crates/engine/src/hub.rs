@@ -4,7 +4,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-const FILE: &str = "/opt/skifflet-v0280/hub.json";
+const FILE: &str = "/opt/skifflet-v0290/hub.json";
 static EPOCH: OnceLock<String> = OnceLock::new();
 pub fn epoch() -> Option<&'static str> {
     EPOCH.get().map(String::as_str)
@@ -51,6 +51,12 @@ pub struct Policy {
     pub allow_terminal: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job_volume: Option<String>,
+    #[serde(default)]
+    pub job_volumes: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub job_ports: Vec<api::jobs::Port>,
+    #[serde(default)]
+    pub allow_services: bool,
 }
 
 fn component(part: &str) -> bool {
@@ -101,13 +107,53 @@ impl Policy {
                 .keys()
                 .all(|key| self.environment.iter().any(|allowed| allowed == key))
     }
+    pub fn job_resources(&self) -> bool {
+        self.job_volume.is_some()
+            || !self.job_volumes.is_empty()
+            || !self.job_ports.is_empty()
+            || self.allow_services
+    }
+    pub fn job_target(&self, name: &str) -> Option<&str> {
+        if self.job_volume.as_deref() == Some(name) {
+            Some("/data")
+        } else {
+            self.job_volumes.get(name).map(String::as_str)
+        }
+    }
+    pub fn job_port(&self, port: &api::jobs::Port) -> bool {
+        self.allow_private_network
+            && self.allow_loopback_publish
+            && (self.job_ports.contains(port)
+                || (self.job_volume.is_some() && port.host == 18080 && port.target == 8080))
+    }
     fn checked(self) -> Result<Self> {
+        if self.job_resources() {
+            ensure!(
+                !self.allow_terminal && !self.allow_oci_compose && self.allow_commands,
+                "dedicated standalone profile required"
+            );
+            ensure!(
+                self.job_volumes.len() <= 2
+                    && self
+                        .job_volumes
+                        .iter()
+                        .all(|(name, target)| volume::valid(name)
+                            && matches!(target.as_str(), "/data" | "/assets"))
+            );
+            ensure!(
+                self.job_ports.len() <= 4
+                    && self
+                        .job_ports
+                        .iter()
+                        .all(|p| p.host >= 1024 && p.target >= 1024 && self.job_port(p))
+            );
+        }
         if let Some(name) = &self.job_volume {
             ensure!(
                 volume::valid(name)
-                    && !self.allow_terminal
-                    && !self.allow_oci_compose
-                    && self.allow_commands,
+                    && self.job_volumes.is_empty()
+                    && self.job_ports.is_empty()
+                    && !self.allow_services,
                 "invalid standalone resource grant"
             );
         }
@@ -362,6 +408,22 @@ mod tests {
         assert!(select(&index.to_string(), "repo:latest").is_err());
     }
     #[test]
+    fn service_policy_is_separate_from_terminal_and_compose() {
+        let mut policy = sample();
+        policy.allow_services = true;
+        policy.allow_terminal = true;
+        assert!(policy.checked().is_err());
+        let mut policy = sample();
+        policy.job_volumes.insert("bad".into(), "/etc".into());
+        assert!(policy.checked().is_err());
+        let mut policy = sample();
+        policy.job_ports.push(api::jobs::Port {
+            host: 18080,
+            target: 8080,
+        });
+        assert!(policy.checked().is_err());
+    }
+    #[test]
     fn command_grants_are_independent() {
         let mut p = sample();
         assert!(!p.permits(&[]) && !p.permits(&["sh"]) && !p.allow_terminal);
@@ -403,6 +465,9 @@ mod tests {
             allow_commands: false,
             allow_terminal: false,
             job_volume: None,
+            job_volumes: Default::default(),
+            job_ports: vec![],
+            allow_services: false,
         }
     }
     #[test]

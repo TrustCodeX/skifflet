@@ -38,9 +38,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v0280/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v0280";
-const CONTROLLER: &str = "/system.slice/skifflet-v0280.service";
+const BIN: &str = "/opt/skifflet-v0290/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v0290";
+const CONTROLLER: &str = "/system.slice/skifflet-v0290.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 // Only the explicitly instrumented guest build checks root-owned, one-shot
@@ -151,7 +151,7 @@ fn session() -> Result<api::Session> {
         });
         session.capabilities.push("public-hub".into());
         session.capabilities.push("launch-options".into());
-        if p.job_volume.is_some() && lan::offline() {
+        if p.job_resources() && lan::offline() {
             session.capabilities.push("volumeremove".into());
         }
         if p.allow_private_network && lan::offline() {
@@ -190,7 +190,7 @@ fn dispatch(
     use Operation::*;
     if env::var_os("SKIFFLET_JOB_IMAGE").is_some()
         && !(matches!(&op, Volumes {} | VolumeInspect { .. } | VolumeRemove { .. })
-            && hub::policy().is_some_and(|p| p.job_volume.is_some()))
+            && hub::policy().is_some_and(hub::Policy::job_resources))
         && !matches!(
             &op,
             Info {}
@@ -208,7 +208,7 @@ fn dispatch(
     if hub::policy().is_some_and(|p| {
         matches!(&op, VolumeCreate { .. })
             || (matches!(&op, VolumeRemove { .. })
-                && !((p.allow_stateful_compose || p.job_volume.is_some()) && lan::offline()))
+                && !((p.allow_stateful_compose || p.job_resources()) && lan::offline()))
     }) {
         return Ok(
             json!({"outcome":"rejected","reason":"operation unavailable in public image deployment"}),
@@ -393,7 +393,7 @@ fn serve() -> Result<()> {
     }
     let reader = engine.inventory_listener()?;
     let jobs = engine.jobs_listener()?;
-    ensure!(jobs.is_some() || !hub::policy().is_some_and(|p| p.job_volume.is_some()));
+    ensure!(jobs.is_some() || !hub::policy().is_some_and(hub::Policy::job_resources));
     ensure!(reader.is_none() || jobs.is_none());
     let control = engine.control_listener(reader.as_ref().map(|(_, project)| project.as_str()))?;
     let logs = reader.as_ref().map(|_| engine.log_listener()).transpose()?;

@@ -135,6 +135,49 @@ pub struct Mounts {
     secret: Option<Secret>,
 }
 impl Mounts {
+    pub fn standalone(entries: Vec<(api::jobs::Mount, Volume)>) -> Result<Self> {
+        let mut named = BTreeMap::new();
+        let mut readonly = std::collections::BTreeSet::new();
+        for (m, v) in entries {
+            ensure!(v.name == m.name);
+            if m.readonly {
+                readonly.insert(m.target.clone());
+            }
+            ensure!(named.insert(m.target, v).is_none());
+        }
+        let plan = Self {
+            uid: volume::OWNER,
+            named,
+            readonly,
+            existing: Default::default(),
+            output: None,
+            tmpfs: false,
+            input: None,
+            work: None,
+            secret: None,
+        };
+        plan.verify_sources()?;
+        Ok(plan)
+    }
+    pub fn is_standalone(&self) -> bool {
+        hub::policy().is_some_and(|p| {
+            p.job_resources()
+                && !p.allow_compose_mounts
+                && self.uid == volume::OWNER
+                && (1..=2).contains(&self.named.len())
+                && self
+                    .named
+                    .iter()
+                    .all(|(t, v)| p.job_target(&v.name) == Some(t.as_str()))
+                && self.readonly.iter().all(|t| self.named.contains_key(t))
+                && self.existing.is_empty()
+                && self.output.is_none()
+                && !self.tmpfs
+                && self.input.is_none()
+                && self.work.is_none()
+                && self.secret.is_none()
+        })
+    }
     pub fn new(
         e: &Engine,
         project: &str,
@@ -234,7 +277,7 @@ impl Mounts {
     }
     pub fn verify_sources(&self) -> Result<()> {
         ensure!(
-            hub::policy().is_some_and(|p| p.allow_compose_mounts)
+            (self.is_standalone() || hub::policy().is_some_and(|p| p.allow_compose_mounts))
                 && (1..=65532).contains(&self.uid)
         );
         for (target, v) in &self.named {
@@ -290,10 +333,12 @@ impl Mounts {
     pub fn configure(&self, spec: &mut Value) {
         spec["process"]["user"] = json!({"uid":self.uid,"gid":self.uid});
         spec["root"]["readonly"] = json!(!self.writable());
-        spec["linux"]["seccomp"]["syscalls"][0]["names"]
-            .as_array_mut()
-            .unwrap()
-            .extend(["lstat", "pwritev", "pwritev2"].map(|s| json!(s)));
+        if !self.is_standalone() {
+            spec["linux"]["seccomp"]["syscalls"][0]["names"]
+                .as_array_mut()
+                .unwrap()
+                .extend(["lstat", "pwritev", "pwritev2"].map(|s| json!(s)));
+        }
         let mut mount = |target: &str, path: PathBuf, access: &str| {
             spec["mounts"].as_array_mut().unwrap().push(json!({"destination":target,"source":path,"type":"bind","options":["bind","nodev","noexec","nosuid",access]}));
         };
