@@ -186,6 +186,27 @@ package downloads. The default shell stays offline and unprivileged.
 The [offline smoke test](experiments/macos/results/README.md) still runs
 three fixed workloads. These trials are separate from the amd64 evaluation.
 
+## Control a container with the original Docker CLI
+
+**Linux 0.24.0-dev.1** · [Lifecycle trial and setup](validation/v0240/README.md)
+
+The Linux preview has an optional control endpoint for one approved
+offline project revision. With the dedicated control account and context
+configured, these commands affect one member at a time.
+
+```sh
+docker --context skifflet-control stop inventory-cache-1
+docker --context skifflet-control start inventory-cache-1
+docker --context skifflet-control restart inventory-cache-1
+docker --context skifflet-control stop inventory-cache-1
+docker --context skifflet-control rm inventory-cache-1
+```
+
+Only stopped containers can be removed. Named volumes remain. The reader
+below has a separate identity and cannot issue these commands. Use the
+native CLI to create the project. This trial does not cover the original
+Compose plugin or a general Docker daemon replacement.
+
 ## Observe services with the original Docker CLI
 
 **Linux 0.23.0-dev.1** · [Docker API observations](validation/v0230/README.md).

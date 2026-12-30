@@ -68,5 +68,6 @@ verified identity only after the retention check.
 
 ## Outcome
 
-Proposed for the Linux v0.24 developer preview. This decision does not
+The [Linux v0.24 report](../../validation/v0240/README.md) records the
+original-client trial, operation limits and cleanup. This decision does not
 qualify a general Docker API endpoint or the original Compose plugin.

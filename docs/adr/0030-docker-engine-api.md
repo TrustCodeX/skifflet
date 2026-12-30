@@ -125,4 +125,6 @@ Docker CLI for scoped, read-only project listings. The adapter remains
 optional. [ADR 0061](0061-observe-docker-project.md) covers the
 [observed command subset](../../validation/v0230/README.md) for inspect,
 images, logs, stats, network ls and volume ls. The [first alpha](0024-alpha-release-criteria.md) keeps its
-private native interface. Original Compose support is untested.
+private native interface. [ADR 0062](0062-docker-container-lifecycle.md)
+adds an independent [lifecycle trial](../../validation/v0240/README.md)
+for start, stop, restart and removal. Original Compose support is untested.
