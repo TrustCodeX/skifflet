@@ -1,5 +1,8 @@
 # Skifflet
 
+**Linux 0.16.0-dev.1** · [Authorize two independent applications with the same build](validation/v0160/README.md).
+Review normalized Compose revisions, ordered service files, image users and executable probes.
+
 **Linux 0.15.0-dev.1** · [Run a Rust billing API with PostgreSQL](validation/v0150/README.md).
 Select public settings with `--env-file`, mount separate credentials for
 two non-root users and wait for an executable readiness check. The
