@@ -1,4 +1,5 @@
 //! Separate Linux observation and lifecycle profiles. No Docker socket fallback and no native operator connection.
+mod jobs;
 mod lifecycle;
 mod list;
 mod resources;
@@ -145,6 +146,9 @@ fn handle(request: &[u8], uid: u32, read: impl FnOnce() -> Result<Snapshot>) -> 
 
 fn serve(mut s: UnixStream, uid: u32) -> Result<()> {
     api::require_uid(&s, uid)?;
+    if uid == api::jobs::UID {
+        return jobs::serve(s);
+    }
     let mut buf = [0; 8192];
     let mut used = 0;
     let until = Instant::now() + Duration::from_secs(2);
@@ -219,7 +223,8 @@ fn main() -> Result<()> {
     let (uid, socket) = match args.as_slice() {
         [] => (UID, SOCKET),
         [flag] if flag == "--control" => (api::control::UID, "/run/skifflet-v0250-writer/api.sock"),
-        _ => anyhow::bail!("expected no arguments or --control"),
+        [flag] if flag == "--jobs" => (api::jobs::UID, "/run/skifflet-v0250-standalone/api.sock"),
+        _ => anyhow::bail!("expected no arguments, --jobs or --control"),
     };
     ensure!(unsafe { libc::geteuid() } == uid);
     let path = Path::new(socket);

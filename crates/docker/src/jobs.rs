@@ -1,0 +1,443 @@
+//! Dedicated Docker CLI profile with bounded request bodies and one request per socket.
+use super::*;
+use api::jobs::{Action, Request};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+struct Http {
+    method: String,
+    path: String,
+    args: BTreeMap<String, String>,
+    body: Vec<u8>,
+    upgrade: bool,
+}
+fn receive(s: &mut UnixStream) -> Result<Http> {
+    let mut buf = [0u8; 16384];
+    let mut used = 0;
+    let until = Instant::now() + Duration::from_secs(3);
+    let mut read = |buf: &mut [u8]| -> Result<usize> {
+        s.set_read_timeout(Some(until.saturating_duration_since(Instant::now())))?;
+        let n = s.read(buf)?;
+        ensure!(n > 0);
+        Ok(n)
+    };
+    let end = loop {
+        used += read(&mut buf[used..])?;
+        if let Some(pos) = buf[..used].windows(4).position(|b| b == b"\r\n\r\n") {
+            break pos;
+        }
+        ensure!(used < 8192);
+    };
+    ensure!(end < 8192 && buf[..end].is_ascii());
+    let mut lines = std::str::from_utf8(&buf[..end])?.split("\r\n");
+    let mut start = lines.next().context("start")?.split(' ');
+    let method = start.next().context("method")?.to_owned();
+    let target = start.next().context("target")?;
+    ensure!(
+        start.next() == Some("HTTP/1.1")
+            && start.next().is_none()
+            && !target.chars().any(char::is_control)
+    );
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let path = path.to_owned();
+    let args = list::query_args(query)?;
+    let mut h = BTreeMap::new();
+    for row in lines {
+        let (k, v) = row.split_once(':').context("header")?;
+        ensure!(
+            k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && !v.chars().any(char::is_control)
+        );
+        let key = k.to_ascii_lowercase();
+        ensure!(matches!(
+            key.as_str(),
+            "host"
+                | "user-agent"
+                | "content-type"
+                | "content-length"
+                | "accept-encoding"
+                | "connection"
+                | "upgrade"
+                | "x-registry-auth"
+        ));
+        ensure!(h.insert(key, v.trim()).is_none());
+    }
+    ensure!(h.get("host").is_some_and(|v| !v.is_empty()));
+    if let Some(auth) = h.get("x-registry-auth") {
+        // CLI 29 encodes an empty JSON object even for an anonymous pull.
+        ensure!(method == "POST" && path == "/v1.56/images/create" && *auth == "e30=");
+    }
+    let upgrade = h.contains_key("upgrade");
+    if upgrade {
+        ensure!(
+            h["upgrade"] == "tcp"
+                && h.get("connection") == Some(&"Upgrade")
+                && path.ends_with("/attach")
+        );
+    } else {
+        ensure!(h
+            .get("connection")
+            .is_none_or(|v| v.eq_ignore_ascii_case("close")));
+    }
+    let size = h.get("content-length").unwrap_or(&"0").parse::<usize>()?;
+    if size > 0 {
+        ensure!(
+            method == "POST"
+                && path == "/v1.56/containers/create"
+                && h.get("content-type") == Some(&"application/json")
+        );
+    }
+    ensure!(size <= 8192 && used <= end + 4 + size);
+    while used < end + 4 + size {
+        used += read(&mut buf[used..end + 4 + size])?;
+    }
+    Ok(Http {
+        method,
+        path,
+        args,
+        body: buf[end + 4..used].to_vec(),
+        upgrade,
+    })
+}
+
+// Count structural separators before comparing the entire parsed object.
+// serde_json otherwise collapses duplicates, including escaped spellings.
+fn unique(raw: &[u8], v: &Value) -> bool {
+    fn keys(v: &Value) -> usize {
+        match v {
+            Value::Object(o) => o.len() + o.values().map(keys).sum::<usize>(),
+            Value::Array(a) => a.iter().map(keys).sum(),
+            _ => 0,
+        }
+    }
+    let (mut quoted, mut escape, mut count) = (false, false, 0);
+    for b in raw {
+        if escape {
+            escape = false;
+            continue;
+        }
+        match b {
+            b'\\' if quoted => escape = true,
+            b'"' => quoted = !quoted,
+            b':' if !quoted => count += 1,
+            _ => (),
+        }
+    }
+    keys(v) == count
+}
+
+fn create(body: &[u8], name: Option<String>) -> Result<Request> {
+    let mut v: Value = serde_json::from_slice(body)?;
+    ensure!(unique(body, &v));
+    let obj = v.as_object_mut().context("object")?;
+    let image = serde_json::from_value(obj.remove("Image").context("image")?)?;
+    let argv = serde_json::from_value(obj.remove("Cmd").context("command")?)?;
+    let attached = obj.remove("AttachStdout").context("stdout")?;
+    ensure!(attached.is_boolean() && obj.remove("AttachStderr") == Some(attached));
+    let mut defaults: Value = serde_json::from_str(include_str!("create-defaults.json"))?;
+    if matches!(v["User"].as_str(), Some("65532" | "65532:65532")) {
+        defaults["User"] = v["User"].clone();
+    }
+    for (k, limit) in [
+        ("Memory", json!(64 << 20)),
+        ("NanoCpus", json!(1000000000)),
+        ("PidsLimit", json!(32)),
+        ("ReadonlyRootfs", json!(true)),
+    ] {
+        if v["HostConfig"][k] == limit {
+            defaults["HostConfig"][k] = limit;
+        }
+    }
+    if v["HostConfig"]["NetworkMode"] == "none" {
+        defaults["HostConfig"]["NetworkMode"] = json!("none");
+        defaults["NetworkingConfig"] = json!({"EndpointsConfig":{}});
+    }
+    ensure!(v == defaults);
+    Ok(Request::Create { image, name, argv })
+}
+
+fn call(req: Request) -> Result<Value> {
+    let mut s = UnixStream::connect(api::jobs::SOCKET)?;
+    api::authenticate(&s)?;
+    api::send(&mut s, &req, api::jobs::MAX)?;
+    api::receive(
+        &mut s,
+        api::jobs::MAX,
+        Instant::now() + Duration::from_secs(8),
+    )
+}
+fn member(target: &str, action: Action) -> Result<Value> {
+    call(Request::Member {
+        target: target.into(),
+        action,
+    })
+}
+fn reply(s: &mut UnixStream, status: u16, data: Value) -> Result<()> {
+    let (msg, reason) = match status {
+        200 => ("OK", ""),
+        201 => ("Created", ""),
+        204 => ("No Content", ""),
+        400 => ("Bad Request", "unsupported options or malformed request"),
+        403 => ("Forbidden", "outside standalone grant"),
+        404 => ("Not Found", "unknown image, object or route"),
+        409 => ("Conflict", "name, capacity or state conflict"),
+        _ => (
+            "Service Unavailable",
+            "unconfirmed operation, inspect state before retrying",
+        ),
+    };
+    let body = if status == 204 || (status == 200 && data.is_null()) {
+        String::new()
+    } else if status >= 400 {
+        json!({"message":reason}).to_string()
+    } else if data == "OK" {
+        "OK".into()
+    } else {
+        data.to_string() + "\n"
+    };
+    let length = if status == 204 {
+        String::new()
+    } else {
+        format!("Content-Length: {}\r\n", body.len())
+    };
+    write!(s,"HTTP/1.1 {status} {msg}\r\nApi-Version: 1.56\r\nOstype: linux\r\nContent-Type: application/json\r\n{length}Connection: close\r\n\r\n{body}")?;
+    Ok(())
+}
+fn status(v: &Value) -> u16 {
+    v["status"].as_u64().unwrap_or(503) as u16
+}
+
+fn poll(id: &str, action: Action, ready: impl Fn(&Value) -> bool) -> Result<Value> {
+    let until = Instant::now() + Duration::from_secs(35);
+    while Instant::now() < until {
+        let v = member(id, action)?;
+        ensure!(status(&v) == 200);
+        if ready(&v) {
+            return Ok(v);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    anyhow::bail!("job timeout")
+}
+
+fn pull(s: &mut UnixStream, image: String) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(100);
+    let mut poll = None;
+    loop {
+        let r = call(Request::Pull {
+            image: image.clone(),
+            poll,
+        })?;
+        match status(&r) {
+            200 => {
+                return reply(
+                    s,
+                    200,
+                    json!({"status":format!("Digest: {}",r["digest"].as_str().context("digest")?)}),
+                )
+            }
+            202 if Instant::now() < until => {
+                poll = Some(r["poll"].as_str().context("ticket")?.to_owned());
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            code => return reply(s, if code == 202 { 503 } else { code }, Value::Null),
+        }
+    }
+}
+
+fn inspect(v: &Value) -> Value {
+    json!({"Id":v["id"],"Created":v["created"].as_u64().map(|t|resources::timestamp(t.saturating_mul(1000000000))),"Name":format!("/{}",v["name"].as_str().unwrap_or_default()),
+        "Config":{"Image":v["image"],"Cmd":v["argv"],"Tty":false,"User":"65532:65532"},
+        "HostConfig":{"ReadonlyRootfs":true,"NetworkMode":"none","Memory":67108864,"PidsLimit":32,"NanoCpus":1000000000},
+        "State":{"Status":v["state"],"Running":v["state"]=="running","ExitCode":v["code"]}})
+}
+
+fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
+    let reject = |s: &mut UnixStream, code| reply(s, code, Value::Null);
+    let method = h.method.as_str();
+    let args = h.args;
+    if h.path == "/_ping" && args.is_empty() && matches!(method, "HEAD" | "GET") {
+        return reply(
+            s,
+            200,
+            if method == "HEAD" {
+                Value::Null
+            } else {
+                json!("OK")
+            },
+        );
+    }
+    if matches!(h.path.as_str(), "/version" | "/v1.56/version")
+        && method == "GET"
+        && args.is_empty()
+    {
+        return reply(
+            s,
+            200,
+            json!({"Version":env!("CARGO_PKG_VERSION"),"ApiVersion":VERSION,"MinAPIVersion":VERSION,"Os":"linux","Arch":"amd64","Platform":{"Name":"Skifflet standalone preview"}}),
+        );
+    }
+    let Some(path) = h.path.strip_prefix("/v1.56/") else {
+        return reject(s, 404);
+    };
+    if method == "POST" && path == "images/create" {
+        let (Some(repo), Some(digest)) = (args.get("fromImage"), args.get("tag")) else {
+            return reject(s, 400);
+        };
+        if args.len() != 2 || !digest.starts_with("sha256:") {
+            return reject(s, 400);
+        }
+        return pull(s, format!("{repo}@{digest}"));
+    }
+    if method == "POST" && path == "containers/create" {
+        if args.keys().any(|k| k != "name") {
+            return reject(s, 400);
+        }
+        let Ok(req) = create(&h.body, args.get("name").cloned()) else {
+            return reject(s, 400);
+        };
+        let r = call(req)?;
+        return reply(s, status(&r), json!({"Id":r["id"],"Warnings":[]}));
+    }
+    let Some(key) = path.strip_prefix("containers/") else {
+        return reject(s, 404);
+    };
+    if method == "GET" && key == "json" {
+        if !(args.is_empty()
+            || (args.len() == 1 && args.get("all").is_some_and(|v| v == "1" || v == "true")))
+        {
+            return reject(s, 400);
+        }
+        let list = call(Request::List)?;
+        let items=list["rows"].as_array().context("inventory")?.iter().filter(|r| !args.is_empty() || r["state"]=="running").map(|v|{
+            json!({"Id":v["id"],"Created":v["created"],"Names":[inspect(v)["Name"].clone()],"Image":v["image"],"State":v["state"],"Status":v["state"],"Command":v["argv"].as_array().map(|a|a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))})
+        }).collect::<Vec<_>>();
+        return reply(s, 200, json!(items));
+    }
+    let (target, op) = key.split_once('/').unwrap_or((key, ""));
+    if !api::control::valid_target(target) {
+        return reject(s, 400);
+    }
+    match (method, op) {
+        ("DELETE", "") if args.is_empty() => {
+            let r = member(target, Action::Remove)?;
+            reply(s, status(&r), Value::Null)
+        }
+        ("POST", "start") if args.is_empty() => {
+            let r = member(target, Action::Start)?;
+            if status(&r) != 202 {
+                return reject(s, status(&r));
+            }
+            poll(r["id"].as_str().context("id")?, Action::Inspect, |v| {
+                matches!(v["state"].as_str(), Some("running" | "exited"))
+            })?;
+            reject(s, 204)
+        }
+        ("GET", "json") if args.is_empty() => {
+            let r = member(target, Action::Inspect)?;
+            reply(s, status(&r), inspect(&r))
+        }
+        ("POST", "attach" | "wait") => {
+            let attach = op == "attach";
+            let valid = if attach {
+                h.upgrade
+                    && args.len() == 3
+                    && ["stderr", "stdout", "stream"]
+                        .iter()
+                        .all(|k| args.get(*k).is_some_and(|v| v == "1"))
+            } else {
+                args.is_empty()
+                    || (args.len() == 1
+                        && args
+                            .get("condition")
+                            .is_some_and(|v| matches!(v.as_str(), "next-exit" | "not-running")))
+            };
+            if !valid {
+                return reject(s, 400);
+            }
+            let r = member(target, Action::Inspect)?;
+            if status(&r) != 200 {
+                return reject(s, status(&r));
+            }
+            let id = r["id"].as_str().context("id")?;
+            *committed = true;
+            if attach {
+                s.write_all(b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\n\r\n")?;
+                let result = poll(id, Action::Output, |v| v["stdout"].is_string())?;
+                let bytes = result["stdout"].as_str().context("stdout")?.as_bytes();
+                if !bytes.is_empty() {
+                    s.write_all(&[1, 0, 0, 0])?;
+                    s.write_all(&(bytes.len() as u32).to_be_bytes())?;
+                    s.write_all(bytes)?;
+                }
+            } else {
+                s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n")?;
+                let result = poll(id, Action::Inspect, |v| {
+                    v["clean"] == true && v["code"].is_i64()
+                })?;
+                writeln!(s, "{}", json!({"StatusCode":result["code"]}))?;
+            }
+            Ok(())
+        }
+        _ => reject(s, 400),
+    }
+}
+
+pub(super) fn serve(mut s: UnixStream) -> Result<()> {
+    s.set_write_timeout(Some(Duration::from_secs(2)))?;
+    let Ok(h) = receive(&mut s) else {
+        return reply(&mut s, 400, Value::Null);
+    };
+    let mut committed = false;
+    match dispatch(&mut s, h, &mut committed) {
+        Err(_) if !committed => reply(&mut s, 503, Value::Null),
+        outcome => outcome,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn client_defaults_are_closed() -> Result<()> {
+        let mut config: Value = serde_json::from_str(include_str!("create-defaults.json"))?;
+        config["Image"] = json!("busybox");
+        config["Cmd"] = json!(["true"]);
+        config["AttachStdout"] = json!(true);
+        config["AttachStderr"] = json!(true);
+        assert!(create(&serde_json::to_vec(&config)?, None).is_ok());
+        for field in [
+            "Privileged",
+            "Binds",
+            "NetworkMode",
+            "Memory",
+            "CapAdd",
+            "Devices",
+            "Unrecognized",
+        ] {
+            let mut changed = config.clone();
+            changed["HostConfig"][field] = json!(true);
+            assert!(create(&serde_json::to_vec(&changed)?, None).is_err());
+        }
+        let raw = br#"{"a":{"b":1,"\u0062":2}}"#;
+        assert!(!unique(raw, &serde_json::from_slice(raw)?));
+        Ok(())
+    }
+    #[test]
+    fn deny_credentials_or_ambiguous_framing() -> Result<()> {
+        for header in [
+            "Authorization: test",
+            "X-Registry-Auth: other",
+            "Content-Length: 0\r\nContent-Length: 0",
+            "Transfer-Encoding: chunked",
+        ] {
+            let (mut a, mut b) = UnixStream::pair()?;
+            write!(
+                a,
+                "POST /v1.56/images/create HTTP/1.1\r\nHost: d\r\n{header}\r\n\r\n"
+            )?;
+            assert!(receive(&mut b).is_err());
+        }
+        Ok(())
+    }
+}
