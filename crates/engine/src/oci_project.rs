@@ -4,6 +4,8 @@ use super::*;
 use api::OciProject;
 #[path = "changes.rs"]
 mod changes;
+#[path = "control.rs"]
+mod control;
 #[path = "inventory.rs"]
 mod inventory;
 
@@ -35,6 +37,7 @@ struct Group {
     deadline: i64,
 }
 struct Member {
+    halted: bool,
     name: String,
     image: String,
     intent: Intent,
@@ -324,7 +327,10 @@ impl Engine {
                     && image.ends_with(&format!("@{}", intent.revision)),
                 "member identity mismatch"
             );
+            // A collected attempt is reusable only after an explicit member stop.
+            let halted=progress.clean && self.db.query_row("SELECT EXISTS(SELECT 1 FROM oci_changes WHERE generation=? AND service=? AND owner=? AND kind='halt' AND phase='done')",params![g.generation,name,intent.id],|r|r.get::<_,bool>(0))?;
             members.push(Member {
+                halted,
                 name,
                 image,
                 intent,
@@ -528,6 +534,20 @@ impl Engine {
             }
         }
         if let Some(g) = active {
+            if op != "down" && g.phase == "running" {
+                let current = self.members(g)?;
+                if current.len()
+                    != self.model(&g.revision)?["services"]
+                        .as_object()
+                        .context("services")?
+                        .len()
+                    || current.iter().any(|m| m.halted)
+                {
+                    return Ok(conflict(
+                        "resume individually stopped members or run down before reconciliation",
+                    ));
+                }
+            }
             if g.phase == "recovery" {
                 return Ok(conflict("boot changed, operator review required"));
             }
@@ -855,6 +875,8 @@ impl Engine {
             );
         }
         ensure!(matches!(g.phase.as_str(), "starting" | "running"));
+        // Controller-owned intentional stops must not trigger retry or project abort.
+        let members: Vec<_> = members.into_iter().filter(|m| !m.halted).collect();
         let timed_out = g.phase == "starting" && now_ms()? >= g.deadline;
         let owned = self.network.owns_project(&g.generation);
         let retry = |m: &Member| m.restarts < m.budget && retryable(&m.progress, m.restarts);

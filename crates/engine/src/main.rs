@@ -36,9 +36,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v0230/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v0230";
-const CONTROLLER: &str = "/system.slice/skifflet-v0230.service";
+const BIN: &str = "/opt/skifflet-v0240/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v0240";
+const CONTROLLER: &str = "/system.slice/skifflet-v0240.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 // Only the explicitly instrumented guest build checks root-owned, one-shot
@@ -369,6 +369,7 @@ fn serve() -> Result<()> {
         fs::remove_file(api::SOCKET)?;
     }
     let reader = engine.inventory_listener()?;
+    let control = engine.control_listener(reader.as_ref().map(|(_, project)| project.as_str()))?;
     let logs = reader.as_ref().map(|_| engine.log_listener()).transpose()?;
     let socket = UnixListener::bind(api::SOCKET)?;
     socket.set_nonblocking(true)?;
@@ -376,6 +377,9 @@ fn serve() -> Result<()> {
         pulls.tick();
         if let Err(err) = engine.tick() {
             eprintln!("reconciliation: {err:#}");
+        }
+        if let Some(control) = &control {
+            control.tick(&engine);
         }
         if let Some((listener, project)) = &reader {
             if let Some(logs) = &logs {

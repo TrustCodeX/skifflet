@@ -9,6 +9,7 @@ use std::{
 };
 
 mod compose;
+pub mod control;
 pub mod inventory;
 pub use compose::{
     account, compose_bind, file_secret, output_bind, scratch_mount, volume_target,
@@ -16,7 +17,7 @@ pub use compose::{
 };
 mod launch;
 pub use launch::{cpu, valid_name, Launch};
-pub const SOCKET: &str = "/run/skifflet-v0230/api.sock";
+pub const SOCKET: &str = "/run/skifflet-v0240/api.sock";
 pub const VERSION: [u16; 2] = [0, 2];
 pub const MAX_REQUEST: usize = 16384;
 pub const MAX_REPLY: usize = 65536;
