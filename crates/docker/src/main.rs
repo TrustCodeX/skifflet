@@ -1,4 +1,5 @@
-//! Optional Linux reader. No Docker socket fallback and no native operator connection.
+//! Separate Linux observation and lifecycle profiles. No Docker socket fallback and no native operator connection.
+mod lifecycle;
 mod list;
 mod resources;
 mod stream;
@@ -90,7 +91,7 @@ fn route(method: &str, target: &str, read: impl FnOnce() -> Result<Snapshot>) ->
 }
 
 // Single message only. No body, transfer coding, connection reuse or request logging.
-fn handle(request: &[u8], read: impl FnOnce() -> Result<Snapshot>) -> Reply {
+fn handle(request: &[u8], uid: u32, read: impl FnOnce() -> Result<Snapshot>) -> Reply {
     let bad = || error(400, "invalid HTTP request");
     if !request.is_ascii() {
         return bad();
@@ -136,11 +137,14 @@ fn handle(request: &[u8], read: impl FnOnce() -> Result<Snapshot>) -> Reply {
     if !host {
         return bad();
     }
+    if uid == api::control::UID && !matches!(target, "/_ping" | "/version") {
+        return lifecycle::dispatch(method, target);
+    }
     route(method, target, read)
 }
 
-fn serve(mut s: UnixStream) -> Result<()> {
-    api::require_uid(&s, UID)?;
+fn serve(mut s: UnixStream, uid: u32) -> Result<()> {
+    api::require_uid(&s, uid)?;
     let mut buf = [0; 8192];
     let mut used = 0;
     let until = Instant::now() + Duration::from_secs(2);
@@ -150,7 +154,7 @@ fn serve(mut s: UnixStream) -> Result<()> {
         ensure!(n > 0);
         used += n;
         if buf[..used].windows(4).any(|q| q == b"\r\n\r\n") {
-            break handle(&buf[..used], snapshot);
+            break handle(&buf[..used], uid, snapshot);
         }
         if used == buf.len() {
             break error(431, "headers too large");
@@ -158,6 +162,8 @@ fn serve(mut s: UnixStream) -> Result<()> {
     };
     let reason = match status {
         200 => "OK",
+        204 => "No Content",
+        304 => "Not Modified",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
@@ -174,7 +180,9 @@ fn serve(mut s: UnixStream) -> Result<()> {
         "application/json"
     };
     s.set_write_timeout(Some(Duration::from_secs(1)))?;
-    let length = if matches!(mode, Mode::Fixed | Mode::Logs) {
+    let length = if matches!(status, 204 | 304) {
+        String::new()
+    } else if matches!(mode, Mode::Fixed | Mode::Logs) {
         format!("Content-Length: {}\r\n", body.len())
     } else {
         String::new()
@@ -207,10 +215,16 @@ fn bind(path: &Path) -> Result<(fs::File, UnixListener)> {
 }
 
 fn main() -> Result<()> {
-    ensure!(unsafe { libc::geteuid() } == UID && std::env::args_os().len() == 1);
-    let path = Path::new(SOCKET);
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let (uid, socket) = match args.as_slice() {
+        [] => (UID, SOCKET),
+        [flag] if flag == "--control" => (api::control::UID, "/run/skifflet-v0240-writer/api.sock"),
+        _ => anyhow::bail!("expected no arguments or --control"),
+    };
+    ensure!(unsafe { libc::geteuid() } == uid);
+    let path = Path::new(socket);
     let dir = path.parent().unwrap().symlink_metadata()?;
-    ensure!(dir.is_dir() && dir.uid() == UID && dir.mode() & 0o7777 == 0o700);
+    ensure!(dir.is_dir() && dir.uid() == uid && dir.mode() & 0o7777 == 0o700);
     unsafe {
         libc::umask(0o077);
     }
@@ -239,7 +253,7 @@ fn main() -> Result<()> {
             .stack_size(512 * 1024)
             .spawn(move || {
                 let _slot = slot;
-                let _ = serve(s);
+                let _ = serve(s, uid);
             });
     }
     Ok(())
@@ -284,7 +298,7 @@ mod tests {
             ("GET /version", 200),
         ] {
             let req = format!("{line} HTTP/1.1\r\nHost: local\r\n\r\n");
-            assert_eq!(handle(req.as_bytes(), || panic!()).0, status);
+            assert_eq!(handle(req.as_bytes(), UID, || panic!()).0, status);
         }
     }
     #[test]
@@ -299,7 +313,10 @@ mod tests {
             "Content-Length: 0\r\nContent-Length: 0",
         ] {
             let req = format!("GET /containers/json HTTP/1.1\r\nHost: d\r\n{h}\r\n\r\n");
-            assert!(matches!(handle(req.as_bytes(), || panic!()).0, 400 | 403));
+            assert!(matches!(
+                handle(req.as_bytes(), UID, || panic!()).0,
+                400 | 403
+            ));
         }
     }
     #[test]
