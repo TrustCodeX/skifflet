@@ -2,6 +2,8 @@
 //! request loop. No transaction spans a process launch or a readiness wait.
 use super::*;
 use api::ComposeAction;
+#[path = "idle.rs"]
+mod idle;
 #[path = "oci_project.rs"]
 mod oci_project;
 
