@@ -1,5 +1,8 @@
 //! Optional Linux reader. No Docker socket fallback and no native operator connection.
 mod list;
+mod resources;
+mod stream;
+use stream::Mode;
 
 use anyhow::{ensure, Context, Result};
 use serde_json::json;
@@ -27,9 +30,12 @@ fn snapshot() -> Result<Snapshot> {
     api::receive(&mut stream, MAX, Instant::now() + Duration::from_secs(2))
 }
 
-struct Reply(u16, String);
+struct Reply(u16, String, Mode);
+fn json_reply(data: serde_json::Value) -> Reply {
+    Reply(200, data.to_string(), Mode::Fixed)
+}
 fn error(status: u16, message: &str) -> Reply {
-    Reply(status, json!({"message":message}).to_string())
+    Reply(status, json!({"message":message}).to_string(), Mode::Fixed)
 }
 
 fn route(method: &str, target: &str, read: impl FnOnce() -> Result<Snapshot>) -> Reply {
@@ -52,7 +58,7 @@ fn route(method: &str, target: &str, read: impl FnOnce() -> Result<Snapshot>) ->
         path
     };
     if path == "/_ping" && query.is_empty() {
-        return Reply(200, "OK".into());
+        return Reply(200, "OK".into(), Mode::Fixed);
     }
     if method != "GET" {
         return error(405, "HEAD requires /_ping");
@@ -65,6 +71,7 @@ fn route(method: &str, target: &str, read: impl FnOnce() -> Result<Snapshot>) ->
                 "Os":"linux","Arch":"amd64","Platform":{"Name":"Skifflet inventory preview"}
             })
             .to_string(),
+            Mode::Fixed,
         ),
         "/containers/json" => {
             let Ok(options) = list::Options::parse(query) else {
@@ -74,11 +81,11 @@ fn route(method: &str, target: &str, read: impl FnOnce() -> Result<Snapshot>) ->
                 );
             };
             match read() {
-                Ok(view) => Reply(200, options.render(view).to_string()),
+                Ok(view) => json_reply(options.render(view)),
                 Err(_) => error(503, "inventory unavailable"),
             }
         }
-        _ => error(404, "unsupported inventory route"),
+        _ => resources::route(path, query, read),
     }
 }
 
@@ -137,7 +144,7 @@ fn serve(mut s: UnixStream) -> Result<()> {
     let mut buf = [0; 8192];
     let mut used = 0;
     let until = Instant::now() + Duration::from_secs(2);
-    let Reply(status, body) = loop {
+    let Reply(status, body, mode) = loop {
         s.set_read_timeout(Some(until.saturating_duration_since(Instant::now())))?;
         let n = s.read(&mut buf[used..])?;
         ensure!(n > 0);
@@ -155,19 +162,28 @@ fn serve(mut s: UnixStream) -> Result<()> {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        409 => "Conflict",
         431 => "Request Header Fields Too Large",
         _ => "Service Unavailable",
     };
-    let kind = if body == "OK" {
+    let kind = if matches!(mode, Mode::Logs) {
+        "application/vnd.docker.multiplexed-stream"
+    } else if body == "OK" {
         "text/plain"
     } else {
         "application/json"
     };
     s.set_write_timeout(Some(Duration::from_secs(1)))?;
-    let headers=format!("HTTP/1.1 {status} {reason}\r\nApi-Version: {VERSION}\r\nOstype: linux\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len());
+    let length = if matches!(mode, Mode::Fixed | Mode::Logs) {
+        format!("Content-Length: {}\r\n", body.len())
+    } else {
+        String::new()
+    };
+    let headers=format!("HTTP/1.1 {status} {reason}\r\nApi-Version: {VERSION}\r\nOstype: linux\r\nContent-Type: {kind}\r\n{length}Connection: close\r\n\r\n");
     s.write_all(headers.as_bytes())?;
     if !buf.starts_with(b"HEAD ") {
         s.write_all(body.as_bytes())?;
+        stream::run(s, mode)?;
     }
     Ok(())
 }
@@ -201,7 +217,30 @@ fn main() -> Result<()> {
     let (_lock, listener) = bind(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     for s in listener.incoming() {
-        let _ = serve(s?);
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static WORKERS: AtomicUsize = AtomicUsize::new(0);
+        struct Slot;
+        impl Drop for Slot {
+            fn drop(&mut self) {
+                WORKERS.fetch_sub(1, Ordering::Release);
+            }
+        }
+        let s = s?;
+        if WORKERS
+            .try_update(Ordering::Acquire, Ordering::Relaxed, |n| {
+                (n < 8).then_some(n + 1)
+            })
+            .is_err()
+        {
+            continue;
+        }
+        let slot = Slot;
+        let _ = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || {
+                let _slot = slot;
+                let _ = serve(s);
+            });
     }
     Ok(())
 }
