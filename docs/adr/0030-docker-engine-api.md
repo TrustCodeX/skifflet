@@ -141,4 +141,7 @@ environment assignments and loopback publication.
 [ADR 0067](0067-docker-standalone-services.md) extends standalone jobs
 with [long-lived services](../../validation/v0290/README.md), configurable
 resource sets and a stop operation bound to the current invocation.
+[ADR 0068](0068-standalone-restart-and-init.md) adds an opt-in init and
+[bounded service recovery](../../validation/v0300/README.md) under a stable
+container ID. Only the native controller schedules new invocations.
 The original Compose plugin remains untested.

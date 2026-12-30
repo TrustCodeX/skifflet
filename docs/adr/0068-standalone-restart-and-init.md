@@ -21,7 +21,7 @@ requests and observes state. It never starts a timer or chooses an image.
   positive limit of one or two, and unless-stopped. A confirmed clean
   termination with nonzero status can trigger on-failure. It cannot cross
   boots. Unless-stopped can also replace a successful exit. Bound automatic
-  replacements to two per boot with a delay between attempts in this
+  same-boot retries to two with a delay between attempts in this
   preview. Expose the cumulative restart count and the pending state.
 * Keep container ID, name, explicit configuration, resource ownership and
   approved manifest stable. Each start has a distinct invocation. Recheck
@@ -63,3 +63,8 @@ workloads, each with UID and GID 65532, one CPU, 64 MiB and 32 tasks.
 Use a separate safety timer and temporary boot configuration. Exclude
 host paths, credentials, registry traffic, firewall changes and release.
 Retire only test resources and remove the boot configuration.
+
+The [Linux trial](../../validation/v0300/README.md) recovered the HTTP
+service once after an orderly reboot. The manually stopped peer retained
+its exit status. The initial dynamic init failed inside Alpine. Install
+the static binary separately when building the controller with glibc.
