@@ -1,0 +1,84 @@
+name: shop
+services:
+  cache:
+    image: "fixture/redis@sha256:1d08193a2eb9285a88374e2e6abc8b4c9f4d29297ee5d02fb29e4ab4746ce8bf"
+    pull_policy: never
+    read_only: true
+    networks: [back]
+    command: ["--bind", "0.0.0.0", "--protected-mode", "no", "--port", "6379", "--save", "", "--appendonly", "no", "--dir", "/scratch", "--maxmemory", "8mb", "--maxclients", "32", "--set-proc-title", "no", "--daemonize", "no"]
+    user: "65528:65528"
+    mem_limit: 96m
+    cpus: "1"
+    pids_limit: 64
+    volumes:
+      - {type: tmpfs, target: /scratch, tmpfs: {size: 1048576}}
+    healthcheck:
+      test: ["CMD", "/verify", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 5
+  db:
+    image: "fixture/billing@sha256:d1fd8bdc2b0ad5b2df242c9bd5ee410f98d900d48e45344a03565dc0746d6215"
+    pull_policy: never
+    user: "postgres:postgres"
+    entrypoint: ["/bin/sh"]
+    command: ["-ec", "exec /bin/sh /database.sh"]
+    secrets: [password]
+    read_only: true
+    volumes: [database:/data]
+    mem_limit: 256m
+    cpus: "1"
+    pids_limit: 64
+    networks: [back]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+  api:
+    image: "fixture/billing@sha256:d1fd8bdc2b0ad5b2df242c9bd5ee410f98d900d48e45344a03565dc0746d6215"
+    pull_policy: never
+    user: "65532:65532"
+    secrets: [pgpass]
+    environment: {SITE_NAME: "original"}
+    depends_on:
+      db: {condition: service_healthy}
+      cache: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "/probe", "http"]
+      interval: 2s
+      timeout: 3s
+      retries: 2
+    read_only: true
+    mem_limit: 96m
+    cpus: "1"
+    pids_limit: 64
+    networks: [back, front]
+  edge:
+    image: "fixture/nginx@sha256:d4d07df90652092aa087cd12304c600ed38deb3c958c4f221e1e6773ca561b81"
+    pull_policy: never
+    command: ["proxy"]
+    healthcheck:
+      test: ["CMD", "/probe", "http"]
+      interval: 2s
+      timeout: 3s
+      retries: 2
+    read_only: true
+    depends_on:
+      api: {condition: service_healthy}
+    user: "65528:65528"
+    mem_limit: 96m
+    cpus: "1"
+    pids_limit: 64
+    volumes:
+      - {type: tmpfs, target: /scratch, tmpfs: {size: 1048576}}
+    ports: ["127.0.0.1:18080:8080"]
+    networks: [front]
+networks:
+  back: {internal: true}
+  front: {internal: true}
+volumes:
+  database: {}
+secrets:
+  password: {file: /run/skifflet-v0210-credentials/password-one/password}
+  pgpass: {file: /run/skifflet-v0210-credentials/pgpass-one/pgpass}
