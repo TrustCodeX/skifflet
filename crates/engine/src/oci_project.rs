@@ -8,11 +8,11 @@ CREATE TABLE IF NOT EXISTS oci_volumes(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT 
 CREATE TABLE IF NOT EXISTS oci_projects(
  generation TEXT PRIMARY KEY, project TEXT NOT NULL, revision TEXT NOT NULL,
  network TEXT NOT NULL, phase TEXT NOT NULL, deadline INTEGER NOT NULL);
-CREATE UNIQUE INDEX IF NOT EXISTS single_active_project ON oci_projects((1)) WHERE phase!='down';
+CREATE UNIQUE INDEX IF NOT EXISTS active_project_name ON oci_projects(project) WHERE phase!='down';
 CREATE TABLE IF NOT EXISTS oci_members(
  generation TEXT NOT NULL REFERENCES oci_projects(generation),
  position INTEGER NOT NULL, service TEXT NOT NULL, image TEXT NOT NULL,
- wait_healthy INTEGER NOT NULL,budget INTEGER NOT NULL,restarts INTEGER NOT NULL,
+ dependencies TEXT NOT NULL,budget INTEGER NOT NULL,restarts INTEGER NOT NULL,
  invocation TEXT UNIQUE NOT NULL REFERENCES attempts(id),
  PRIMARY KEY(generation,position), UNIQUE(generation,service));";
 
@@ -28,7 +28,7 @@ struct Member {
     image: String,
     intent: Intent,
     progress: Progress,
-    wait_healthy: bool,
+    dependencies: std::collections::BTreeMap<String, String>,
     budget: u8,
     restarts: u8,
 }
@@ -88,6 +88,20 @@ impl Member {
     }
 }
 
+fn completed(m: &Member, members: &[Member]) -> bool {
+    !m.progress.stop
+        && m.progress
+            .result
+            .as_ref()
+            .is_some_and(|v| v["source"] == "main" && v["kind"] == "exited" && v["code"] == 0)
+        && members.iter().any(|consumer| {
+            consumer
+                .dependencies
+                .get(&m.name)
+                .is_some_and(|cond| cond == "service_completed_successfully")
+        })
+}
+
 fn prepare(
     model: &OciProject,
     grant: &hub::Grant,
@@ -140,7 +154,11 @@ fn prepare(
                 "reserved mount target"
             );
         }
-        let mut intent = Intent::new(&format!("compose-{}-{}", model.name, job.name), key, None)?;
+        let mut intent = Intent::new(
+            &format!("compose-{}-{}-{}", model.name.len(), model.name, job.name),
+            key,
+            None,
+        )?;
         if job.probe.is_some() || process.image_probe.is_some() || process.scratch_volume.is_some()
         {
             ensure!(
@@ -167,12 +185,18 @@ fn prepare(
             .transpose()?;
         jobs.push((intent, secret));
     }
-    for (pos, j) in model.jobs.iter().enumerate() {
-        if j.wait_healthy {
-            ensure!(
-                pos > 0 && jobs[pos - 1].0.probe.is_some(),
-                "provider has no healthcheck"
-            );
+    for j in &model.jobs {
+        for (provider, condition) in &j.dependencies {
+            if condition == "service_healthy" {
+                ensure!(
+                    model
+                        .jobs
+                        .iter()
+                        .zip(&jobs)
+                        .any(|(job, (i, _))| job.name == *provider && i.probe.is_some()),
+                    "provider has no healthcheck"
+                );
+            }
         }
     }
     Ok(jobs)
@@ -185,11 +209,15 @@ impl Engine {
         })).optional()?)
     }
     pub fn oci_down(&self) -> Result<bool> {
-        Ok(self.group(None)?.is_none_or(|g| g.phase == "down"))
+        Ok(self.db.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM oci_projects WHERE phase!='down')",
+            [],
+            |r| r.get(0),
+        )?)
     }
     fn members(&self, g: &Group) -> Result<Vec<Member>> {
         let mut query = self.db.prepare(
-            "SELECT service,image,invocation,wait_healthy,budget,restarts FROM oci_members WHERE generation=? ORDER BY position",
+            "SELECT service,image,invocation,dependencies,budget,restarts FROM oci_members WHERE generation=? ORDER BY position",
         )?;
         let mut rows = query.query([&g.generation])?;
         let mut members = vec![];
@@ -210,12 +238,12 @@ impl Engine {
                 image,
                 intent,
                 progress,
-                wait_healthy: row.get(3)?,
+                dependencies: serde_json::from_str(&row.get::<_, String>(3)?)?,
                 budget: row.get(4)?,
                 restarts: row.get(5)?,
             });
         }
-        ensure!((1..=2).contains(&members.len()));
+        ensure!((1..=6).contains(&members.len()));
         Ok(members)
     }
     fn oci_view(
@@ -236,7 +264,7 @@ impl Engine {
                 let i = m.intent;
                 let mut view = p.view(&i);
                 self.network.inspect(&i, &mut view);
-                let mut row = json!({"service":m.name,"health":health,"restarts":m.restarts,"max_restarts":m.budget,"image":m.image,"phase":p.phase,"instance":view["instance"],
+                let mut row = json!({"service":m.name,"dependencies":m.dependencies,"service_id":digest(serde_json::to_vec(&(name,&m.name))?),"health":health,"restarts":m.restarts,"max_restarts":m.budget,"image":m.image,"phase":p.phase,"instance":view["instance"],
                     "storage":view["storage"],"invocation":i.id,"network":g.network,"address":view["network"]["address"],
                     "published":view["network"]["published"],"requested":i.options.publish,"exit":view["result"]["code"]});
                 if logs {
@@ -246,7 +274,7 @@ impl Engine {
                         json!({"lines":[],"coverage":"missing"})
                     };
                     let mut lines = evidence["lines"].as_array().context("log array")?.clone();
-                    while serde_json::to_vec(&lines)?.len() > 24000 {
+                    while serde_json::to_vec(&lines)?.len() > 7000 {
                         lines.remove(0);
                     }
                     row["truncated"] =
@@ -324,8 +352,18 @@ impl Engine {
         let mut plan = None;
         let status = match (op, active) {
             ("up", None) => {
-                if !self.project_down()? || !self.active()?.is_empty() {
-                    return Ok(conflict("another workload is active"));
+                let (count,reserved):(usize,usize)=self.db.query_row(
+                "SELECT count(distinct p.generation), count(m.service) FROM oci_projects p LEFT JOIN oci_members m USING(generation) WHERE p.phase!='down'",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
+                if count >= 2 || reserved + model.jobs.len() > 6 {
+                    return Ok(conflict("project or service capacity exhausted"));
+                }
+                if self.latest(None)?.is_some_and(|r| r.phase != "down") {
+                    return Ok(conflict("legacy project is active"));
+                }
+                for id in self.active()? {
+                    if !self.db.query_row("SELECT EXISTS(SELECT 1 FROM oci_members JOIN oci_projects USING(generation) WHERE invocation=? AND phase!='down')",[id],|r|r.get::<_,bool>(0))? {
+                        return Ok(conflict("unrelated workload is active"));
+                    }
                 }
                 let Some(grant) = hub::policy().and_then(|p| p.projects.get(&revision)) else {
                     return Ok(reject("project revision not granted"));
@@ -394,11 +432,7 @@ impl Engine {
                 plan = Some((leases, intents));
                 "pending"
             }
-            ("up", Some(g))
-                if g.phase == "running" && self.members(g)?.iter().all(|m| m.running(self)) =>
-            {
-                "ok"
-            }
+            ("up", Some(g)) if g.phase == "running" && self.satisfied(g)? => "ok",
             ("up", Some(g)) if g.phase == "starting" => "pending",
             ("up", _) => return Ok(conflict("project requires down")),
             ("down", None) => "ok",
@@ -409,7 +443,7 @@ impl Engine {
         if let Some((_, intents)) = &plan {
             tx.execute(
                 "INSERT INTO oci_projects VALUES(?,?,?,?,'starting',?)",
-                params![generation, name, revision, model.network, now_ms()? + 15000],
+                params![generation, name, revision, model.network, now_ms()? + 30000],
             )?;
             for (position, (job, i)) in model.jobs.iter().zip(intents).enumerate() {
                 let p = Progress {
@@ -432,7 +466,7 @@ impl Engine {
                         position,
                         job.name,
                         job.image,
-                        job.wait_healthy,
+                        serde_json::to_string(&job.dependencies)?,
                         job.retries,
                         i.id
                     ],
@@ -500,6 +534,7 @@ impl Engine {
             process.recipe.as_ref(),
         )?);
         ensure!(next.process == old.process);
+        next.network = old.network.clone();
         let lease = self.network.reserve(&mut next)?;
         ensure!(next.network == old.network);
         next.config_digest = digest(next.config());
@@ -513,12 +548,30 @@ impl Engine {
     }
 
     pub(super) fn oci_tick(&self) -> Result<()> {
-        let Some(g) = self
-            .group(None)?
-            .filter(|g| !matches!(g.phase.as_str(), "down" | "failed"))
-        else {
-            return Ok(());
-        };
+        let mut query = self.db.prepare(
+            "SELECT project FROM oci_projects WHERE phase NOT IN ('down','failed') ORDER BY rowid",
+        )?;
+        let projects = query
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(query);
+        for project in projects {
+            let g = self
+                .group(Some(&project))?
+                .context("missing active group")?;
+            if let Err(error) = self.tick_group(g) {
+                eprintln!("project {project} reconciliation paused: {error:#}");
+            }
+        }
+        Ok(())
+    }
+    fn satisfied(&self, g: &Group) -> Result<bool> {
+        let members = self.members(g)?;
+        Ok(members
+            .iter()
+            .all(|m| m.running(self) || completed(m, &members)))
+    }
+    fn tick_group(&self, g: Group) -> Result<()> {
         let members = self.members(&g)?;
         if matches!(g.phase.as_str(), "stopping" | "aborting") {
             for m in members.into_iter().rev() {
@@ -553,7 +606,7 @@ impl Engine {
                     plan.retire()?;
                 }
             }
-            self.network.install_project(Default::default());
+            self.network.release_project(&g.generation);
             return self.advance(
                 &g,
                 if g.phase == "stopping" {
@@ -572,7 +625,7 @@ impl Engine {
             || members.iter().any(|m| {
                 let p = &m.progress;
                 if p.result.is_some() {
-                    return !retry(m);
+                    return !completed(m, &members) && !retry(m);
                 }
                 p.stop
                     || !self.network.reserved(&m.intent)
@@ -597,20 +650,34 @@ impl Engine {
             }
             return Ok(());
         }
-        let mut previous: Option<&Member> = None;
+        let mut pending = false;
         for m in &members {
-            if !m.running(self) {
-                if m.progress.phase == "held" {
-                    if m.wait_healthy && !previous.is_some_and(|p| p.health(self) == "healthy") {
-                        return Ok(());
-                    }
-                    let mut p = self.load(&m.intent.id)?.context("missing held attempt")?.1;
-                    p.phase = "requested".into();
-                    self.save(&m.intent, &p)?;
-                }
-                return Ok(());
+            if m.running(self) || completed(m, &members) {
+                continue;
             }
-            previous = Some(m);
+            pending = true;
+            if m.progress.phase == "held"
+                && m.dependencies.iter().all(|(id, cond)| {
+                    members.iter().any(|provider| {
+                        provider.name == *id
+                            && match cond.as_str() {
+                                "service_started" => provider.running(self),
+                                "service_healthy" => {
+                                    provider.running(self) && provider.health(self) == "healthy"
+                                }
+                                "service_completed_successfully" => completed(provider, &members),
+                                _ => false,
+                            }
+                    })
+                })
+            {
+                let mut p = self.load(&m.intent.id)?.context("missing held attempt")?.1;
+                p.phase = "requested".into();
+                self.save(&m.intent, &p)?;
+            }
+        }
+        if pending {
+            return Ok(());
         }
         if g.phase == "starting" {
             self.advance(&g, "running")?

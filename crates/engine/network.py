@@ -13,6 +13,11 @@ import time
 BRIDGE = "10.42.0.1"
 WEB = "10.42.0.2"
 CLIENT = "10.42.0.3"
+ROLES = {
+    WEB: "web",
+    CLIENT: "client",
+    **{f"10.42.0.{n}": f"peer{n}" for n in range(4, 8)},
+}
 LOCAL = ("127.0.0.1", 18080)
 REQUEST = b"GET / HTTP/1.0\r\nHost: web\r\n\r\n"
 NS = os.CLONE_NEWNET
@@ -49,10 +54,10 @@ def configure(target, bridge, role):
     ip("link", "set", role, "master", "br0", "up")
     ip("link", "set", "eth0", "netns", f"/proc/{os.getpid()}/fd/{target}")
     os.setns(target, NS)
-    address = WEB if role == "web" else CLIENT
+    address = next(ip for ip, name in ROLES.items() if name == role)
     # A replacement can reuse an address while the bridge and peer
     # still have reachable ARP entries for its predecessor.
-    mac = "02:00:0a:2a:00:02" if address == WEB else "02:00:0a:2a:00:03"
+    mac = f"02:00:0a:2a:00:{int(address.split('.')[-1]):02x}"
     ip("link", "set", "eth0", "address", mac)
     ip("addr", "add", address + "/24", "dev", "eth0")
     ip("link", "set", "eth0", "up")
@@ -242,7 +247,7 @@ def main():
     serve(parent, workload, role, inode)
 
 
-# The private application network has a single resolver and two independent
+# The private application network has a single resolver and independent
 # endpoint lifetimes. Only the controller has the write end of the control pipe.
 def answer(packet, source, records):
     if source not in records.values() or not 17 <= len(packet) <= 512:
@@ -295,7 +300,7 @@ def resolver(parent):
             address = addr.decode("ascii")
             if (
                 label in members
-                or address not in (WEB, CLIENT)
+                or address not in ROLES
                 or any(a == address for a, _ in members.values())
             ):
                 raise RuntimeError("duplicate endpoint")
@@ -355,7 +360,7 @@ def application():
         raise RuntimeError("stale bridge")
     watches = [parent, workload, os.pidfd_open(int(owner))]
     os.setns(bridge, NS)
-    attach(target, bridge, {WEB: "web", CLIENT: "client"}[address])
+    attach(target, bridge, ROLES[address])
     os.close(target)
     os.close(bridge)
     listener = None

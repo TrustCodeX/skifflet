@@ -11,7 +11,14 @@ use std::{
     process::{Child, Command, Stdio},
 };
 
-const ADDRESSES: [&str; 2] = ["10.42.0.2", "10.42.0.3"];
+const ADDRESSES: [&str; 6] = [
+    "10.42.0.2",
+    "10.42.0.3",
+    "10.42.0.4",
+    "10.42.0.5",
+    "10.42.0.6",
+    "10.42.0.7",
+];
 
 struct Helper(Child);
 impl Drop for Helper {
@@ -60,7 +67,7 @@ pub struct Endpoint {
     id: String,
     label: String,
     address: &'static str,
-    generation: String,
+    pub(super) generation: String,
     reservation: Option<TcpListener>,
     helper: Option<Helper>,
 }

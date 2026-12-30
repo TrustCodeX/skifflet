@@ -39,7 +39,11 @@ pub fn workload<'a>(name: &'a str, mode: &str) -> &'a str {
 }
 
 #[derive(Default)]
-pub struct Network(RefCell<Option<Lease>>, RefCell<lan::Lan>);
+pub struct Network(
+    RefCell<Option<Lease>>,
+    RefCell<lan::Lan>,
+    RefCell<std::collections::BTreeMap<String, lan::Lan>>,
+);
 pub enum Pending {
     Fixed(Lease),
     Application(lan::Endpoint),
@@ -164,19 +168,30 @@ pub(super) fn record(i: &Intent, fields: &host::Fields, inode: u64) -> Result<()
 }
 impl Network {
     pub fn install_project(&self, leases: lan::Lan) {
-        *self.1.borrow_mut() = leases;
+        self.2
+            .borrow_mut()
+            .insert(leases.project.clone().expect("project generation"), leases);
+    }
+    pub fn release_project(&self, generation: &str) {
+        self.2.borrow_mut().remove(generation);
     }
     pub fn owns_project(&self, generation: &str) -> bool {
-        self.1.borrow().project.as_deref() == Some(generation)
+        self.2.borrow().contains_key(generation)
+    }
+    fn lan<T>(&self, generation: Option<&str>, f: impl FnOnce(&mut lan::Lan) -> T) -> T {
+        if let Some(l) = generation.and_then(|g| self.2.borrow().contains_key(g).then_some(g)) {
+            return f(self.2.borrow_mut().get_mut(l).unwrap());
+        }
+        f(&mut self.1.borrow_mut())
     }
     pub fn reserved(&self, i: &Intent) -> bool {
-        self.1.borrow().owns(i)
+        self.lan(i.network.as_deref(), |lan| lan.owns(i))
     }
-    // Called after exact receipt replay, before the transaction. On rollback
-    // the reservation drops without a helper ever seeing the descriptor.
     pub fn reserve(&self, i: &mut Intent) -> Result<Option<Pending>> {
         if i.options.network.is_some() {
-            return Ok(Some(Pending::Application(self.1.borrow().reserve(i)?)));
+            return Ok(Some(Pending::Application(
+                self.lan(i.network.clone().as_deref(), |l| l.reserve(i))?,
+            )));
         }
         match i.profile.as_str() {
             WEB | PUBLISHED | DB | REDIS => {
@@ -216,12 +231,15 @@ impl Network {
     pub fn commit(&self, lease: Option<Pending>) {
         match lease {
             Some(Pending::Fixed(l)) => *self.0.borrow_mut() = Some(l),
-            Some(Pending::Application(m)) => self.1.borrow_mut().commit(m),
+            Some(Pending::Application(m)) => self.lan(Some(&m.generation.clone()), |l| l.commit(m)),
             None => (),
         }
     }
     pub fn withdraw(&self, id: &str) {
         self.1.borrow_mut().withdraw(id);
+        for lan in self.2.borrow_mut().values_mut() {
+            lan.withdraw(id);
+        }
         let mut state = self.0.borrow_mut();
         if state.as_ref().is_some_and(|lease| lease.owner == id) {
             state.take();
@@ -233,7 +251,7 @@ impl Network {
     }
     pub fn attach(&self, i: &Intent, fields: &host::Fields) -> Result<()> {
         if i.options.network.is_some() {
-            return self.1.borrow_mut().attach(i, fields);
+            return self.lan(i.network.as_deref(), |l| l.attach(i, fields));
         }
         if enabled(&i.profile) {
             self.0
@@ -246,7 +264,7 @@ impl Network {
     }
     pub fn lost(&self, i: &Intent) -> bool {
         if i.options.network.is_some() {
-            return self.1.borrow_mut().active(i).is_none();
+            return self.lan(i.network.as_deref(), |l| l.active(i)).is_none();
         }
         enabled(&i.profile)
             && !self.0.borrow_mut().as_mut().is_some_and(|lease| {
@@ -261,7 +279,7 @@ impl Network {
     pub fn inspect(&self, i: &Intent, view: &mut Value) {
         if let Some(name) = &i.options.network {
             let address = if view["phase"] == "running" {
-                self.1.borrow_mut().active(i)
+                self.lan(i.network.as_deref(), |l| l.active(i))
             } else {
                 None
             };

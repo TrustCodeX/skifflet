@@ -14,7 +14,7 @@ mod launch;
 pub use launch::{cpu, valid_name, Launch};
 pub const SOCKET: &str = "/run/skifflet-v0160/api.sock";
 pub const VERSION: [u16; 2] = [0, 2];
-pub const MAX_REQUEST: usize = 4096;
+pub const MAX_REQUEST: usize = 16384;
 pub const MAX_REPLY: usize = 65536;
 
 #[derive(Serialize, Deserialize, Debug)]
