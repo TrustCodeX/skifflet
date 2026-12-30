@@ -41,7 +41,7 @@ struct Service {
     secrets: Option<Vec<String>>,
 }
 pub fn compose_bind() -> Value {
-    json!({"type":"bind","source":"/srv/skifflet-v0150/input","target":"/input","read_only":true,"bind":{"create_host_path":false}})
+    json!({"type":"bind","source":"/srv/skifflet-v0160/input","target":"/input","read_only":true,"bind":{"create_host_path":false}})
 }
 #[derive(serde::Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub enum Probe {

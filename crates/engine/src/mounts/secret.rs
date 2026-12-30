@@ -1,7 +1,7 @@
 //! Pin metadata only. The engine never reads credential bytes.
 use super::*;
-const BASE_DIR: &str = "/run/skifflet-v0150-credentials";
-const APP: &str = "/opt/skifflet-v0150/skifflet-app";
+const BASE_DIR: &str = "/run/skifflet-v0160-credentials";
+const APP: &str = "/opt/skifflet-v0160/skifflet-app";
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Secret {
