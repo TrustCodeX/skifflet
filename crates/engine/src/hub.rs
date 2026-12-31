@@ -4,7 +4,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-const FILE: &str = "/opt/skifflet-v0370/hub.json";
+const FILE: &str = "/opt/skifflet-v0380/hub.json";
 static EPOCH: OnceLock<String> = OnceLock::new();
 pub fn epoch() -> Option<&'static str> {
     EPOCH.get().map(String::as_str)
@@ -303,6 +303,9 @@ pub fn by_source(input: &str) -> Option<&'static Entry> {
     }
     entries().find(|e| e.source == canonical)
 }
+pub fn local_only() -> bool {
+    env::var_os("SKIFFLET_LOCAL_IMAGES").is_some()
+}
 pub fn dynamic() -> bool {
     policy().is_some_and(|p| p.dynamic_tags)
 }
@@ -327,7 +330,7 @@ pub fn for_job(source: &str, revision: &str) -> Option<&'static Entry> {
     same_repository(&entry.source, source).then_some(entry)
 }
 
-type Tags = std::collections::BTreeMap<String, String>;
+pub(crate) type Tags = std::collections::BTreeMap<String, String>;
 fn validate_tags(bindings: &Tags) -> Result<()> {
     ensure!(bindings.len() <= 32);
     let host = policy().context("missing policy")?;
@@ -361,11 +364,15 @@ pub fn tags() -> Result<Tags> {
 // The controller is the only writer. Unbound content from an interrupted
 // publication remains invisible to tag resolution, including on restore.
 pub fn bind(source: &str, key: String) -> Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let mut bindings = tags()?;
     bindings.insert(source.into(), key);
-    validate_tags(&bindings)?;
+    save_tags(&bindings)
+}
+
+pub fn save_tags(bindings: &Tags) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    validate_tags(bindings)?;
     let data = serde_json::to_vec(&bindings)?;
     ensure!(data.len() <= 16384);
     let dir = Path::new(BASE);

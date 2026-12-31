@@ -53,9 +53,25 @@ pub struct Mount {
     pub target: String,
     pub readonly: bool,
 }
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum ImageAction {
+    List,
+    Inspect { source: String },
+    Tag { source: String, target: String },
+    Remove { source: String },
+    Prune,
+}
+
+impl ImageAction {
+    pub fn writes(&self) -> bool {
+        !matches!(self, Self::List | Self::Inspect { .. })
+    }
+}
+
 /// Only the dedicated adapter may reach the engine's jobs socket.
-pub const UID: u32 = 65517;
-pub const SOCKET: &str = "/run/skifflet-v0370-jobs/native.sock";
+pub const UID: u32 = 65516;
+pub const SOCKET: &str = "/run/skifflet-v0380-jobs/native.sock";
 pub const MAX: usize = 4096;
 pub const STREAM: usize = 4096;
 // JSON byte arrays need at most four characters per byte, plus object metadata.
@@ -63,6 +79,7 @@ pub const REPLY: usize = 8 * STREAM + 8192;
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Request {
+    Images(ImageAction),
     Pull {
         peer: u32,
         image: String,

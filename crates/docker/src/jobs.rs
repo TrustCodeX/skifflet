@@ -573,6 +573,48 @@ fn inspect(v: &Value) -> Value {
         "State":{"Status":v["state"],"Restarting":v["state"]=="restarting","Error":if v["blocked"]==true {"automatic recovery blocked"}else{""},"Running":v["state"]=="running","ExitCode":v["code"]}})
 }
 
+fn image_request(
+    method: &str,
+    path: &str,
+    args: &BTreeMap<String, String>,
+) -> Option<api::jobs::ImageAction> {
+    use api::jobs::ImageAction::*;
+    match (method, path) {
+        ("GET", "json")
+            if args
+                .iter()
+                .all(|(k, v)| matches!(k.as_str(), "all" | "manifests") && v == "1") =>
+        {
+            Some(List)
+        }
+        ("POST", "prune")
+            if args.len() == 1
+                && args.get("filters")?.as_str() == r#"{"dangling":{"true":true}}"# =>
+        {
+            Some(Prune)
+        }
+        ("GET", p) if args.is_empty() => Some(Inspect {
+            source: p.strip_suffix("/json")?.into(),
+        }),
+        ("POST", p) if args.len() == 2 => {
+            let source = p.strip_suffix("/tag")?.into();
+            let repo = args.get("repo")?;
+            let tag = args.get("tag")?;
+            if repo.contains([':', '@']) || tag.contains([':', '@', '/']) {
+                return None;
+            }
+            Some(Tag {
+                source,
+                target: format!("{repo}:{tag}"),
+            })
+        }
+        ("DELETE", source) if args.is_empty() => Some(Remove {
+            source: source.into(),
+        }),
+        _ => None,
+    }
+}
+
 fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool, peer: u32) -> Result<()> {
     let reject = |s: &mut UnixStream, code| reply(s, code, Value::Null);
     let method = h.method.as_str();
@@ -609,6 +651,13 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool, peer: u32) -> Res
             return reject(s, 400);
         };
         return pull(s, reference, peer);
+    }
+    if let Some(tail) = path.strip_prefix("images/") {
+        let Some(action) = image_request(method, tail, &args) else {
+            return reject(s, 400);
+        };
+        let mut result = call(Request::Images(action))?;
+        return reply(s, status(&result), result["data"].take());
     }
     if method == "POST" && path == "containers/create" {
         if args.keys().any(|k| k != "name") {
@@ -1111,5 +1160,47 @@ mod tests {
             assert!(parse(&x).is_err());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+    #[test]
+    fn closed_image_routes() {
+        use api::jobs::ImageAction::*;
+        let parse = |method, path, q| image_request(method, path, &list::query_args(q).unwrap());
+        assert!(matches!(parse("GET", "json", "manifests=1"), Some(List)));
+        assert!(
+            matches!(parse("GET","library/alpine:a/json",""),Some(Inspect{source}) if source=="library/alpine:a")
+        );
+        assert!(
+            matches!(parse("POST","alpine:a/tag","repo=docker.io%2Flibrary%2Falpine&tag=b"),Some(Tag{target,..}) if target=="docker.io/library/alpine:b")
+        );
+        assert!(matches!(
+            parse("DELETE", "alpine:a", ""),
+            Some(Remove { .. })
+        ));
+        assert!(matches!(
+            parse(
+                "POST",
+                "prune",
+                "filters=%7B%22dangling%22%3A%7B%22true%22%3Atrue%7D%7D"
+            ),
+            Some(Prune)
+        ));
+        for (m, p, q) in [
+            ("DELETE", "alpine:a", "force=1"),
+            ("POST", "prune", ""),
+            (
+                "POST",
+                "prune",
+                "filters=%7B%22dangling%22%3A%7B%22false%22%3Atrue%7D%7D",
+            ),
+            ("POST", "alpine/tag", "repo=alpine&tag=x&extra=1"),
+            ("GET", "json", "filters=x"),
+        ] {
+            assert!(parse(m, p, q).is_none());
+        }
     }
 }

@@ -19,7 +19,7 @@ pub use compose::{
 };
 mod launch;
 pub use launch::{cpu, valid_name, Launch};
-pub const SOCKET: &str = "/run/skifflet-v0370/api.sock";
+pub const SOCKET: &str = "/run/skifflet-v0380/api.sock";
 pub const VERSION: [u16; 2] = [0, 2];
 pub const MAX_POLICY: usize = 16384;
 // Leave room for JSON escaping in the native policy command envelope.

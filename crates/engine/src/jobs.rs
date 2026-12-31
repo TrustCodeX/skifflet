@@ -4,6 +4,8 @@ use crate::{job_pty, lan, volume};
 use api::jobs::{Resources, Restart};
 #[path = "execution.rs"]
 mod execution;
+#[path = "image_actions.rs"]
+mod image_actions;
 #[path = "recovery.rs"]
 mod recovery;
 use api::jobs::{Action, Request, MAX, SOCKET, UID};
@@ -11,8 +13,8 @@ use recovery::Lifecycle;
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::{cell::RefCell, collections::HashMap};
 
-const DRAIN: &str = "/run/skifflet-v0370/drain";
-const ENABLE: &str = "/run/skifflet-v0370/execution-enabled";
+const DRAIN: &str = "/run/skifflet-v0380/drain";
+const ENABLE: &str = "/run/skifflet-v0380/execution-enabled";
 const SQL: &str = "
 CREATE TABLE IF NOT EXISTS standalone(
  id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,revision TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,terminal TEXT NOT NULL,
@@ -345,7 +347,7 @@ impl Engine {
                 "import requires an empty profile"
             );
             ensure!(
-                !Path::new("/etc/skifflet-v0370/execution.json").try_exists()?,
+                !Path::new("/etc/skifflet-v0380/execution.json").try_exists()?,
                 "revoke execution first"
             );
         }
@@ -675,7 +677,23 @@ impl Jobs {
                 s.resize(size)?;
                 Ok(json!({"status":200}))
             }
+            Request::Images(action) => {
+                if !automatic()
+                    || !hub::dynamic()
+                    || (action.writes()
+                        && !matches!(&activation,Some(Grant::Installed(p)) if p.manage_images))
+                {
+                    return Ok(denied);
+                }
+                if pulls.busy() {
+                    return Ok(conflict);
+                }
+                image_actions::apply(e, &jobs, action)
+            }
             Request::Pull { peer, image, poll } => {
+                if hub::local_only() {
+                    return Ok(denied);
+                }
                 let Some(source) = self.scope.source(policy, &image) else {
                     return Ok(denied);
                 };
