@@ -269,6 +269,31 @@ def answer(packet, source, records):
     )
 
 
+def private_forwarding_off(inode, links):
+    # A standard build still refuses inherited forwarding without trying a write.
+    if os.environ.get("SKIFFLET_PILOT_NETNS") != "1":
+        return no_forwarding()
+
+    # Verify identity and topology before accessing the namespace-local setting.
+    current = os.stat("/proc/self/ns/net").st_ino
+    parent = os.getppid()
+    if (
+        current != inode
+        or parent <= 1
+        or current == os.stat("/proc/1/ns/net").st_ino
+        or current == os.stat(f"/proc/{parent}/ns/net").st_ino
+    ):
+        raise RuntimeError("not an isolated pilot network")
+    isolated(links)
+    setting = "/proc/sys/net/ipv4/ip_forward"
+    with open(setting, encoding="ascii") as status:
+        forwarding = status.read().strip()
+    if forwarding == "1":
+        with open(setting, "w", encoding="ascii") as status:
+            status.write("0\n")
+    no_forwarding()
+
+
 def no_forwarding():
     with open("/proc/sys/net/ipv4/ip_forward", encoding="ascii") as status:
         if status.read().strip() != "0":
@@ -286,7 +311,7 @@ def join_segments(target, bridge, slot, networks):
             ip("link", "set", peer, "master", f"br{key}", "up")
             ip("link", "set", nic, "netns", f"/proc/{os.getpid()}/fd/{target}")
             os.setns(target, NS)
-            no_forwarding()
+            private_forwarding_off(os.fstat(target).st_ino, expected | {nic})
             ip("link", "set", nic, "address", f"02:00:0a:2a:0{key}:0{slot}")
             ip("addr", "add", f"10.42.{key}.{slot}/24", "dev", nic)
             ip("link", "set", nic, "up")
@@ -319,8 +344,8 @@ def visible(source, members, pending):
 
 def resolver(parent):
     os.unshare(NS)
-    no_forwarding()
     inode = os.stat("/proc/self/ns/net").st_ino
+    private_forwarding_off(inode, {"lo"})
     sockets = []
     for key in ("0", "1"):
         bridge, gateway = f"br{key}", f"10.42.{key}.1"

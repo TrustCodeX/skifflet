@@ -44,6 +44,15 @@ impl Helper {
             Command::new("/usr/bin/python3")
                 .env_clear()
                 .env("LC_ALL", "C")
+                // Only a pilot build can opt in. Never inherit the caller's environment.
+                .env(
+                    "SKIFFLET_PILOT_NETNS",
+                    if cfg!(feature = "pilot-private-netns") {
+                        "1"
+                    } else {
+                        "0"
+                    },
+                )
                 .args(["-IBu", "-c", HELPER, "application"])
                 .args(args)
                 .stdin(input)
