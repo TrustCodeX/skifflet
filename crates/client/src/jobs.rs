@@ -52,10 +52,8 @@ pub struct Mount {
     pub readonly: bool,
 }
 /// Only the dedicated adapter may reach the engine's jobs socket.
-pub const UID: u32 = 65523;
-/// The Docker CLI can reach only the separate Docker API socket.
-pub const CLIENT_UID: u32 = 65522;
-pub const SOCKET: &str = "/run/skifflet-v0320-jobs/native.sock";
+pub const UID: u32 = 65521;
+pub const SOCKET: &str = "/run/skifflet-v0330-jobs/native.sock";
 pub const MAX: usize = 4096;
 pub const STREAM: usize = 4096;
 // JSON byte arrays need at most four characters per byte, plus object metadata.

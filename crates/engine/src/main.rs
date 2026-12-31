@@ -38,9 +38,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v0320/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v0320";
-const CONTROLLER: &str = "/system.slice/skifflet-v0320.service";
+const BIN: &str = "/opt/skifflet-v0330/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v0330";
+const CONTROLLER: &str = "/system.slice/skifflet-v0330.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 // Only the explicitly instrumented guest build checks root-owned, one-shot
@@ -153,6 +153,9 @@ fn session() -> Result<api::Session> {
         session.capabilities.push("launch-options".into());
         if p.job_resources() && lan::offline() {
             session.capabilities.push("volumeremove".into());
+            if env::var_os("SKIFFLET_JOB_IMAGE").is_some() {
+                session.capabilities.push("execution-policy".into());
+            }
         }
         if p.allow_private_network && lan::offline() {
             session.capabilities.push("private-network".into());
@@ -189,8 +192,10 @@ fn dispatch(
 ) -> Result<Value> {
     use Operation::*;
     if env::var_os("SKIFFLET_JOB_IMAGE").is_some()
-        && !(matches!(&op, Volumes {} | VolumeInspect { .. } | VolumeRemove { .. })
-            && hub::policy().is_some_and(hub::Policy::job_resources))
+        && !(matches!(
+            &op,
+            Policy { .. } | Volumes {} | VolumeInspect { .. } | VolumeRemove { .. }
+        ) && hub::policy().is_some_and(hub::Policy::job_resources))
         && !matches!(
             &op,
             Info {}
@@ -215,6 +220,18 @@ fn dispatch(
         );
     }
     let args = match op {
+        Policy { action } => {
+            if !hello
+                .capabilities
+                .iter()
+                .any(|cap| cap == "execution-policy")
+            {
+                return Ok(
+                    json!({"outcome":"rejected","reason":"policy administration unavailable"}),
+                );
+            }
+            return e.administer_policy(action);
+        }
         Compose { project, action } if hub::policy().is_some() => {
             return e.oci_compose(hello, project, action)
         }
