@@ -136,6 +136,18 @@ fn completed(m: &Member, members: &[Member]) -> bool {
         })
 }
 
+fn transition_conflict(phase: &str, op: &str) -> Option<&'static str> {
+    match phase {
+        "recovery" => Some("boot changed, operator review required"),
+        // A supervisor can stop a member before the owner's ExecStop requests down.
+        // Both phases drain the same generation. Record down through the usual
+        // revision check and transaction, then wait for cleanup before reporting ok.
+        "aborting" if op == "down" => None,
+        "updating" | "pausing" | "stopping" | "aborting" => Some("project operation in progress"),
+        _ => None,
+    }
+}
+
 fn snapshot_budget(available: u64, copies: usize) -> bool {
     copies <= 6 && available > (1 << 30) + copies as u64 * (384 << 20)
 }
@@ -425,7 +437,7 @@ impl Engine {
             ));
         }
         let epoch = project.as_object_mut().and_then(|p| p.remove("_policy"));
-        let mut model = match OciProject::parse(&project) {
+        let model = match OciProject::parse(&project) {
             Ok(m) => m,
             Err(e) => return Ok(reject(&e.to_string())),
         };
@@ -445,6 +457,17 @@ impl Engine {
         if model.stateful() && !hub::policy().is_some_and(|p| p.allow_stateful_compose) {
             return Ok(reject("stateful Compose requires operator permission"));
         }
+        self.admitted_compose(session, project, model, action)
+    }
+
+    fn admitted_compose(
+        &self,
+        session: &api::Session,
+        project: Value,
+        mut model: OciProject,
+        action: ComposeAction,
+    ) -> Result<Value> {
+        let reject = |reason: &str| json!({"outcome":"rejected","reason":reason});
         let revision = digest(serde_json::to_vec(&project)?);
         let name = &model.name;
         let group = self.group(Some(name))?;
@@ -550,14 +573,8 @@ impl Engine {
                     ));
                 }
             }
-            if g.phase == "recovery" {
-                return Ok(conflict("boot changed, operator review required"));
-            }
-            if matches!(
-                g.phase.as_str(),
-                "updating" | "pausing" | "stopping" | "aborting"
-            ) {
-                return Ok(conflict("project operation in progress"));
+            if let Some(reason) = transition_conflict(&g.phase, op) {
+                return Ok(conflict(reason));
             }
             if op == "apply"
                 || op == "restart"
@@ -937,6 +954,119 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn down_during_abort_survives_only_after_cleanup() -> Result<()> {
+        for finish in [false, true] {
+            let db = Connection::open_in_memory()?;
+            for schema in [SQL, PROJECT_SQL, SCHEMA] {
+                db.execute_batch(schema)?;
+            }
+            crate::ledger::observe(&db, true, "first")?;
+            let engine = Engine {
+                db,
+                network: Default::default(),
+                boot: "first".into(),
+            };
+            let id = "1".repeat(32);
+            let hash = "a".repeat(64);
+            let project = json!({
+                "name": "demo",
+                "networks": {"default": {"name": "demo_default", "ipam": {}}},
+                "services": {"web": {
+                    "image": format!("demo/web@sha256:{hash}"),
+                    "pull_policy": "never", "read_only": true, "networks": {"default": null}
+                }}
+            });
+            let rev = digest(serde_json::to_vec(&project)?);
+            engine.db.execute(
+                "INSERT INTO oci_projects VALUES(?, 'demo', ?, 'demo_default', 'running', 0)",
+                params![id, rev],
+            )?;
+            let mut intent: Intent = serde_json::from_value(json!({
+                "id":id,"instance":id,"workload":"web","boot":"first","profile":format!("oci@sha256:{hash}"),
+                "fixture":"","network":id,"config_digest":"","revision":format!("sha256:{hash}"),"schema":1
+            }))?;
+            intent.options.name = Some("web".into());
+            intent.config_digest = digest(intent.config());
+            let mut progress = Progress {
+                phase: "exited".into(),
+                result: Some(json!({"source":"main","kind":"exited","code":0})),
+                ..Default::default()
+            };
+            engine.db.execute(
+                "INSERT INTO attempts VALUES(?, 'web', ?, ?, 1)",
+                params![
+                    id,
+                    serde_json::to_string(&intent)?,
+                    serde_json::to_string(&progress)?
+                ],
+            )?;
+            engine.db.execute(
+                "INSERT INTO oci_members VALUES(?, 0, 'web', ?, '{}', 0, 0, ?)",
+                params![id, project["services"]["web"]["image"].as_str(), id],
+            )?;
+            let phase = || -> Result<String> { Ok(engine.group(Some("demo"))?.unwrap().phase) };
+            engine.oci_tick()?;
+            assert_eq!(phase()?, "aborting");
+            let down = |value: Value| -> Result<Value> {
+                let model = OciProject::parse(&value)?;
+                engine.admitted_compose(
+                    &api::Session {
+                        version: [0, 2],
+                        engine: String::new(),
+                        boot: "first".into(),
+                        capabilities: vec![],
+                        scope: String::new(),
+                        max_request: 0,
+                        max_reply: 0,
+                    },
+                    value,
+                    model,
+                    ComposeAction::Down {
+                        request: "shutdown".into(),
+                    },
+                )
+            };
+            let mut stale = project.clone();
+            stale["services"]["web"]["restart"] = json!("on-failure:1");
+            assert_eq!(down(stale)?["outcome"], "conflict");
+            assert_eq!(phase()?, "aborting");
+            let receipt = down(project.clone())?;
+            assert_eq!(receipt["outcome"], "pending");
+            assert_eq!(receipt["generation"], id);
+            assert_eq!(down(project.clone())?, receipt);
+            assert_eq!(phase()?, "stopping");
+            engine.oci_tick()?;
+            assert_eq!(down(project.clone())?, receipt);
+            // Stand in for the host's collection evidence only on the complete path.
+            if finish {
+                assert!(engine.load(&id)?.unwrap().1.remove);
+                progress.remove = true;
+                progress.clean = true;
+                engine.save(&intent, &progress)?;
+                engine.oci_tick()?;
+            }
+            crate::ledger::observe(&engine.db, false, "second")?;
+            assert_eq!(phase()?, if finish { "down" } else { "recovery" });
+            assert_eq!(
+                down(project)?["outcome"],
+                if finish { "ok" } else { "failed" }
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_down_can_take_over_an_automatic_abort() {
+        assert_eq!(transition_conflict("aborting", "down"), None);
+        for op in ["up", "apply", "stop", "restart"] {
+            assert!(transition_conflict("aborting", op).is_some());
+        }
+        for phase in ["updating", "pausing", "stopping", "recovery"] {
+            assert!(transition_conflict(phase, "down").is_some());
+        }
+    }
+
     #[test]
     fn reserve_headroom_for_every_writable_root() {
         assert!(!snapshot_budget(0, 0));
