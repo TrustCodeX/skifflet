@@ -80,6 +80,7 @@ would change the decision. The first record establishes the process.
 | [0072](0072-flexible-offline-execution.md) | How can an operator delegate arbitrary offline commands across verified local images within configurable resource ceilings? [Trial](../../validation/v0340/README.md) | Proposed |
 | [0073](0073-policy-controlled-hub-import.md) | How can the Docker CLI import public Hub images without expanding the authority of flexible offline jobs? [Trial](../../validation/v0350/README.md) | Proposed |
 | [0074](0074-automatic-pull-on-miss.md) | How can Docker run fetch a missing, pre-reviewed image while keeping execution and download grants independent? [Trial](../../validation/v0360/README.md) | Proposed |
+| [0075](0075-trusted-repository-tags.md) | How can an operator trust a repository to update tags without changing existing containers? | Proposed |
 
 ## Linux Compose review sequence
 
