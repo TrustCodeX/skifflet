@@ -85,6 +85,7 @@ would change the decision. The first record establishes the process.
 | [0077](0077-persistent-http-pilot.md) | How should a sustained synthetic HTTP pilot be isolated and measured on a shared Linux host? | Proposed |
 | [0078](0078-private-pulse-failover.md) | How can one private client endpoint survive loss of either synthetic application path? | Proposed |
 | [0079](0079-native-compose-catalog.md) | How can the Rust engine discover arbitrary admitted Compose services and their live bindings? | Proposed |
+| [0080](0080-native-catalog-rollout.md) | How can a private route adopt native discovery one replica at a time? | Proposed |
 
 ## Linux Compose review sequence
 
