@@ -1,0 +1,39 @@
+[Unit]
+Description=Private synthetic HTTP trial
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+# Install exactly one of the reviewed drop-ins to select ExecStart.
+DynamicUser=yes
+User=pulse-ha
+LoadCredential=identity.key:/etc/pulse-ha/identity.key
+LoadCredential=identity.crt:/etc/pulse-ha/identity.crt
+LoadCredential=peers.crt:/etc/pulse-ha/peers.crt
+LoadCredential=hosts.json:/etc/pulse-ha/hosts.json
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+# Add only the authorized peer addresses in the local drop-in.
+CapabilityBoundingSet=
+UMask=0077
+LimitCORE=0
+LimitNOFILE=128
+TasksMax=8
+MemoryMax=64M
+CPUQuota=15%
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
