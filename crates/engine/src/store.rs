@@ -6,8 +6,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v0370/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v0370/blobs";
+const WORKER: &str = "/opt/skifflet-v0380/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v0380/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
     if let Some(e) = hub::by_key(name) {
@@ -40,6 +40,17 @@ pub fn resolve(reference: &str) -> Option<&'static str> {
             || tag(name).is_ok_and(|t| t == reference)
             || profile::revision(name).is_ok_and(|pin| reference == format!("{name}@{pin}"))
     })
+}
+
+pub fn retire(name: &str) -> Result<()> {
+    // Only this single controller publishes, admits and retires roots.
+    let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?;
+    let retired = store().join(format!(".retired-{}", id.trim()));
+    fs::rename(location(name)?, &retired)?;
+    fs::File::open(store())?.sync_all()?;
+    fs::remove_dir_all(retired)?;
+    fs::File::open(store())?.sync_all()?;
+    Ok(())
 }
 
 fn store() -> PathBuf {
@@ -601,14 +612,8 @@ impl Pulls {
         if cached(name)?.is_none() || (is_tag(name, reference) && bound_tag(name)?.is_none()) {
             return Ok(json!({"outcome":"rejected","reason":"image not found"}));
         }
-        // Only this single controller publishes, admits and retires roots.
-        let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?;
-        let retired = store().join(format!(".retired-{}", id.trim()));
-        fs::rename(location(name)?, &retired)?;
+        retire(name)?;
         self.jobs.remove(job_key);
-        fs::File::open(store())?.sync_all()?;
-        fs::remove_dir_all(retired)?;
-        fs::File::open(store())?.sync_all()?;
         Ok(json!({"outcome":"ok","image":name,"digest":digest,"removed":true}))
     }
 

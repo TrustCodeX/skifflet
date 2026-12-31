@@ -3,7 +3,7 @@ use super::*;
 use api::jobs::{Limits, RequestedLimits};
 use std::{io::Read, os::unix::fs::OpenOptionsExt};
 
-const DIRECTORY: &str = "/etc/skifflet-v0370";
+const DIRECTORY: &str = "/etc/skifflet-v0380";
 const LIMIT: u64 = api::MAX_POLICY as u64;
 
 #[derive(serde::Deserialize)]
@@ -15,6 +15,8 @@ pub(super) struct Policy {
     imports: Option<Vec<Binding>>,
     #[serde(default, deserialize_with = "repositories")]
     trusted_repositories: Option<Vec<String>>,
+    #[serde(default)]
+    pub(super) manage_images: bool,
     #[serde(skip)]
     pub(super) fingerprint: String,
 }
@@ -152,6 +154,9 @@ impl Policy {
         rules.fingerprint = digest(bytes);
         ensure!(rules.imports.is_some() == (rules.version == 4));
         ensure!(rules.trusted_repositories.is_some() == (rules.version == 5));
+        ensure!(
+            !rules.manage_images || (rules.version == 5 && host.dynamic_tags && hub::local_only())
+        );
         if let Some(repos) = &rules.trusted_repositories {
             ensure!(repos.len() <= 8 && !host.require_digest);
             for (i, repo) in repos.iter().enumerate() {
@@ -182,6 +187,7 @@ impl Policy {
         ensure!(
             rules.rules.len() <= 32
                 && (rules.version == 1
+                    || rules.manage_images
                     || (matches!(rules.version, 2..=5) && !rules.rules.is_empty()))
         );
         for rule in &rules.rules {
@@ -270,7 +276,7 @@ pub(super) fn read(host: &hub::Policy) -> Result<Policy> {
 
 fn directory() -> Result<&'static Path> {
     let dir = Path::new(if importing() {
-        "/run/skifflet-v0370"
+        "/run/skifflet-v0380"
     } else {
         DIRECTORY
     });
@@ -338,6 +344,15 @@ fn candidate(bytes: &[u8], host: &hub::Policy) -> Result<Policy> {
             }
         }
     }
+    if hub::local_only() {
+        ensure!(
+            policy
+                .trusted_repositories
+                .as_ref()
+                .is_some_and(Vec::is_empty),
+            "offline inventory cannot acquire images"
+        );
+    }
     for (n, rule) in policy.rules.iter().enumerate() {
         let available = match rule {
             Rule::Import(_) => true,
@@ -345,11 +360,12 @@ fn candidate(bytes: &[u8], host: &hub::Policy) -> Result<Policy> {
                 profile::revision(&image.key).is_ok_and(|rev| rev == r.digest)
             }),
             Rule::Flexible(r) => {
-                policy
-                    .trusted_repositories
-                    .iter()
-                    .flatten()
-                    .any(|repo| r.repository == "*" || r.repository == *repo)
+                (hub::local_only() && policy.manage_images)
+                    || policy
+                        .trusted_repositories
+                        .iter()
+                        .flatten()
+                        .any(|repo| r.repository == "*" || r.repository == *repo)
                     || policy
                         .imports
                         .iter()
