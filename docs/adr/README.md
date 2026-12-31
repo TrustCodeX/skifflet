@@ -81,7 +81,7 @@ would change the decision. The first record establishes the process.
 | [0073](0073-policy-controlled-hub-import.md) | How can the Docker CLI import public Hub images without expanding the authority of flexible offline jobs? [Trial](../../validation/v0350/README.md) | Proposed |
 | [0074](0074-automatic-pull-on-miss.md) | How can Docker run fetch a missing, pre-reviewed image while keeping execution and download grants independent? [Trial](../../validation/v0360/README.md) | Proposed |
 | [0075](0075-trusted-repository-tags.md) | How can an operator trust a repository to update tags without changing existing containers? [Trial](../../validation/v0370/README.md) | Proposed |
-| [0076](0076-offline-image-management.md) | How can the original Docker CLI inspect, tag and retire local images without breaking existing containers? | Proposed |
+| [0076](0076-offline-image-management.md) | How can the original Docker CLI inspect, tag and retire local images without breaking existing containers? [Trial](../../validation/v0380/README.md) | Proposed |
 
 ## Linux Compose review sequence
 

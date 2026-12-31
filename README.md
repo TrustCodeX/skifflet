@@ -5,6 +5,26 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Manage local images with the original Docker CLI
+
+**Linux 0.38.0-dev.1** · [Offline operator guide](packaging/v0380/README.md) · [Image lifecycle trial](validation/v0380/README.md)
+
+List and inspect the dedicated local inventory without granting execution
+or deletion rights. In the prepared test account, use a separate shell.
+
+```sh
+export DOCKER_CONFIG="$HOME/.docker-skifflet-v0380" DOCKER_CONTEXT=skifflet-v0380
+docker images -a
+docker image inspect alpine:3.22
+```
+
+With the operator's management grant, try `docker tag alpine:3.22 alpine:local`
+and `docker rmi alpine:local`. The original tag stays intact. Review the
+inventory before using `docker image prune`. Only untagged images with
+no container references qualify. Created and stopped containers also
+protect their images. The offline profile rejects downloads, tag replacement,
+cross-repository aliases, forced image deletion and broad pruning.
+
 ## Refresh a trusted Docker Hub tag
 
 **Linux 0.37.0-dev.1** · [Operator guide](packaging/v0370/README.md) · [Docker CLI trial](validation/v0370/README.md)
