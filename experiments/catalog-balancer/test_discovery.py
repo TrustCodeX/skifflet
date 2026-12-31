@@ -7,28 +7,33 @@ from unittest.mock import patch
 
 import membership as m
 import pulse_ha as edge
-from publisher import project
+import publisher
+from publisher import digest, project
 
 IMAGE = "fixture/http@sha256:" + "d" * 64
 
 
-def snapshot(host="A", seq=1, health="healthy", instance=None):
+def native(host="A", health="healthy", instance=None):
     token = instance or host.lower()
     item = {
         "service": "web",
         "phase": "running",
-        "instance": token * 32,
+        "generation": "a" * 32,
+        "project": "demo",
+        "project_id": "a" * 64,
+        "service_id": digest('["' + "a" * 64 + '","web"]'),
+        "slot": 1,
+        "interface_ready": None,
         "live_instance": token * 32,
         "invocation": token * 31 + "1",
         "service_revision": "e" * 64,
-        "image": IMAGE,
+        "image_digest": IMAGE.split("@")[1],
         "health": health,
-        "published": "127.0.0.1:18080",
         "env": {"unused": "sentinel"},
         "bindings": [
             {
                 "kind": "loopback",
-                "id": "f" * 64,
+                "id": digest(token * 31 + "1-tcp-18080"),
                 "address": "127.0.0.1",
                 "port": 18080,
                 "target": 8080,
@@ -37,14 +42,60 @@ def snapshot(host="A", seq=1, health="healthy", instance=None):
         ],
     }
     config = {"project": "demo", "host": host, "image": IMAGE}
+    ms = time.time_ns() // 1_000_000
     raw = {
         "outcome": "ok",
         "version": [0, 2],
-        "project": "demo",
-        "phase": "running",
+        "schema": "skifflet.catalog.compose/v1",
+        "coverage": "authorized-projects",
+        "observed_ms": ms,
+        "expires_ms": ms + 15000,
         "items": [item],
     }
+    return raw, config
+
+
+def snapshot(host="A", seq=1, health="healthy", instance=None):
+    raw, config = native(host, health, instance)
     return project(raw, config, 1, seq, time.time_ns())
+
+
+class Native(unittest.TestCase):
+    def test_original_age_and_service_selection(self):
+        raw, config = native()
+        raw["items"].insert(0, {"project": "demo", "service": "worker"})
+        start = raw["observed_ms"] * 1_000_000
+        result = project(raw, config, 1, 1, start + m.TTL - 1)
+        self.assertEqual(result["observed"], start)
+        for now in (start - 1, start + m.TTL):
+            with self.assertRaises(ValueError):
+                project(raw, config, 1, 1, now)
+
+    def test_invalid_scope_and_evidence(self):
+        raw, config = native()
+        item = raw["items"][0]
+        for change in (
+            {"schema": "other"}, {"coverage": "partial"}, {"expires_ms": 0},
+            {"items": []}, {"items": [item, item]},
+            {"items": [item | {"project": "another"}]},
+            {"items": [item | {"service_id": "f" * 64}]},
+            {"items": [item | {"image_digest": "wrong"}]},
+            {"items": [item | {"slot": True}]},
+            {"items": [item | {"live_instance": None}]},
+            {"items": [item | {"invocation": "c" * 32}]},
+            {"items": [item | {"bindings": []}]},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                project(raw | change, config, 1, 1, time.time_ns())
+
+    def test_only_native_query(self):
+        _, config = native()
+        with patch.object(publisher.subprocess, "check_output", return_value=b"{}") as run:
+            with self.assertRaises(KeyError):
+                publisher.publish(config, 1, 1)
+        self.assertEqual(run.call_args.args[0], [
+            publisher.CLI, "catalog", "--project", "demo", "--json"
+        ])
 
 
 class Reports(unittest.TestCase):

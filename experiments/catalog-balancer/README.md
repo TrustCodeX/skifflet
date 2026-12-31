@@ -1,19 +1,20 @@
 # Private HTTP discovery from the Skifflet Service Catalog
 
-This bounded Python 3.11+ experiment connects the Linux preview's Compose
-status to the [stage 10 receiver](../stage10/receiver.py) and its
+This bounded Python 3.11+ experiment connects the Linux preview's native
+Compose catalog to the [stage 10 receiver](../stage10/receiver.py) and its
 [stage 7 inventory](../stage7/reports.py). It implements a single synthetic
 HTTP interface. The engine does not depend on the collector or the edge.
 
 ## Flow
 
 1. A network-isolated [publisher](publisher.py) runs a fixed local
-   `skifflet compose -f FILE ps --json` every four seconds. It requires a
-   single running web slot, the approved digest, a live instance matching
-   the reported instance and a confirmed loopback TCP binding to port 8080.
+   `skifflet catalog --project NAME --json` every four seconds. It selects
+   the running web slot by project and service identity, pinned digest,
+   live instance and invocation-bound loopback TCP publication to port 8080.
+   It preserves the engine timestamp and rejects expired evidence.
    It atomically replaces a small file in a root-owned runtime directory.
    The publisher needs the local administrative socket. Its code only
-   issues the status operation. The socket itself has no read-only ACL.
+   issues the catalog operation. The socket itself has no read-only ACL.
 2. An unprivileged relay has a read-only mount of the export directory.
    It accepts only the designated edge peer over mutual TLS. The relay
    revalidates an allowlist of fields before serving a snapshot. The
@@ -94,9 +95,10 @@ or server usage. Do not use a shared general-purpose trust store. Limit
 the private listener on TCP 18443 to the edge. Configure IPAddressAllow
 for each relay's edge peer or the edge's authorized relay addresses only.
 
-On application hosts install publisher.py alongside membership.py. Configure
+On application hosts use a controller and CLI supporting [ADR 0079](../../docs/adr/0079-native-compose-catalog.md).
+Install publisher.py alongside membership.py. Configure
 `/etc/pulse-catalog/source.json` with host (A or B), project (the exact
-Compose name), compose (absolute path) and image (the same approved digest
+Compose name) and image (the same approved digest
 reference). Keep all configuration and unit definitions root-owned. Install
 [pulse-catalog.service](pulse-catalog.service) and start it first. Verify
 the projected instance and binding locally. The unit depends on the preview
@@ -132,9 +134,9 @@ previous routing service. Verify it before reverting one relay at a time.
 Disable the publishers only after all relays have reverted. Preserve the
 original projects, engine units, policies, identities and ledgers.
 
-## Observed results
+## Original Compose status trial
 
-Two Linux amd64 hosts ran the same synthetic HTTP image by digest with
+Before switching to the native query, two Linux amd64 hosts ran the same synthetic HTTP image by digest with
 different local revisions. A third host authenticated both relays. From an
 empty inventory the edge learned two live instances and admitted both
 after two HTTP probes. Each collection interruption lasted 28 seconds.
