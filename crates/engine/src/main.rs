@@ -38,6 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const POLICY_CAPABILITY: &str = "policy";
 const BIN: &str = "/opt/skifflet-v0330/skifflet-engine";
 const BASE: &str = "/var/lib/skifflet-v0330";
 const CONTROLLER: &str = "/system.slice/skifflet-v0330.service";
@@ -154,7 +155,7 @@ fn session() -> Result<api::Session> {
         if p.job_resources() && lan::offline() {
             session.capabilities.push("volumeremove".into());
             if env::var_os("SKIFFLET_JOB_IMAGE").is_some() {
-                session.capabilities.push("execution-policy".into());
+                session.capabilities.push(POLICY_CAPABILITY.into());
             }
         }
         if p.allow_private_network && lan::offline() {
@@ -224,7 +225,7 @@ fn dispatch(
             if !hello
                 .capabilities
                 .iter()
-                .any(|cap| cap == "execution-policy")
+                .any(|cap| cap == POLICY_CAPABILITY)
             {
                 return Ok(
                     json!({"outcome":"rejected","reason":"policy administration unavailable"}),
@@ -507,4 +508,16 @@ fn main() -> Result<()> {
         spec.options.controls(),
     )
     .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    #[test]
+    fn advertised_name_matches_the_wire_operation() {
+        let op = Operation::Policy {
+            action: api::PolicyAction::Show {},
+        };
+        assert_eq!(serde_json::to_value(op).unwrap()["op"], POLICY_CAPABILITY);
+    }
 }
