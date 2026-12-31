@@ -86,3 +86,10 @@ within one CPU, 64 MiB and 32 tasks each, UID and GID 65532, read-only
 roots and no mounts or published ports. No reboot or release. Verify
 the original default context and its policy, remove test jobs and
 revoke both trial grants.
+
+## Evidence
+
+The [Linux trial](../../validation/v0350/README.md) exercised the original
+Docker client with a fresh store and two independent policy phases.
+The [guide](../../packaging/v0350/README.md) describes operator actions
+and the explicit network boundary.

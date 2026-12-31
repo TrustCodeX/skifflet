@@ -5,6 +5,32 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Pull public images and run approved commands
+
+**Linux 0.35.0-dev.1** · [Installation and phase transitions](packaging/v0350/README.md) · [Docker Hub trial](validation/v0350/README.md)
+
+The original Docker CLI can now populate a fresh store from public Hub
+repositories. A separate operator grant controls which images can run.
+Both phases use the same private context. In the prepared guest, with
+the import policy active and the temporary network window open, try
+
+```sh
+export DOCKER_CONFIG="$HOME/.docker-skifflet-v0350" DOCKER_CONTEXT=skifflet-v0350
+docker pull alpine:3.22
+docker pull busybox@sha256:47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a
+```
+
+After the operator closes the window, reviews the digests, switches to
+offline mode and grants execution, the client can run local commands.
+
+```sh
+docker run --name calc --memory 32m --cpus 0.25 --pids-limit 12 alpine:3.22 sh -c 'echo $((17*19))'
+docker rm calc
+```
+
+A missing image stays unavailable during execution. Only public
+Linux amd64 images within the importer and runtime limits qualify.
+
 ## Run your own commands within an offline policy
 
 **Linux 0.34.0-dev.1** · [Installation and rules](packaging/v0340/README.md) · [Docker CLI trial](validation/v0340/README.md)
@@ -233,6 +259,7 @@ has a separate, fixed workload profile.
 
 | Linux preview | Context | Verified operations |
 | --- | --- | --- |
+| [0.35](validation/v0350/README.md) | `skifflet-v0350` | Import reviewed Hub images and execute commands under separate grants |
 | [0.34](validation/v0340/README.md) | `skifflet-v0340` | Run arbitrary local commands and verify applied CPU, memory and task ceilings |
 | [0.33](validation/v0330/README.md) | `skifflet` | Run Docker directly and administer policy with the native CLI |
 | [0.32](validation/v0320/README.md) | `skifflet` | Use an installed adapter and persist exact execution rules across boots |
