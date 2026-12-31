@@ -10,8 +10,10 @@ mod lan;
 #[path = "../../../experiments/stage1/src/main.rs"]
 mod launcher;
 mod ledger;
+mod manager;
 mod mounts;
 mod network;
+mod notifications;
 mod oci;
 mod profile;
 #[cfg(not(feature = "network"))]
@@ -433,6 +435,7 @@ fn serve() -> Result<()> {
     let logs = reader.as_ref().map(|_| engine.log_listener()).transpose()?;
     let socket = UnixListener::bind(api::SOCKET)?;
     socket.set_nonblocking(true)?;
+    let mut notices = notifications::Subscription::default();
     loop {
         pulls.tick();
         let changes = engine.db.total_changes();
@@ -464,6 +467,7 @@ fn serve() -> Result<()> {
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                 engine.wait_for_work(
                     &socket,
+                    &mut notices,
                     quiet && reader.is_none() && jobs.is_none() && control.is_none(),
                 );
             }

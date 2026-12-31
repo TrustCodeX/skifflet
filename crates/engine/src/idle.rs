@@ -3,7 +3,9 @@
 use super::*;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
-const AUDIT_MS: i32 = 250;
+use crate::notifications::{self, Subscription};
+const FALLBACK_MS: i32 = 250;
+const AUDIT: Duration = Duration::from_secs(3);
 const FAST: Duration = Duration::from_millis(15);
 
 fn watch(pid: i32) -> Result<OwnedFd> {
@@ -17,9 +19,43 @@ fn watch(pid: i32) -> Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd as i32) })
 }
 
-fn wait(socket: &UnixListener, children: &[OwnedFd], timeout: i32) -> std::io::Result<bool> {
+fn wait(socket: &UnixListener, children: &[OwnedFd], notices: &mut Subscription) -> Result<bool> {
+    let Some((peer, fresh)) = notices.channel()? else {
+        return Ok(poll(socket, children, None, FALLBACK_MS)?.unwrap_or(false));
+    };
+    if fresh {
+        return Ok(true);
+    }
+    let deadline = Instant::now() + AUDIT;
+    loop {
+        if notifications::changed(peer)? {
+            return Ok(true);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(true);
+        }
+        if let Some(ready) = poll(
+            socket,
+            children,
+            Some(peer.watch().fd),
+            remaining.as_millis() as i32,
+        )? {
+            return Ok(ready);
+        }
+    }
+}
+
+// None means only the manager socket woke up. Drain and filter its signals.
+fn poll(
+    socket: &UnixListener,
+    children: &[OwnedFd],
+    bus: Option<i32>,
+    timeout: i32,
+) -> std::io::Result<Option<bool>> {
     let mut fds: Vec<_> = std::iter::once(socket.as_raw_fd())
         .chain(children.iter().map(AsRawFd::as_raw_fd))
+        .chain(bus)
         .map(|fd| libc::pollfd {
             fd,
             events: libc::POLLIN,
@@ -33,7 +69,16 @@ fn wait(socket: &UnixListener, children: &[OwnedFd], timeout: i32) -> std::io::R
     }
     // A zombie can remain readable until the manager publishes its result.
     // Keep the normal retry floor on that path to avoid spinning.
-    Ok(n == 0 || fds[0].revents & libc::POLLIN != 0)
+    if n == 0 || fds[0].revents & libc::POLLIN != 0 {
+        return Ok(Some(true));
+    }
+    if fds[..1 + children.len()].iter().any(|fd| fd.revents != 0) {
+        return Ok(Some(false));
+    }
+    if fds.last().unwrap().revents & libc::POLLIN == 0 {
+        return Err(std::io::ErrorKind::BrokenPipe.into());
+    }
+    Ok(None)
 }
 
 impl Engine {
@@ -60,11 +105,21 @@ impl Engine {
         Ok(children)
     }
 
-    pub(crate) fn wait_for_work(&self, socket: &UnixListener, idle: bool) {
+    pub(crate) fn wait_for_work(
+        &self,
+        socket: &UnixListener,
+        notices: &mut Subscription,
+        idle: bool,
+    ) {
         if idle && hub::policy().is_some() {
             if let Ok(children) = self.steady_members() {
-                if wait(socket, &children, AUDIT_MS).unwrap_or(false) {
-                    return;
+                match wait(socket, &children, notices) {
+                    Ok(true) => return,
+                    Ok(false) => {}
+                    Err(err) => {
+                        eprintln!("manager signals unavailable: {err:#}");
+                        notices.failed();
+                    }
                 }
             }
         }
@@ -117,15 +172,15 @@ mod tests {
             format!("skifflet-idle-{}", std::process::id()).as_bytes(),
         )?;
         let socket = UnixListener::bind_addr(&addr)?;
-        assert!(wait(&socket, &[], 1)?);
+        assert!(poll(&socket, &[], None, 1)?.unwrap());
         let mut child = Command::new("/bin/true").spawn()?;
         let fd = watch(child.id() as i32);
         child.wait()?;
-        assert!(!wait(&socket, &[fd?], 1000)?);
+        assert!(!poll(&socket, &[fd?], None, 1000)?.unwrap());
         assert!(watch(0).is_err());
         let _client = UnixStream::connect_addr(&addr)?;
         let before = Instant::now();
-        assert!(wait(&socket, &[], 2000)?);
+        assert!(poll(&socket, &[], None, 2000)?.unwrap());
         assert!(before.elapsed() < Duration::from_secs(1));
         Ok(())
     }
