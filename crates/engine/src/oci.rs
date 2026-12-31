@@ -3,7 +3,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::OnceLock};
 
-const POLICY: &str = "/opt/skifflet-v0340/oci.json";
+const POLICY: &str = "/opt/skifflet-v0350/oci.json";
 type Admissions = BTreeMap<String, Admission>;
 static IMAGES: OnceLock<Admissions> = OnceLock::new();
 

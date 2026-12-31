@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SOCKET: &str = "/run/skifflet-v0340-docker/api.sock";
+const SOCKET: &str = "/run/skifflet-v0350-docker/api.sock";
 const VERSION: &str = "1.56";
 
 fn snapshot() -> Result<Snapshot> {
@@ -223,8 +223,8 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (uid, socket) = match args.as_slice() {
         [] => (UID, SOCKET),
-        [flag] if flag == "--control" => (api::control::UID, "/run/skifflet-v0340-writer/api.sock"),
-        [flag] if flag == "--jobs" => (api::jobs::UID, "/run/skifflet-v0340-standalone/api.sock"),
+        [flag] if flag == "--control" => (api::control::UID, "/run/skifflet-v0350-writer/api.sock"),
+        [flag] if flag == "--jobs" => (api::jobs::UID, "/run/skifflet-v0350-standalone/api.sock"),
         _ => anyhow::bail!("expected no arguments, --jobs or --control"),
     };
     ensure!(unsafe { libc::geteuid() } == uid);

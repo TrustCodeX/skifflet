@@ -5,8 +5,8 @@ use std::os::unix::fs::{lchown, PermissionsExt};
 use std::process::{Child, Command, Stdio};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v0340/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v0340/blobs";
+const WORKER: &str = "/opt/skifflet-v0350/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v0350/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
     if let Some(e) = hub::by_key(name) {
@@ -438,6 +438,7 @@ impl Pulls {
             };
             job.child = None;
             job.failed = !status.success()
+                || (crate::importing() && !engine::Engine::permitted_import(name))
                 || commit(job, name)
                     .inspect_err(|err| eprintln!("image publication failed: {err:#}"))
                     .is_err();
