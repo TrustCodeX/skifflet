@@ -1,0 +1,11 @@
+{
+  "listen": "127.0.0.1:18082",
+  "route": "/pulse",
+  "service": "pulse",
+  "interface": "http",
+  "image": "fixture/http@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "peers": [
+    {"host":"A","address":"127.0.0.1:18443","name":"a.example.invalid"},
+    {"host":"B","address":"127.0.0.1:18444","name":"b.example.invalid"}
+  ]
+}
