@@ -3,7 +3,7 @@ use super::*;
 use api::jobs::{Limits, RequestedLimits};
 use std::{io::Read, os::unix::fs::OpenOptionsExt};
 
-const DIRECTORY: &str = "/etc/skifflet-v0360";
+const DIRECTORY: &str = "/etc/skifflet-v0370";
 const LIMIT: u64 = api::MAX_POLICY as u64;
 
 #[derive(serde::Deserialize)]
@@ -13,6 +13,8 @@ pub(super) struct Policy {
     rules: Vec<Rule>,
     #[serde(default, deserialize_with = "pins")]
     imports: Option<Vec<Binding>>,
+    #[serde(default, deserialize_with = "repositories")]
+    trusted_repositories: Option<Vec<String>>,
     #[serde(skip)]
     pub(super) fingerprint: String,
 }
@@ -22,6 +24,12 @@ pub(super) struct Policy {
 struct Binding {
     image: String,
     digest: String,
+}
+
+fn repositories<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Vec<String>>, D::Error> {
+    <Vec<String> as serde::Deserialize>::deserialize(d).map(Some)
 }
 
 fn pins<'de, D: serde::Deserializer<'de>>(
@@ -143,6 +151,14 @@ impl Policy {
         let mut rules: Self = serde_json::from_slice(bytes)?;
         rules.fingerprint = digest(bytes);
         ensure!(rules.imports.is_some() == (rules.version == 4));
+        ensure!(rules.trusted_repositories.is_some() == (rules.version == 5));
+        if let Some(repos) = &rules.trusted_repositories {
+            ensure!(repos.len() <= 8 && !host.require_digest);
+            for (i, repo) in repos.iter().enumerate() {
+                ensure!(repo != "*" && !repos[..i].contains(repo));
+                check_repository(repo, host)?;
+            }
+        }
         if let Some(sources) = &rules.imports {
             ensure!(sources.len() <= 8);
             for (idx, b) in sources.iter().enumerate() {
@@ -166,7 +182,7 @@ impl Policy {
         ensure!(
             rules.rules.len() <= 32
                 && (rules.version == 1
-                    || (matches!(rules.version, 2..=4) && !rules.rules.is_empty()))
+                    || (matches!(rules.version, 2..=5) && !rules.rules.is_empty()))
         );
         for rule in &rules.rules {
             match (rules.version, rule) {
@@ -179,12 +195,24 @@ impl Policy {
                     ensure!(Scope::Public.permits(host, &r.argv));
                     resource_options(host, &r.resources, false, "000000000000")?;
                 }
-                (2 | 4, Rule::Flexible(r)) => r.check(host)?,
+                (2 | 4 | 5, Rule::Flexible(r)) => r.check(host)?,
                 (3, Rule::Import(r)) => r.check(host)?,
                 _ => anyhow::bail!("rule incompatible with policy version"),
             }
         }
         Ok(rules)
+    }
+
+    pub(super) fn approval(&self, source: &str) -> Option<store::Approval> {
+        if let Some(pin) = self.expected(source) {
+            return Some(store::Approval::Pinned(pin.into()));
+        }
+        let (repo, _) = source.split_once(':')?;
+        self.trusted_repositories
+            .as_ref()?
+            .iter()
+            .any(|r| r == repo)
+            .then_some(store::Approval::Repository)
     }
 
     pub(super) fn expected(&self, source: &str) -> Option<&str> {
@@ -242,7 +270,7 @@ pub(super) fn read(host: &hub::Policy) -> Result<Policy> {
 
 fn directory() -> Result<&'static Path> {
     let dir = Path::new(if importing() {
-        "/run/skifflet-v0360"
+        "/run/skifflet-v0370"
     } else {
         DIRECTORY
     });
@@ -295,7 +323,9 @@ fn publish(dir: &Path, bytes: &[u8]) -> Result<()> {
 fn candidate(bytes: &[u8], host: &hub::Policy) -> Result<Policy> {
     let policy = Policy::parse(bytes, host)?;
     ensure!(
-        (policy.version == 3) == importing() && (policy.version == 4) == automatic(),
+        (policy.version == 3) == importing()
+            && matches!(policy.version, 4 | 5) == automatic()
+            && (policy.version == 5) == host.dynamic_tags,
         "wrong policy for this controller phase"
     );
     if let Some(sources) = &policy.imports {
@@ -316,10 +346,15 @@ fn candidate(bytes: &[u8], host: &hub::Policy) -> Result<Policy> {
             }),
             Rule::Flexible(r) => {
                 policy
-                    .imports
+                    .trusted_repositories
                     .iter()
                     .flatten()
-                    .any(|b| r.selects(&b.image, &b.digest))
+                    .any(|repo| r.repository == "*" || r.repository == *repo)
+                    || policy
+                        .imports
+                        .iter()
+                        .flatten()
+                        .any(|b| r.selects(&b.image, &b.digest))
                     || hub::entries().any(|image| {
                         host.canonical(&image.source)
                             .is_ok_and(|name| name == image.source)
@@ -680,6 +715,44 @@ mod tests {
         assert!(imports(json!([]), &h).is_err());
         assert!(parse_flex(json!([good])).is_err());
         assert!(imports(json!(vec![good; 33]), &h).is_err());
+    }
+
+    #[test]
+    fn trust_is_exact_and_separate_from_execution() -> Result<()> {
+        let h = host();
+        let j = job();
+        let parse = |repos: Value| {
+            Policy::parse(
+                &serde_json::to_vec(
+                    &json!({"version":5,"trusted_repositories":repos,"rules":[flexible()]}),
+                )?,
+                &h,
+            )
+        };
+        let grant = parse(json!(["library/alpine"]))?;
+        assert!(matches!(
+            grant.approval(&j.image),
+            Some(store::Approval::Repository)
+        ));
+        for source in [
+            "library/alpine2:latest",
+            "library/busybox:latest",
+            &format!("library/alpine@{}", j.revision),
+        ] {
+            assert!(grant.approval(source).is_none());
+        }
+        assert!(parse(json!([]))?.approval(&j.image).is_none());
+        for repos in [
+            Value::Null,
+            json!(["*"]),
+            json!(["alpine"]),
+            json!(["library/alpine:3.22"]),
+            json!(["library/busybox"]),
+            json!(["library/alpine", "library/alpine"]),
+        ] {
+            assert!(parse(repos).is_err());
+        }
+        Ok(())
     }
 
     #[test]

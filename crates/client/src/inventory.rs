@@ -1,10 +1,10 @@
 //! One reader, one operator-selected project, no request payload.
 use serde::{Deserialize, Serialize};
 
-pub const SOCKET: &str = "/run/skifflet-v0360-reader/inventory.sock";
+pub const SOCKET: &str = "/run/skifflet-v0370-reader/inventory.sock";
 pub const UID: u32 = 65526;
 pub const MAX: usize = 65536;
-pub const LOGS: &str = "/run/skifflet-v0360-reader/logs.sock";
+pub const LOGS: &str = "/run/skifflet-v0370-reader/logs.sock";
 
 #[derive(Serialize, Deserialize, Debug, Default)]
 #[serde(deny_unknown_fields)]

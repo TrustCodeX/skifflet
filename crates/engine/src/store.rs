@@ -6,8 +6,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v0360/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v0360/blobs";
+const WORKER: &str = "/opt/skifflet-v0370/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v0370/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
     if let Some(e) = hub::by_key(name) {
@@ -122,6 +122,12 @@ fn has_index(path: &Path, name: &str) -> Result<bool> {
 }
 
 pub fn bound_tag(name: &str) -> Result<Option<String>> {
+    if hub::dynamic() && hub::by_key(name).is_some() {
+        ensure!(has_index(&location(name)?, name)?);
+        return Ok(hub::tags()?
+            .into_iter()
+            .find_map(|(tag, key)| (key == name).then_some(tag)));
+    }
     Ok(if has_index(&location(name)?, name)? {
         Some(tag(name)?)
     } else {
@@ -351,7 +357,7 @@ fn commit(job: &Job, name: &str) -> Result<()> {
     };
     seal(stage, 0, &mut budget)?;
     if hub::policy().is_some() {
-        return publish_public(stage, name, job.refresh, job.expected.as_deref());
+        return publish_public(stage, name, job.refresh, job.expected.as_ref());
     }
     let dest = location(name)?;
     ensure!(has_index(stage, name)? == job.tagged);
@@ -370,20 +376,47 @@ fn commit(job: &Job, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn publish_public(stage: &Path, source: &str, refresh: bool, expected: Option<&str>) -> Result<()> {
+fn publish_public(
+    stage: &Path,
+    source: &str,
+    refresh: bool,
+    expected: Option<&Approval>,
+) -> Result<()> {
     private(stage)?;
     let entry = hub::read(stage)?;
     ensure!(entry.source == source);
     let a = &entry.admission;
-    ensure!(
-        expected.is_none_or(|pin| pin.strip_prefix("sha256:") == Some(a.manifest.as_str())),
-        "reviewed image digest changed"
-    );
+    if let Some(Approval::Pinned(pin)) = expected {
+        ensure!(
+            pin.strip_prefix("sha256:") == Some(a.manifest.as_str()),
+            "reviewed image digest changed"
+        );
+    }
+    let dynamic = matches!(expected, Some(Approval::Repository));
+    ensure!(dynamic == hub::dynamic());
     let manifest = content(stage, &a.manifest, a.size, true)?;
     let cfg = metadata(stage, &manifest)?;
     ensure!(cfg["os"] == "linux" && cfg["architecture"] == "amd64" && cfg["config"].is_object());
     profile::check_new_tree(&stage.join("rootfs"), &a.tree)?;
     let dest = store().join(format!("oci-{}", a.manifest));
+    if dynamic {
+        let key = entry.key.clone();
+        if let Some(old) = hub::by_key(&key) {
+            ensure!(
+                hub::same_repository(source, &old.source)
+                    && old.admission.size == a.size
+                    && cached(&key)?.as_ref() == Some(&a.tree),
+                "inconsistent revision"
+            );
+            fs::remove_dir_all(stage)?;
+        } else {
+            ensure!(!dest.try_exists()?);
+            hub::register(entry)?;
+            fs::rename(stage, dest)?;
+            fs::File::open(store())?.sync_all()?;
+        }
+        return hub::bind(source, key);
+    }
     if refresh {
         let existing = hub::by_source(source).context("missing local binding")?;
         ensure!(
@@ -400,8 +433,14 @@ fn publish_public(stage: &Path, source: &str, refresh: bool, expected: Option<&s
     Ok(())
 }
 
+#[derive(Clone, PartialEq)]
+pub enum Approval {
+    Pinned(String),
+    Repository,
+}
+
 struct Job {
-    expected: Option<String>,
+    expected: Option<Approval>,
     id: String,
     child: Option<Child>,
     stage: PathBuf,
@@ -421,7 +460,7 @@ pub struct Pulls {
 struct Miss {
     source: String,
     peer: u32,
-    digest: String,
+    approval: Approval,
     policy: String,
     until: Instant,
     ticket: Option<String>,
@@ -452,11 +491,11 @@ impl Pulls {
         self.miss = None;
     }
 
-    pub fn remember(&mut self, peer: u32, source: String, digest: String, policy: String) {
+    pub fn remember(&mut self, peer: u32, source: String, approval: Approval, policy: String) {
         self.miss = Some(Miss {
             source,
             peer,
-            digest,
+            approval,
             policy,
             until: Instant::now() + Duration::from_secs(10),
             ticket: None,
@@ -485,12 +524,12 @@ impl Pulls {
             }
             return Ok(result);
         }
-        if self.busy() || hub::by_source(source).is_some() {
+        if self.busy() || (!hub::dynamic() && hub::by_source(source).is_some()) {
             return Ok(json!({"outcome":"conflict"}));
         }
         let mut m = self.miss.take().context("missing admission")?;
         self.jobs.clear();
-        let result = self.spawn(source, false, true, None, Some(m.digest.clone()))?;
+        let result = self.spawn(source, false, true, None, Some(m.approval.clone()))?;
         if result["outcome"] == "pending" {
             m.ticket = Some(
                 result["pull"]
@@ -527,8 +566,8 @@ impl Pulls {
                 || (automatic()
                     && !self.miss.as_ref().is_some_and(|m| {
                         m.matches(m.peer, name, &m.policy, Some(&job.id))
-                            && job.expected.as_ref() == Some(&m.digest)
-                            && engine::Engine::current_approval(name, &m.policy, &m.digest)
+                            && job.expected.as_ref() == Some(&m.approval)
+                            && engine::Engine::current_approval(name, &m.policy, &m.approval)
                     }))
                 || commit(job, name)
                     .inspect_err(|err| eprintln!("image publication failed: {err:#}"))
@@ -541,6 +580,9 @@ impl Pulls {
     }
 
     pub fn remove(&mut self, reference: &str, engine: &engine::Engine) -> Result<Value> {
+        if hub::dynamic() {
+            return Ok(json!({"outcome":"rejected","reason":"tag retention is active"}));
+        }
         let Some(name) = resolve(reference) else {
             return Ok(json!({"outcome":"rejected","reason":"unreviewed reference"}));
         };
@@ -669,7 +711,7 @@ impl Pulls {
         present: bool,
         tagged: bool,
         digest: Option<String>,
-        expected: Option<String>,
+        expected: Option<Approval>,
     ) -> Result<Value> {
         ensure!(expected.is_some() == automatic());
         // Keep worker memory inside the fixed controller budget.
@@ -724,10 +766,15 @@ impl Pulls {
                     "pin"
                 },
             ]);
-        if let Some(pin) = &expected {
-            cmd.env("SKIFFLET_EXPECTED_MANIFEST", pin);
-        } else if lan::offline() {
-            cmd.args(["--offline", OFFLINE]);
+        match &expected {
+            Some(Approval::Pinned(pin)) => {
+                cmd.env("SKIFFLET_EXPECTED_MANIFEST", pin);
+            }
+            Some(Approval::Repository) => ensure!(hub::dynamic()),
+            None if lan::offline() => {
+                cmd.args(["--offline", OFFLINE]);
+            }
+            None => {}
         }
         if env::var_os("SKIFFLET_JOB_IMAGE").is_some() {
             cmd.env("SKIFFLET_READONLY_ALIASES", "1");
@@ -794,7 +841,7 @@ mod tests {
         pulls.remember(
             42,
             "library/alpine:3.22".into(),
-            "pin".into(),
+            Approval::Pinned("pin".into()),
             "grant".into(),
         );
         let m = pulls.miss.as_mut().unwrap();

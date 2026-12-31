@@ -11,8 +11,8 @@ use recovery::Lifecycle;
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::{cell::RefCell, collections::HashMap};
 
-const DRAIN: &str = "/run/skifflet-v0360/drain";
-const ENABLE: &str = "/run/skifflet-v0360/execution-enabled";
+const DRAIN: &str = "/run/skifflet-v0370/drain";
+const ENABLE: &str = "/run/skifflet-v0370/execution-enabled";
 const SQL: &str = "
 CREATE TABLE IF NOT EXISTS standalone(
  id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,revision TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,terminal TEXT NOT NULL,
@@ -121,12 +121,13 @@ enum Grant {
 }
 
 impl Engine {
-    pub(crate) fn current_approval(source: &str, policy: &str, pin: &str) -> bool {
+    pub(crate) fn current_approval(source: &str, policy: &str, grant: &store::Approval) -> bool {
         automatic()
             && hub::current()
             && hub::policy().is_some_and(|host| {
-                execution::read(host)
-                    .is_ok_and(|p| p.fingerprint == policy && p.expected(source) == Some(pin))
+                execution::read(host).is_ok_and(|p| {
+                    p.fingerprint == policy && p.approval(source).as_ref() == Some(grant)
+                })
             })
     }
 
@@ -253,7 +254,7 @@ fn job_volume(e: &Engine, name: &str, expected: Option<&str>) -> Result<volume::
 }
 
 fn intent(job: &Job) -> Result<Intent> {
-    let key = hub::by_source(&job.image)
+    let key = hub::for_job(&job.image, &job.revision)
         .context("missing image")?
         .key
         .as_str();
@@ -344,7 +345,7 @@ impl Engine {
                 "import requires an empty profile"
             );
             ensure!(
-                !Path::new("/etc/skifflet-v0360/execution.json").try_exists()?,
+                !Path::new("/etc/skifflet-v0370/execution.json").try_exists()?,
                 "revoke execution first"
             );
         }
@@ -682,6 +683,20 @@ impl Jobs {
                     let Some(Grant::Installed(p)) = &activation else {
                         return Ok(denied);
                     };
+                    // Direct pull and --pull=always are the same Docker request.
+                    if poll.is_none()
+                        && matches!(p.approval(&source), Some(store::Approval::Repository))
+                    {
+                        if pulls.busy() {
+                            return Ok(conflict);
+                        }
+                        pulls.remember(
+                            peer,
+                            source.clone(),
+                            store::Approval::Repository,
+                            p.fingerprint.clone(),
+                        );
+                    }
                     pulls.fetch_missing(peer, &source, &p.fingerprint, poll.as_deref())?
                 } else {
                     if (policy.job_resources() && !Engine::permitted_import(&source))
@@ -730,10 +745,12 @@ impl Jobs {
                 let revision = match (entry, &marker) {
                     (Some(e), _) => profile::revision(&e.key)?,
                     (None, Grant::Installed(p)) if automatic() && peer != 0 => {
-                        let Some(pin) = p.expected(&source) else {
-                            return Ok(denied);
-                        };
-                        pin.to_owned()
+                        match p.approval(&source) {
+                            Some(store::Approval::Pinned(pin)) => pin,
+                            // An unknown revision cannot satisfy a digest-specific rule.
+                            Some(store::Approval::Repository) => String::new(),
+                            None => return Ok(denied),
+                        }
                     }
                     _ => return Ok(json!({"status":404})),
                 };
@@ -786,7 +803,17 @@ impl Jobs {
                     let Grant::Installed(p) = marker else {
                         return Ok(denied);
                     };
-                    pulls.remember(peer, job.image, job.revision, p.fingerprint);
+                    if let Some(store::Approval::Pinned(pin)) = p.approval(&job.image) {
+                        if pulls.busy() {
+                            return Ok(conflict);
+                        }
+                        pulls.remember(
+                            peer,
+                            job.image,
+                            store::Approval::Pinned(pin),
+                            p.fingerprint,
+                        );
+                    }
                     return Ok(json!({"status":404}));
                 }
                 intent(&job)?;
