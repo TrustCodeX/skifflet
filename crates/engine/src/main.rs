@@ -6,14 +6,14 @@ mod engine;
 #[path = "../../../experiments/stage9/src/host.rs"]
 mod host;
 mod hub;
-mod manager;
-mod notifications;
 mod lan;
 #[path = "../../../experiments/stage1/src/main.rs"]
 mod launcher;
 mod ledger;
+mod manager;
 mod mounts;
 mod network;
+mod notifications;
 mod oci;
 mod profile;
 #[cfg(not(feature = "network"))]
