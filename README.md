@@ -5,6 +5,32 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Run your own commands within an offline policy
+
+**Linux 0.34.0-dev.1** · [Installation and rules](packaging/v0340/README.md) · [Docker CLI trial](validation/v0340/README.md)
+
+An operator can now grant command execution in a verified local image
+without enumerating each argument vector. Select a repository, pin a
+manifest or allow the whole host-approved local inventory. A flexible
+grant includes interpreters and shells. It keeps jobs offline with a
+read-only root, no mounts and no published ports.
+
+After the operator applies the [Alpine example](packaging/v0340/flexible.json),
+try this in the dedicated test account on the Linux guest.
+
+```sh
+(
+  export DOCKER_CONFIG="$HOME/.docker-skifflet-v0340" DOCKER_CONTEXT=skifflet-v0340
+  docker run --name calc --memory 32m --cpus 0.25 --pids-limit 12 alpine:3.22 sh -c 'echo $((1250+3499+751))'
+  docker inspect calc
+  docker rm calc
+)
+```
+
+The result is `5500`. The engine saves effective limits at creation and
+checks them against current policy on each start. This preview starts
+locked and uses a separate context. Exact grants remain available.
+
 ## Run approved applications directly from the terminal
 
 **Linux 0.33.0-dev.1** · [Install and manage policy](packaging/v0330/README.md) · [Sales API and report](validation/v0330/README.md)
@@ -207,6 +233,7 @@ has a separate, fixed workload profile.
 
 | Linux preview | Context | Verified operations |
 | --- | --- | --- |
+| [0.34](validation/v0340/README.md) | `skifflet-v0340` | Run arbitrary local commands and verify applied CPU, memory and task ceilings |
 | [0.33](validation/v0330/README.md) | `skifflet` | Run Docker directly and administer policy with the native CLI |
 | [0.32](validation/v0320/README.md) | `skifflet` | Use an installed adapter and persist exact execution rules across boots |
 | [0.31](validation/v0310/README.md) | `skifflet-jobs` | Recover HTTP after controller and application failures and an automatic systemd drain |
