@@ -2,6 +2,8 @@
 //! Never resume a held service without the original network generation.
 use super::*;
 use api::OciProject;
+#[path = "catalog.rs"]
+mod catalog;
 #[path = "changes.rs"]
 mod changes;
 #[path = "control.rs"]
@@ -357,6 +359,14 @@ impl Engine {
         ensure!((1..=6).contains(&members.len()));
         Ok(members)
     }
+    fn project_id(session: &api::Session, name: &str) -> Result<String> {
+        Ok(digest(serde_json::to_vec(&(
+            &session.engine,
+            &session.scope,
+            name,
+        ))?))
+    }
+
     fn oci_view(
         &self,
         session: &api::Session,
@@ -365,29 +375,42 @@ impl Engine {
         logs: bool,
         filter: Option<&str>,
     ) -> Result<Value> {
-        let project_id = digest(serde_json::to_vec(&(
-            &session.engine,
-            &session.scope,
-            name,
-        ))?);
+        let project_id = Self::project_id(session, name)?;
+        let items = if let Some(g) = group.filter(|g| g.phase != "down") {
+            self.status_items(&project_id, g, &self.members(g)?, logs, filter)?
+        } else {
+            Vec::new()
+        };
+        Ok(
+            json!({"outcome":"ok","project":name,"project_id":project_id,"phase":group.map_or("down",|g|&g.phase),
+            "changes":self.change_view(group)?,"generation":group.map(|g|&g.generation),"revision":group.map(|g|&g.revision),"items":items}),
+        )
+    }
+
+    fn status_items(
+        &self,
+        project_id: &str,
+        g: &Group,
+        members: &[Member],
+        logs: bool,
+        filter: Option<&str>,
+    ) -> Result<Vec<Value>> {
         let mut items = vec![];
-        if let Some(g) = group.filter(|g| g.phase != "down") {
-            let members = self.members(g)?;
-            for m in &members {
-                if filter.is_some_and(|label| label != m.name) || (m.progress.clean && logs) {
-                    continue;
-                }
-                let health = m.health(self);
-                let p = &m.progress;
-                let i = &m.intent;
-                let mut view = p.view(i);
-                self.network.inspect(i, &mut view);
-                let blocked = if p.phase == "held" {
-                    m.blockers(self, &members)
-                } else {
-                    vec![]
-                };
-                let mut row = json!({"service":m.name,"dependencies":m.dependencies,"blocked_by":blocked,
+        for m in members {
+            if filter.is_some_and(|label| label != m.name) || (m.progress.clean && logs) {
+                continue;
+            }
+            let health = m.health(self);
+            let p = &m.progress;
+            let i = &m.intent;
+            let mut view = p.view(i);
+            self.network.inspect(i, &mut view);
+            let blocked = if p.phase == "held" {
+                m.blockers(self, members)
+            } else {
+                vec![]
+            };
+            let mut row = json!({"service":m.name,"dependencies":m.dependencies,"blocked_by":blocked,
                     "service_id":digest(serde_json::to_vec(&(&project_id,&m.name))?),
                     "service_revision":self.service_revision(m)?,
                     "container":view["container"],
@@ -395,31 +418,27 @@ impl Engine {
                     "health":health,"restarts":m.restarts,"max_restarts":m.budget,"image":m.image,"phase":p.phase,"instance":view["instance"],
                     "storage":view["storage"],"invocation":i.id,"network":g.network,"address":view["network"]["address"],
                     "attachments":view["network"]["attachments"],"publications":view["network"]["publications"],"published":view["network"]["published"],"requested":i.options.publish,"exit":view["result"]["code"]});
-                if !logs {
-                    row["bindings"] = view["network"]["bindings"].clone();
-                }
-                if logs {
-                    let evidence = if p.events.contains_key("launcher") {
-                        host::logs(i, &p.manager()?)?
-                    } else {
-                        json!({"lines":[],"coverage":"missing"})
-                    };
-                    let mut lines = evidence["lines"].as_array().context("log array")?.clone();
-                    while serde_json::to_vec(&lines)?.len() > 7000 {
-                        lines.remove(0);
-                    }
-                    row["truncated"] =
-                        json!(Some(lines.len()) != evidence["lines"].as_array().map(Vec::len));
-                    row["lines"] = json!(lines);
-                    row["coverage"] = evidence["coverage"].clone();
-                }
-                items.push(row);
+            if !logs {
+                row["bindings"] = view["network"]["bindings"].clone();
             }
+            if logs {
+                let evidence = if p.events.contains_key("launcher") {
+                    host::logs(i, &p.manager()?)?
+                } else {
+                    json!({"lines":[],"coverage":"missing"})
+                };
+                let mut lines = evidence["lines"].as_array().context("log array")?.clone();
+                while serde_json::to_vec(&lines)?.len() > 7000 {
+                    lines.remove(0);
+                }
+                row["truncated"] =
+                    json!(Some(lines.len()) != evidence["lines"].as_array().map(Vec::len));
+                row["lines"] = json!(lines);
+                row["coverage"] = evidence["coverage"].clone();
+            }
+            items.push(row);
         }
-        Ok(
-            json!({"outcome":"ok","project":name,"project_id":project_id,"phase":group.map_or("down",|g|&g.phase),
-            "changes":self.change_view(group)?,"generation":group.map(|g|&g.generation),"revision":group.map(|g|&g.revision),"items":items}),
-        )
+        Ok(items)
     }
 
     pub fn oci_compose(

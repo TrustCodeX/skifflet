@@ -10,6 +10,7 @@ use std::{
 };
 
 const HELP: &str = "skifflet info | images | ps [-a [--before INVOCATION]]
+skifflet catalog [--project NAME] [--json]
 skifflet policy show | revoke
 skifflet policy validate FILE | apply FILE (use - for stdin)
 skifflet compose [--env-file FILE] [-f FILE] up [-d] [--expect GENERATION REVISION] [--request KEY]
@@ -104,6 +105,10 @@ fn main() -> Result<()> {
             println!("skifflet {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
+        ["catalog"] => Catalog { project: None },
+        ["catalog", "--project", name] if skifflet_client::compose_key(name) => Catalog {
+            project: Some((*name).into()),
+        },
         ["compose", rest @ ..] => {
             let (settings, rest) = match rest {
                 ["--env-file", file, tail @ ..] => (Some(*file), tail),
@@ -241,6 +246,21 @@ fn main() -> Result<()> {
     if json {
         println!("{reply}");
     } else if let Some(rows) = reply["items"].as_array() {
+        if matches!(op, Catalog { .. }) {
+            println!("PROJECT\tSERVICE\tPHASE\tHEALTH\tLIVE INSTANCE\tBINDINGS");
+            for row in rows {
+                println!(
+                    "{}\t{}\t{}\t{}\t{}\t{}",
+                    row["project"].as_str().unwrap_or("-"),
+                    row["service"].as_str().unwrap_or("-"),
+                    row["phase"].as_str().unwrap_or("-"),
+                    row["health"].as_str().unwrap_or("-"),
+                    row["live_instance"].as_str().unwrap_or("-"),
+                    row["bindings"]
+                );
+            }
+            return Ok(());
+        }
         if matches!(op, History { .. }) {
             println!("WORKLOAD\tINVOCATION\tPHASE\tEXIT\tCLEAN");
             for row in rows {
