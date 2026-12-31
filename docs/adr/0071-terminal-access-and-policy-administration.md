@@ -76,3 +76,9 @@ The [guest report](../../validation/v0330/README.md) covers a fresh
 installation, direct client access, atomic policy changes and the
 persistent sales application. The [operator guide](../../packaging/v0330/README.md)
 documents the single-login deployment and its removal.
+
+## Related proposal
+
+[ADR 0072](0072-flexible-offline-execution.md) retains these exact
+version 1 rules and proposes a separate policy for arbitrary commands
+in verified local images with no external attachments.

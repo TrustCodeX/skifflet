@@ -77,3 +77,9 @@ the reviewed foreground identity command.
 [ADR 0071](0071-terminal-access-and-policy-administration.md) proposes
 a selected terminal login and root-only CLI operations for inspecting,
 validating, applying and revoking the same rule format.
+
+## Related proposal
+
+[ADR 0072](0072-flexible-offline-execution.md) retains these exact
+version 1 rules and proposes a separate policy for arbitrary commands
+in verified local images with no external attachments.
