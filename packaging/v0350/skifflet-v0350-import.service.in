@@ -1,0 +1,28 @@
+[Unit]
+Description=Skifflet import-only controller (Linux preview)
+After=local-fs.target nftables.service
+Conflicts=skifflet-v0350.service
+After=skifflet-v0350.service
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Service]
+Type=exec
+Environment=SKIFFLET_JOB_IMAGE=*
+Environment=SKIFFLET_IMPORT_ONLY=1
+BindReadOnlyPaths=/opt/skifflet-v0350/hosts:/etc/hosts
+RuntimeDirectory=skifflet-v0350
+RuntimeDirectoryMode=0700
+StateDirectory=skifflet-v0350
+StateDirectoryMode=0700
+UMask=0077
+ExecStartPre=/usr/bin/install -d -o 0 -g 65519 -m0750 /run/skifflet-v0350-jobs
+ExecStartPre=/usr/bin/install -d -o 65519 -g @GID@ -m0710 /run/skifflet-v0350-standalone
+ExecStart=/opt/skifflet-v0350/skifflet-engine controller
+Restart=no
+RestartSec=2s
+TimeoutStopSec=15s
+LimitCORE=0
+MemoryMax=2G
+TasksMax=48
+RestrictAddressFamilies=AF_UNIX AF_INET
