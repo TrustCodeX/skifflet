@@ -5,6 +5,26 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Run a reviewed image from an empty store
+
+**Linux 0.36.0-dev.1** · [Operator guide](packaging/v0360/README.md) · [Cold and cached runs](validation/v0360/README.md)
+
+The original Docker CLI can now fetch an approved missing image and run
+it in a single command. In the prepared test account, with the operator
+grant and downloader window active, try
+
+```sh
+export DOCKER_CONFIG="$HOME/.docker-skifflet-v0360" DOCKER_CONTEXT=skifflet-v0360
+docker run --name calc --memory 32m --cpus 0.25 --pids-limit 12 alpine:3.22 sh -c 'echo $((17*19))'
+docker rm calc
+```
+
+The result is `323`. The operator must approve the source, Linux amd64
+manifest digest and execution limits before the first download. Jobs
+stay offline. Cached jobs can run with no import permissions. Use
+`--pull=never` to require local content. The explicit two-phase profile
+below remains available for separate imports and review.
+
 ## Pull public images and run approved commands
 
 **Linux 0.35.0-dev.1** · [Installation and phase transitions](packaging/v0350/README.md) · [Docker Hub trial](validation/v0350/README.md)
@@ -259,6 +279,7 @@ has a separate, fixed workload profile.
 
 | Linux preview | Context | Verified operations |
 | --- | --- | --- |
+| [0.36](validation/v0360/README.md) | `skifflet-v0360` | Automatically fetch a reviewed missing revision and retry creation |
 | [0.35](validation/v0350/README.md) | `skifflet-v0350` | Import reviewed Hub images and execute commands under separate grants |
 | [0.34](validation/v0340/README.md) | `skifflet-v0340` | Run arbitrary local commands and verify applied CPU, memory and task ceilings |
 | [0.33](validation/v0330/README.md) | `skifflet` | Run Docker directly and administer policy with the native CLI |

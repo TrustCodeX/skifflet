@@ -100,3 +100,10 @@ Allow at most two workloads with UID and GID 65532, no egress, read-only
 roots, one CPU, 64 MiB and 32 tasks each, no volumes or published ports.
 Preserve the default context and previous profiles. Revoke trial grants
 and retire test jobs. Exclude reboot, merge and release.
+
+## Evidence
+
+The [Linux trial](../../validation/v0360/README.md) records cold tag and
+digest runs, cached execution after firewall restoration and the negative
+cases. The [operator guide](../../packaging/v0360/README.md) covers the
+separate opt-in deployment and the two decisions in version 4 policy.
