@@ -11,8 +11,8 @@ use recovery::Lifecycle;
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::{cell::RefCell, collections::HashMap};
 
-const DRAIN: &str = "/run/skifflet-v0330/drain";
-const ENABLE: &str = "/run/skifflet-v0330/execution-enabled";
+const DRAIN: &str = "/run/skifflet-v0340/drain";
+const ENABLE: &str = "/run/skifflet-v0340/execution-enabled";
 const SQL: &str = "
 CREATE TABLE IF NOT EXISTS standalone(
  id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,revision TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,terminal TEXT NOT NULL,
@@ -174,10 +174,12 @@ fn resource_options(
 ) -> Result<api::Launch> {
     let mut options = api::Launch {
         env: r.env.clone(),
-        cpu_millis: 1000,
+        cpu_millis: r.limits.cpu_millis,
+        memory_mib: r.limits.memory_mib,
+        pids: r.limits.pids,
         ..Default::default()
     };
-    ensure!(r.distinct());
+    ensure!(r.distinct() && r.limits.within(Default::default()));
     ensure!(!r.init || (policy.allow_job_init && !terminal));
     if r.restart != Restart::No {
         ensure!(
@@ -647,6 +649,7 @@ impl Jobs {
                 })
             }
             Request::Create {
+                requested,
                 image,
                 name,
                 argv,
@@ -677,7 +680,7 @@ impl Jobs {
                 if jobs.len() >= 2 || jobs.iter().any(|j| j.name == name) {
                     return Ok(conflict);
                 }
-                let job = Job {
+                let mut job = Job {
                     life: Default::default(),
                     id,
                     resources,
@@ -692,6 +695,21 @@ impl Jobs {
                         .duration_since(std::time::UNIX_EPOCH)?
                         .as_secs(),
                 };
+                // Only the engine assigns effective limits. Legacy profiles
+                // accept omitted limits or the exact historical values.
+                if !job.resources.limits.is_host() {
+                    return Ok(denied);
+                }
+                let limits = match &marker {
+                    Grant::Installed(p) => p.resolve(&job, requested),
+                    _ => requested
+                        .resolve(Default::default())
+                        .filter(api::jobs::Limits::is_host),
+                };
+                let Some(limits) = limits else {
+                    return Ok(denied);
+                };
+                job.resources.limits = limits;
                 // Verify the same root, process and limits now and again on start.
                 if !self.scope.allows(&marker, &job) {
                     return Ok(denied);

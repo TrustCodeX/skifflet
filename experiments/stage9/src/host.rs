@@ -105,9 +105,9 @@ pub fn launch(i: &Intent) -> Result<()> {
         // Reverse shutdown order: record intent, stop workloads, stop controller.
         c.args([
             "-p",
-            "After=skifflet-v0330.service",
+            "After=skifflet-v0340.service",
             "-p",
-            "Before=skifflet-v0330-drain.service",
+            "Before=skifflet-v0340-drain.service",
         ]);
     }
     #[cfg(feature = "network")]

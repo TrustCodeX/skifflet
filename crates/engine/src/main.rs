@@ -39,9 +39,9 @@ use std::{
 };
 
 const POLICY_CAPABILITY: &str = "policy";
-const BIN: &str = "/opt/skifflet-v0330/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v0330";
-const CONTROLLER: &str = "/system.slice/skifflet-v0330.service";
+const BIN: &str = "/opt/skifflet-v0340/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v0340";
+const CONTROLLER: &str = "/system.slice/skifflet-v0340.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 // Only the explicitly instrumented guest build checks root-owned, one-shot
