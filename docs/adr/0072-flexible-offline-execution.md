@@ -79,3 +79,9 @@ Use at most two jobs with UID and GID 65532, one CPU, 64 MiB and 32 tasks
 each. Exclude host mounts, volumes, ports, credentials, network access,
 firewall changes, reboot and release. Revoke trial grants, retire the jobs
 and verify the existing default Docker context and demo are unchanged.
+
+## Evidence
+
+The [Linux trial](../../validation/v0340/README.md) compares the original
+Docker client view with live kernel controls. See the [operator guide](../../packaging/v0340/README.md)
+for installation, policy semantics and revocation.
