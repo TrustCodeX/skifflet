@@ -2,8 +2,8 @@
 use super::*;
 use std::{io::Read, os::unix::fs::OpenOptionsExt};
 
-const DIRECTORY: &str = "/etc/skifflet-v0320";
-const LIMIT: u64 = 16384;
+const DIRECTORY: &str = "/etc/skifflet-v0330";
+const LIMIT: u64 = api::MAX_POLICY as u64;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,9 +51,17 @@ impl Policy {
 }
 
 pub(super) fn read(host: &hub::Policy) -> Result<Policy> {
+    candidate(&document(directory()?)?, host)
+}
+
+fn directory() -> Result<&'static Path> {
     let dir = Path::new(DIRECTORY);
     let parent = dir.symlink_metadata()?;
     ensure!(parent.is_dir() && parent.uid() == 0 && parent.mode() & 0o7777 == 0o700);
+    Ok(dir)
+}
+
+fn document(dir: &Path) -> Result<Vec<u8>> {
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -68,7 +76,94 @@ pub(super) fn read(host: &hub::Policy) -> Result<Policy> {
     );
     let mut bytes = Vec::new();
     file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    Policy::parse(&bytes, host)
+    Ok(bytes)
+}
+
+// Only the controller writes here. Its event loop serializes this operation
+// with creation, start and replacement. No caller supplies a server path.
+fn publish(dir: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let stage = dir.join(format!(".candidate-{}", uuid()?));
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o400)
+        .open(&stage)?;
+    let result = (|| -> Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&stage, dir.join("execution.json"))?;
+        fs::File::open(dir)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&stage);
+    }
+    result
+}
+
+fn candidate(bytes: &[u8], host: &hub::Policy) -> Result<Policy> {
+    let policy = Policy::parse(bytes, host)?;
+    for (n, r) in policy.rules.iter().enumerate() {
+        let image = hub::by_source(&r.image)
+            .with_context(|| format!("rule {} references an unavailable image", n + 1))?;
+        ensure!(
+            profile::revision(&image.key)? == r.digest,
+            "rule {} has a different local digest",
+            n + 1
+        );
+    }
+    Ok(policy)
+}
+
+impl Engine {
+    pub(crate) fn administer_policy(&self, action: api::PolicyAction) -> Result<Value> {
+        use api::PolicyAction::*;
+        let host = hub::policy().context("missing host profile")?;
+        ensure!(host.job_resources() && lan::offline());
+        let dir = directory()?;
+        let path = dir.join("execution.json");
+        if matches!(action, Revoke {}) {
+            match fs::remove_file(path) {
+                Ok(()) => fs::File::open(dir)?.sync_all()?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
+            }
+            return Ok(json!({"outcome":"ok","state":"locked","rules":0}));
+        }
+        ensure!(hub::current(), "host profile changed");
+        let (bytes, kind) = match action {
+            Show {} => {
+                if matches!(path.symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+                {
+                    return Ok(json!({"outcome":"ok","state":"locked","rules":0}));
+                }
+                let Ok(bytes) = document(dir) else {
+                    return Ok(
+                        json!({"outcome":"rejected","state":"invalid","reason":"unsafe or unreadable active policy"}),
+                    );
+                };
+                (bytes, "active")
+            }
+            Validate { document } => (document.into_bytes(), "valid"),
+            Apply { document } => (document.into_bytes(), "applied"),
+            Revoke {} => unreachable!(),
+        };
+        let policy = match candidate(&bytes, host) {
+            Ok(p) => p,
+            Err(err) => {
+                return Ok(json!({"outcome":"rejected","state":"invalid","reason":err.to_string()}))
+            }
+        };
+        let mut result =
+            json!({"outcome":"ok","state":kind,"rules":policy.rules.len(),"sha256":digest(&bytes)});
+        if kind == "active" {
+            result["policy"] = serde_json::from_slice(&bytes)?;
+        } else if kind == "applied" {
+            publish(dir, &bytes)?;
+        }
+        Ok(result)
+    }
 }
 
 #[cfg(test)]
@@ -99,6 +194,28 @@ mod tests {
 
     fn rule(j: &Job) -> Value {
         json!({"image":j.image,"digest":j.revision,"argv":j.argv,"resources":j.resources})
+    }
+
+    #[test]
+    fn publication_replaces_whole_file_and_cleans_failed_stage() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("skifflet-policy-{}", uuid()?));
+        fs::create_dir(&dir)?;
+        let active = dir.join("execution.json");
+        publish(&dir, b"first")?;
+        let mut old = fs::File::open(&active)?;
+        publish(&dir, b"second")?;
+        let mut bytes = vec![];
+        old.read_to_end(&mut bytes)?;
+        assert_eq!(bytes, b"first");
+        assert_eq!(fs::read(&active)?, b"second");
+        assert_eq!(active.metadata()?.mode() & 0o7777, 0o400);
+        fs::remove_file(&active)?;
+        fs::create_dir(&active)?;
+        assert!(publish(&dir, b"failed").is_err());
+        assert_eq!(fs::read_dir(&dir)?.count(), 1);
+        fs::remove_dir(active)?;
+        fs::remove_dir(dir)?;
+        Ok(())
     }
 
     #[test]

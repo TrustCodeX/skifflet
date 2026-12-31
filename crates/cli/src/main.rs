@@ -10,6 +10,8 @@ use std::{
 };
 
 const HELP: &str = "skifflet info | images | ps [-a [--before INVOCATION]]
+skifflet policy show | revoke
+skifflet policy validate FILE | apply FILE (use - for stdin)
 skifflet compose [--env-file FILE] [-f FILE] up [-d] [--expect GENERATION REVISION] [--request KEY]
 skifflet compose [-f FILE] stop | restart [SERVICE] | down [--request KEY]
 skifflet compose [--env-file FILE] [-f FILE] ps | logs [SERVICE]
@@ -34,6 +36,36 @@ Storage jobs accept only the fixed commands documented in validation/v030.
 skifflet (inspect|logs|wait) INVOCATION
 skifflet (stop|rm) INVOCATION --request KEY
 Append --json for machine output. Linux amd64 lab only.";
+
+fn policy_action(args: &[&str]) -> Result<skifflet_client::PolicyAction> {
+    use skifflet_client::{PolicyAction::*, MAX_POLICY};
+    use std::io::Read;
+    match args {
+        ["show"] => Ok(Show {}),
+        ["revoke"] => Ok(Revoke {}),
+        [kind @ ("validate" | "apply"), path] => {
+            let source: Box<dyn Read> = if *path == "-" {
+                Box::new(std::io::stdin())
+            } else {
+                Box::new(std::fs::File::open(path)?)
+            };
+            let mut document = String::new();
+            source
+                .take(MAX_POLICY as u64 + 1)
+                .read_to_string(&mut document)?;
+            anyhow::ensure!(
+                document.len() <= MAX_POLICY,
+                "policy exceeds {MAX_POLICY} bytes"
+            );
+            Ok(if *kind == "apply" {
+                Apply { document }
+            } else {
+                Validate { document }
+            })
+        }
+        _ => bail!("expected policy show, validate FILE, apply FILE or revoke"),
+    }
+}
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
@@ -113,6 +145,9 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&output)?);
             return Ok(());
         }
+        ["policy", rest @ ..] => Policy {
+            action: policy_action(rest)?,
+        },
         ["info"] => Info {},
         ["ps"] => Ps {},
         ["ps", "-a" | "--all"] => History {
@@ -256,4 +291,18 @@ fn main() -> Result<()> {
         std::process::exit(1)
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    #[test]
+    fn show_and_revoke_accept_no_paths() {
+        assert!(policy_action(&["show"]).is_ok());
+        assert!(policy_action(&["revoke"]).is_ok());
+        assert!(policy_action(&["show", "other"]).is_err());
+        assert!(policy_action(&["revoke", "other"]).is_err());
+        assert!(policy_action(&["apply"]).is_err());
+        assert!(policy_action(&["validate"]).is_err());
+    }
 }
