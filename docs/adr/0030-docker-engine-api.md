@@ -147,4 +147,7 @@ container ID. Only the native controller schedules new invocations.
 [ADR 0070](0070-installed-docker-adapter-and-execution-policy.md)
 covers the [installed adapter](../../packaging/v0320/README.md) and
 persistent authorization at the controller.
+[ADR 0071](0071-terminal-access-and-policy-administration.md) covers
+[direct terminal access](../../validation/v0330/README.md) for a selected
+login. Policy administration remains on the native operator API.
 The original Compose plugin remains untested.

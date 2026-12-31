@@ -51,7 +51,7 @@ An explicit context and one validation path keep those responsibilities
 separate. Supporting a single local account does not establish multi-user
 isolation or full Docker API compatibility.
 
-## Proposed validation
+## Validation
 
 Check a fresh installation in an isolated guest. Use the original Docker
 CLI directly from an ordinary SSH session. Verify command lookup, context
@@ -71,3 +71,8 @@ and loopback TCP 127.0.0.1:18080. Exclude real data, credentials, host
 shares, firewall changes, reboot and release. Retire trial containers,
 data and temporary grants. Verify the final rule permits only the
 reviewed foreground Alpine identity command.
+
+The [guest report](../../validation/v0330/README.md) covers a fresh
+installation, direct client access, atomic policy changes and the
+persistent sales application. The [operator guide](../../packaging/v0330/README.md)
+documents the single-login deployment and its removal.

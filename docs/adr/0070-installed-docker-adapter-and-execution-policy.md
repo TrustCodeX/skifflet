@@ -73,3 +73,7 @@ The [Linux results](../../validation/v0320/README.md) cover one reboot
 with the installed endpoint, a revoked start and live policy replacement.
 The final [demo grant](../../packaging/v0320/demo.json) permits only
 the reviewed foreground identity command.
+
+[ADR 0071](0071-terminal-access-and-policy-administration.md) proposes
+a selected terminal login and root-only CLI operations for inspecting,
+validating, applying and revoking the same rule format.

@@ -76,7 +76,7 @@ would change the decision. The first record establishes the process.
 | [0068](0068-standalone-restart-and-init.md) | When may a detached service restart, recover after boot and delegate PID 1 to init? [Trial](../../validation/v0300/README.md) | Proposed |
 | [0069](0069-installed-controller-recovery.md) | How can an installed controller recover failed services without duplicating workloads or undoing a stop? [Trial](../../validation/v0310/README.md) | Proposed |
 | [0070](0070-installed-docker-adapter-and-execution-policy.md) | How can a persistent Docker endpoint admit only reviewed commands and resources across boots? [Trial](../../validation/v0320/README.md) | Proposed |
-| [0071](0071-terminal-access-and-policy-administration.md) | How can a terminal user run approved Docker commands while native policy administration stays restricted to the operator? | Proposed |
+| [0071](0071-terminal-access-and-policy-administration.md) | How can a terminal user run approved Docker commands while native policy administration stays restricted to the operator? [Trial](../../validation/v0330/README.md) | Proposed |
 
 ## Linux Compose review sequence
 
