@@ -25,6 +25,9 @@ refuses a mismatched peer name and checks admission, round-robin routing,
 invalid payloads, bounded retry, loss of both peers, recovery and probe
 failure. The certificates disappear when the test exits.
 
+For the approved persistent edge, review the [systemd handoff and recovery
+procedure](systemd/README.md) before changing the serving listener.
+
 ## Operator contract
 
 Use a dedicated unprivileged service. Provide these four files through
