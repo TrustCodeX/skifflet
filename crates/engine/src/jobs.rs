@@ -11,8 +11,8 @@ use recovery::Lifecycle;
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::{cell::RefCell, collections::HashMap};
 
-const DRAIN: &str = "/run/skifflet-v0340/drain";
-const ENABLE: &str = "/run/skifflet-v0340/execution-enabled";
+const DRAIN: &str = "/run/skifflet-v0350/drain";
+const ENABLE: &str = "/run/skifflet-v0350/execution-enabled";
 const SQL: &str = "
 CREATE TABLE IF NOT EXISTS standalone(
  id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,revision TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,terminal TEXT NOT NULL,
@@ -120,8 +120,22 @@ enum Grant {
     Installed(execution::Policy),
 }
 
+impl Engine {
+    /// Check both the host and the live operator document on request, poll and publication.
+    pub(crate) fn permitted_import(source: &str) -> bool {
+        importing()
+            && hub::current()
+            && hub::policy().is_some_and(|host| {
+                execution::read(host).is_ok_and(|grant| grant.permits_pull(host, source))
+            })
+    }
+}
+
 fn activation(policy: &hub::Policy) -> Result<Option<Grant>> {
     if policy.job_resources() {
+        if importing() {
+            return Ok(None);
+        }
         // A broken grant closes admission, not observation, stop or cleanup.
         return Ok(execution::read(policy).ok().map(Grant::Installed));
     }
@@ -302,13 +316,29 @@ impl Engine {
             hub::current()
                 && policy.allow_commands
                 && (policy.job_resources() || !policy.allow_private_network)
-                && (!policy.job_resources() || (matches!(scope, Scope::Public) && lan::offline()))
+                && (!policy.job_resources()
+                    || (matches!(scope, Scope::Public) && (lan::offline() || importing())))
                 && (!policy.allow_terminal
                     || (matches!(scope, Scope::Public)
                         && env::var("SKIFFLET_OFFLINE").as_deref() == Ok("1")))
                 && !policy.allow_oci_compose
         );
         self.db.execute_batch(SQL)?;
+        if importing() {
+            ensure!(
+                policy.job_resources()
+                    && !policy.allow_job_restart
+                    && !policy.allow_private_network
+            );
+            ensure!(
+                self.jobs(&scope, policy)?.is_empty() && self.active()?.is_empty(),
+                "import requires an empty profile"
+            );
+            ensure!(
+                !Path::new("/etc/skifflet-v0350/execution.json").try_exists()?,
+                "revoke execution first"
+            );
+        }
         let listener = Self::bind_projection(Path::new(SOCKET), UID)?;
         listener.set_nonblocking(false)?;
         let (tx, inbox) = sync_channel(8);
@@ -495,6 +525,9 @@ impl Jobs {
         ensure!(hub::current());
         let policy = hub::policy().context("missing policy")?;
         let jobs = e.jobs(&self.scope, policy)?;
+        if importing() && !matches!(req, Request::List | Request::Pull { .. }) {
+            return Ok(json!({"status":403}));
+        }
         let activation = activation(policy)?;
         if activation.is_some() && pulls.busy() {
             return Ok(json!({"status":409}));
@@ -633,7 +666,10 @@ impl Jobs {
                 let Some(source) = self.scope.source(policy, &image) else {
                     return Ok(denied);
                 };
-                if policy.job_resources() || activation.is_some() || !jobs.is_empty() {
+                if (policy.job_resources() && !Engine::permitted_import(&source))
+                    || activation.is_some()
+                    || !jobs.is_empty()
+                {
                     return Ok(denied);
                 }
                 let result = pulls.request(&source, poll.as_deref())?;

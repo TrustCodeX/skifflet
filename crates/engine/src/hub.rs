@@ -4,7 +4,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-const FILE: &str = "/opt/skifflet-v0340/hub.json";
+const FILE: &str = "/opt/skifflet-v0350/hub.json";
 static EPOCH: OnceLock<String> = OnceLock::new();
 pub fn epoch() -> Option<&'static str> {
     EPOCH.get().map(String::as_str)
@@ -27,7 +27,7 @@ pub struct Grant {
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     repositories: Vec<String>,
-    require_digest: bool,
+    pub(crate) require_digest: bool,
     #[serde(default)]
     environment: Vec<String>,
     #[serde(default)]

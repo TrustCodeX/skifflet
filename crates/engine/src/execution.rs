@@ -3,7 +3,7 @@ use super::*;
 use api::jobs::{Limits, RequestedLimits};
 use std::{io::Read, os::unix::fs::OpenOptionsExt};
 
-const DIRECTORY: &str = "/etc/skifflet-v0340";
+const DIRECTORY: &str = "/etc/skifflet-v0350";
 const LIMIT: u64 = api::MAX_POLICY as u64;
 
 #[derive(serde::Deserialize)]
@@ -18,6 +18,46 @@ pub(super) struct Policy {
 enum Rule {
     Exact(Exact),
     Flexible(Flexible),
+    Import(Import),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Import {
+    repository: String,
+    allow_tags: bool,
+    #[serde(default, deserialize_with = "pin")]
+    digest: Option<String>,
+}
+
+fn check_repository(repo: &str, host: &hub::Policy) -> Result<()> {
+    if repo != "*" {
+        ensure!(!repo.starts_with("localhost/"));
+        let test = format!("{repo}@sha256:{}", "0".repeat(64));
+        ensure!(host.canonical(&test)? == test);
+    }
+    Ok(())
+}
+
+impl Import {
+    fn check(&self, host: &hub::Policy) -> Result<()> {
+        check_repository(&self.repository, host)?;
+        ensure!(self.digest.as_deref().is_none_or(valid_pin));
+        ensure!(!self.allow_tags || (self.digest.is_none() && !host.require_digest));
+        Ok(())
+    }
+    fn matches(&self, source: &str) -> bool {
+        if let Some((repo, pin)) = source.split_once('@') {
+            (self.repository == "*" || self.repository == repo)
+                && self.digest.as_deref().is_none_or(|d| d == pin)
+        } else {
+            self.allow_tags
+                && self.digest.is_none()
+                && source
+                    .split_once(':')
+                    .is_some_and(|(repo, _)| self.repository == "*" || self.repository == repo)
+        }
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -56,11 +96,7 @@ impl Flexible {
         ensure!((1..=32).contains(&self.max_args) && (5..=1024).contains(&self.max_argv_bytes));
         ensure!(self.limits.within(Limits::default()));
         ensure!(self.digest.as_deref().is_none_or(valid_pin));
-        if self.repository != "*" {
-            let test = format!("{}@sha256:{}", self.repository, "0".repeat(64));
-            ensure!(host.canonical(&test)? == test);
-        }
-        Ok(())
+        check_repository(&self.repository, host)
     }
 
     fn selects(&self, source: &str, revision: &str) -> bool {
@@ -90,7 +126,8 @@ impl Policy {
         let rules: Self = serde_json::from_slice(bytes)?;
         ensure!(
             rules.rules.len() <= 32
-                && (rules.version == 1 || (rules.version == 2 && !rules.rules.is_empty()))
+                && (rules.version == 1
+                    || (matches!(rules.version, 2 | 3) && !rules.rules.is_empty()))
         );
         for rule in &rules.rules {
             match (rules.version, rule) {
@@ -104,10 +141,21 @@ impl Policy {
                     resource_options(host, &r.resources, false, "000000000000")?;
                 }
                 (2, Rule::Flexible(r)) => r.check(host)?,
+                (3, Rule::Import(r)) => r.check(host)?,
                 _ => anyhow::bail!("rule incompatible with policy version"),
             }
         }
         Ok(rules)
+    }
+
+    pub(super) fn permits_pull(&self, host: &hub::Policy, source: &str) -> bool {
+        self.version == 3
+            && !source.starts_with("localhost/")
+            && host.canonical(source).is_ok_and(|s| s == source)
+            && self
+                .rules
+                .iter()
+                .any(|r| matches!(r,Rule::Import(i) if i.matches(source)))
     }
 
     pub(super) fn resolve(&self, j: &Job, request: RequestedLimits) -> Option<Limits> {
@@ -146,7 +194,11 @@ pub(super) fn read(host: &hub::Policy) -> Result<Policy> {
 }
 
 fn directory() -> Result<&'static Path> {
-    let dir = Path::new(DIRECTORY);
+    let dir = Path::new(if importing() {
+        "/run/skifflet-v0350"
+    } else {
+        DIRECTORY
+    });
     let parent = dir.symlink_metadata()?;
     ensure!(parent.is_dir() && parent.uid() == 0 && parent.mode() & 0o7777 == 0o700);
     Ok(dir)
@@ -195,8 +247,13 @@ fn publish(dir: &Path, bytes: &[u8]) -> Result<()> {
 
 fn candidate(bytes: &[u8], host: &hub::Policy) -> Result<Policy> {
     let policy = Policy::parse(bytes, host)?;
+    ensure!(
+        (policy.version == 3) == importing(),
+        "wrong policy for this controller phase"
+    );
     for (n, rule) in policy.rules.iter().enumerate() {
         let available = match rule {
+            Rule::Import(_) => true,
             Rule::Exact(r) => hub::by_source(&r.image).is_some_and(|image| {
                 profile::revision(&image.key).is_ok_and(|rev| rev == r.digest)
             }),
@@ -219,7 +276,7 @@ impl Engine {
     pub(crate) fn administer_policy(&self, action: api::PolicyAction) -> Result<Value> {
         use api::PolicyAction::*;
         let host = hub::policy().context("missing host profile")?;
-        ensure!(host.job_resources() && lan::offline());
+        ensure!(host.job_resources() && (lan::offline() || importing()));
         let dir = directory()?;
         let path = dir.join("execution.json");
         if matches!(action, Revoke {}) {
@@ -492,5 +549,71 @@ mod tests {
             .replacen('{', r#"{"repository":"*","#, 1);
         let data = format!(r#"{{"version":2,"rules":[{duplicate}]}}"#);
         assert!(Policy::parse(data.as_bytes(), &host()).is_err());
+    }
+
+    fn imports(rules: Value, host: &hub::Policy) -> Result<Policy> {
+        Policy::parse(
+            &serde_json::to_vec(&json!({"version":3,"rules":rules}))?,
+            host,
+        )
+    }
+
+    #[test]
+    fn import_rechecks_host_and_never_authorizes_execution() -> Result<()> {
+        let mut h = host();
+        let grant = imports(json!([{"repository":"*","allow_tags":true}]), &h)?;
+        assert!(grant.permits_pull(&h, "library/alpine:3.22"));
+        assert!(!grant.permits_pull(&h, "library/alpine-other:3.22"));
+        assert!(!grant.permits_pull(&h, "alpine:3.22"));
+        assert!(!grant.permits_pull(&h, "example.org/team/image:3"));
+        assert!(!grant.allows(&job()));
+        assert!(!parse_flex(json!([flexible()]))?.permits_pull(&h, "library/alpine:3.22"));
+        h.require_digest = true;
+        assert!(!grant.permits_pull(&h, "library/alpine:3.22"));
+        assert!(imports(json!([{"repository":"*","allow_tags":true}]), &h).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_pin_requires_a_complete_matching_selector() -> Result<()> {
+        let h: hub::Policy = serde_json::from_str(
+            r#"{"repositories":["*"],"require_digest":false,"allow_defaults":false,"allow_commands":true,"allow_terminal":false,"allow_services":true}"#,
+        )?;
+        let pin = job().revision;
+        let grant = imports(
+            json!([{"repository":"team/tool","allow_tags":false,"digest":pin},
+            {"repository":"other/tool","allow_tags":true}]),
+            &h,
+        )?;
+        assert!(grant.permits_pull(&h, &format!("team/tool@{pin}")));
+        assert!(grant.permits_pull(&h, "other/tool:dev"));
+        assert!(!grant.permits_pull(&h, "team/tool:dev"));
+        assert!(!grant.permits_pull(&h, &format!("team/tool@sha256:{}", "2".repeat(64))));
+        let any = imports(json!([{"repository":"*","allow_tags":false}]), &h)?;
+        assert!(any.permits_pull(&h, &format!("new/repo@{pin}")));
+        assert!(!any.permits_pull(&h, &format!("localhost/repo@{pin}")));
+        assert!(!any.permits_pull(&h, "new/repo:latest"));
+        Ok(())
+    }
+
+    #[test]
+    fn reject_ambiguous_or_mixed_import_documents() {
+        let h = host();
+        let good = json!({"repository":"library/alpine","allow_tags":false});
+        for bad in [
+            json!({"repository":"*"}),
+            json!({"repository":"library/*","allow_tags":true}),
+            json!({"repository":"*","allow_tags":true,"digest":job().revision}),
+            json!({"repository":"*","allow_tags":false,"digest":null}),
+            json!({"repository":"*","allow_tags":false,"digest":"sha256:invalid"}),
+            json!({"repository":"*","allow_tags":true,"registry":"example.org"}),
+            flexible(),
+            rule(&job()),
+        ] {
+            assert!(imports(json!([good, bad]), &h).is_err());
+        }
+        assert!(imports(json!([]), &h).is_err());
+        assert!(parse_flex(json!([good])).is_err());
+        assert!(imports(json!(vec![good; 33]), &h).is_err());
     }
 }
