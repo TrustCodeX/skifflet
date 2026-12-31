@@ -4,6 +4,9 @@
 the reference edge from a temporary Rust consumer. The synthetic workload
 is the [two-replica HTTP pilot](../../experiments/catalog-balancer/README.md).
 
+The subsequent [persistent handoff and relay drills](persistent.md) cover
+the serving listener. The observations below describe the earlier trial.
+
 ## Isolated tests
 
 Use the [build instructions](../../gateway/README.md) with a trusted

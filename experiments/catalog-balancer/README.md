@@ -7,6 +7,10 @@ HTTP interface. The engine does not depend on the collector or the edge.
 
 [Rolling upgrade procedure and native failover results](rollout.md)
 
+The [persistent Rust gateway](../../validation/gateway/persistent.md)
+subsequently replaced the Python edge in the private pilot. Both relays
+and publishers still use the code here. The Python edge is retained for recovery.
+
 ## Flow
 
 1. A network-isolated [publisher](publisher.py) runs a fixed local
