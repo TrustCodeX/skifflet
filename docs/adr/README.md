@@ -87,6 +87,7 @@ would change the decision. The first record establishes the process.
 | [0079](0079-native-compose-catalog.md) | How can the Rust engine discover arbitrary admitted Compose services and their live bindings? | Proposed |
 | [0080](0080-native-catalog-rollout.md) | How can a private route adopt native discovery one replica at a time? | Proposed |
 | [0081](0081-independent-rust-gateway.md) | Can a separate Rust gateway qualify and balance private routes from native catalog evidence? | Proposed |
+| [0083](0083-hosted-site-boundary.md) | What must a hosted site prove before serving paying customers? | Proposed |
 
 ## Linux Compose review sequence
 
