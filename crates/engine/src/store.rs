@@ -3,10 +3,11 @@ use super::*;
 use std::collections::BTreeMap;
 use std::os::unix::fs::{lchown, PermissionsExt};
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 const UID: u32 = 65531;
-const WORKER: &str = "/opt/skifflet-v0350/prepare.py";
-const OFFLINE: &str = "/opt/skifflet-v0350/blobs";
+const WORKER: &str = "/opt/skifflet-v0360/prepare.py";
+const OFFLINE: &str = "/opt/skifflet-v0360/blobs";
 
 pub fn tag(name: &str) -> Result<String> {
     if let Some(e) = hub::by_key(name) {
@@ -350,7 +351,7 @@ fn commit(job: &Job, name: &str) -> Result<()> {
     };
     seal(stage, 0, &mut budget)?;
     if hub::policy().is_some() {
-        return publish_public(stage, name, job.refresh);
+        return publish_public(stage, name, job.refresh, job.expected.as_deref());
     }
     let dest = location(name)?;
     ensure!(has_index(stage, name)? == job.tagged);
@@ -369,11 +370,15 @@ fn commit(job: &Job, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn publish_public(stage: &Path, source: &str, refresh: bool) -> Result<()> {
+fn publish_public(stage: &Path, source: &str, refresh: bool, expected: Option<&str>) -> Result<()> {
     private(stage)?;
     let entry = hub::read(stage)?;
     ensure!(entry.source == source);
     let a = &entry.admission;
+    ensure!(
+        expected.is_none_or(|pin| pin.strip_prefix("sha256:") == Some(a.manifest.as_str())),
+        "reviewed image digest changed"
+    );
     let manifest = content(stage, &a.manifest, a.size, true)?;
     let cfg = metadata(stage, &manifest)?;
     ensure!(cfg["os"] == "linux" && cfg["architecture"] == "amd64" && cfg["config"].is_object());
@@ -396,6 +401,7 @@ fn publish_public(stage: &Path, source: &str, refresh: bool) -> Result<()> {
 }
 
 struct Job {
+    expected: Option<String>,
     id: String,
     child: Option<Child>,
     stage: PathBuf,
@@ -407,6 +413,29 @@ struct Job {
 #[derive(Default)]
 pub struct Pulls {
     jobs: BTreeMap<String, Job>,
+    miss: Option<Miss>,
+}
+
+// One short-lived handoff per controller. No persistent reservation or
+// container exists until Docker retries create with verified content.
+struct Miss {
+    source: String,
+    peer: u32,
+    digest: String,
+    policy: String,
+    until: Instant,
+    ticket: Option<String>,
+}
+
+impl Miss {
+    fn matches(&self, peer: u32, source: &str, policy: &str, poll: Option<&str>) -> bool {
+        peer != 0
+            && self.peer == peer
+            && self.source == source
+            && self.policy == policy
+            && self.ticket.as_deref() == poll
+            && Instant::now() < self.until
+    }
 }
 
 impl Pulls {
@@ -417,6 +446,62 @@ impl Pulls {
         }
         private(&store())?;
         Ok(Self::default())
+    }
+
+    pub fn invalidate_miss(&mut self) {
+        self.miss = None;
+    }
+
+    pub fn remember(&mut self, peer: u32, source: String, digest: String, policy: String) {
+        self.miss = Some(Miss {
+            source,
+            peer,
+            digest,
+            policy,
+            until: Instant::now() + Duration::from_secs(10),
+            ticket: None,
+        });
+    }
+
+    pub fn fetch_missing(
+        &mut self,
+        peer: u32,
+        source: &str,
+        policy: &str,
+        poll: Option<&str>,
+    ) -> Result<Value> {
+        if !automatic()
+            || !self
+                .miss
+                .as_ref()
+                .is_some_and(|m| m.matches(peer, source, policy, poll))
+        {
+            return Ok(json!({"outcome":"rejected"}));
+        }
+        if poll.is_some() {
+            let result = self.public(source, poll)?;
+            if result["outcome"] != "pending" {
+                self.invalidate_miss();
+            }
+            return Ok(result);
+        }
+        if self.busy() || hub::by_source(source).is_some() {
+            return Ok(json!({"outcome":"conflict"}));
+        }
+        let mut m = self.miss.take().context("missing admission")?;
+        self.jobs.clear();
+        let result = self.spawn(source, false, true, None, Some(m.digest.clone()))?;
+        if result["outcome"] == "pending" {
+            m.ticket = Some(
+                result["pull"]
+                    .as_str()
+                    .context("missing ticket")?
+                    .to_owned(),
+            );
+            m.until = Instant::now() + Duration::from_secs(100);
+            self.miss = Some(m);
+        }
+        Ok(result)
     }
 
     pub fn busy(&self) -> bool {
@@ -439,6 +524,12 @@ impl Pulls {
             job.child = None;
             job.failed = !status.success()
                 || (crate::importing() && !engine::Engine::permitted_import(name))
+                || (automatic()
+                    && !self.miss.as_ref().is_some_and(|m| {
+                        m.matches(m.peer, name, &m.policy, Some(&job.id))
+                            && job.expected.as_ref() == Some(&m.digest)
+                            && engine::Engine::current_approval(name, &m.policy, &m.digest)
+                    }))
                 || commit(job, name)
                     .inspect_err(|err| eprintln!("image publication failed: {err:#}"))
                     .is_err();
@@ -533,7 +624,7 @@ impl Pulls {
         if poll.is_some() {
             return Ok(json!({"outcome":"unknown","reason":"pull interrupted"}));
         }
-        self.spawn(name, present, tagged, Some(digest))
+        self.spawn(name, present, tagged, Some(digest), None)
     }
     fn public(&mut self, source: &str, poll: Option<&str>) -> Result<Value> {
         if let Some(id) = poll {
@@ -570,7 +661,7 @@ impl Pulls {
         };
         // Keep the previous poll result only until the next public pull.
         self.jobs.clear();
-        self.spawn(source, present, true, None)
+        self.spawn(source, present, true, None, None)
     }
     fn spawn(
         &mut self,
@@ -578,7 +669,9 @@ impl Pulls {
         present: bool,
         tagged: bool,
         digest: Option<String>,
+        expected: Option<String>,
     ) -> Result<Value> {
+        ensure!(expected.is_some() == automatic());
         // Keep worker memory inside the fixed controller budget.
         if self.jobs.values().any(|job| job.child.is_some()) {
             return Ok(json!({"outcome":"conflict","reason":"image worker busy"}));
@@ -631,7 +724,9 @@ impl Pulls {
                     "pin"
                 },
             ]);
-        if env::var_os("SKIFFLET_OFFLINE").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        if let Some(pin) = &expected {
+            cmd.env("SKIFFLET_EXPECTED_MANIFEST", pin);
+        } else if lan::offline() {
             cmd.args(["--offline", OFFLINE]);
         }
         if env::var_os("SKIFFLET_JOB_IMAGE").is_some() {
@@ -643,6 +738,7 @@ impl Pulls {
         self.jobs.insert(
             name.to_owned(),
             Job {
+                expected,
                 id: id.clone(),
                 child: Some(child),
                 stage,
@@ -690,5 +786,30 @@ mod tests {
         ] {
             assert!(resolve(name).is_none());
         }
+    }
+
+    #[test]
+    fn miss_is_bound_to_process_source_and_policy() {
+        let mut pulls = Pulls::default();
+        pulls.remember(
+            42,
+            "library/alpine:3.22".into(),
+            "pin".into(),
+            "grant".into(),
+        );
+        let m = pulls.miss.as_mut().unwrap();
+        let source = "library/alpine:3.22";
+        assert!(m.matches(42, source, "grant", None));
+        assert!(!m.matches(50, source, "grant", None));
+        assert!(!m.matches(42, "library/alpine:latest", "grant", None));
+        assert!(!m.matches(42, source, "changed", None));
+        assert!(!m.matches(42, source, "grant", Some("forged")));
+        m.ticket = Some("ticket".into());
+        assert!(!m.matches(42, source, "grant", None));
+        assert!(m.matches(42, source, "grant", Some("ticket")));
+        m.until = Instant::now();
+        assert!(!m.matches(42, source, "grant", Some("ticket")));
+        pulls.invalidate_miss();
+        assert!(pulls.miss.is_none());
     }
 }

@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SOCKET: &str = "/run/skifflet-v0350-docker/api.sock";
+const SOCKET: &str = "/run/skifflet-v0360-docker/api.sock";
 const VERSION: &str = "1.56";
 
 fn snapshot() -> Result<Snapshot> {
@@ -146,8 +146,8 @@ fn handle(request: &[u8], uid: u32, read: impl FnOnce() -> Result<Snapshot>) -> 
 
 fn serve(mut s: UnixStream, uid: u32, client: u32) -> Result<()> {
     if uid == api::jobs::UID {
-        api::require_uid(&s, client)?;
-        return jobs::serve(s);
+        let pid = api::client_pid(&s, client)?;
+        return jobs::serve(s, pid);
     }
     api::require_uid(&s, uid)?;
     let mut buf = [0; 8192];
@@ -223,8 +223,8 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (uid, socket) = match args.as_slice() {
         [] => (UID, SOCKET),
-        [flag] if flag == "--control" => (api::control::UID, "/run/skifflet-v0350-writer/api.sock"),
-        [flag] if flag == "--jobs" => (api::jobs::UID, "/run/skifflet-v0350-standalone/api.sock"),
+        [flag] if flag == "--control" => (api::control::UID, "/run/skifflet-v0360-writer/api.sock"),
+        [flag] if flag == "--jobs" => (api::jobs::UID, "/run/skifflet-v0360-standalone/api.sock"),
         _ => anyhow::bail!("expected no arguments, --jobs or --control"),
     };
     ensure!(unsafe { libc::geteuid() } == uid);

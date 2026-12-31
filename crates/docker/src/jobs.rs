@@ -210,7 +210,7 @@ fn restart_policy(value: Restart) -> Value {
     json!({"Name":name,"MaximumRetryCount":count})
 }
 
-fn create(body: &[u8], name: Option<String>) -> Result<Request> {
+fn create(body: &[u8], name: Option<String>, peer: u32) -> Result<Request> {
     let mut v: Value = serde_json::from_slice(body)?;
     ensure!(unique(body, &v));
     let obj = v.as_object_mut().context("object")?;
@@ -282,6 +282,7 @@ fn create(body: &[u8], name: Option<String>) -> Result<Request> {
     defaults["HostConfig"]["RestartPolicy"] = policy.clone();
     ensure!(v == defaults && (terminal.is_none() || resources == Resources::default()));
     Ok(Request::Create {
+        peer,
         requested,
         image,
         name,
@@ -505,11 +506,12 @@ fn pull_reference(repo: &str, selector: &str) -> Option<String> {
     None
 }
 
-fn pull(s: &mut UnixStream, image: String) -> Result<()> {
+fn pull(s: &mut UnixStream, image: String, peer: u32) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(100);
     let mut poll = None;
     loop {
         let r = call(Request::Pull {
+            peer,
             image: image.clone(),
             poll,
         })?;
@@ -571,7 +573,7 @@ fn inspect(v: &Value) -> Value {
         "State":{"Status":v["state"],"Restarting":v["state"]=="restarting","Error":if v["blocked"]==true {"automatic recovery blocked"}else{""},"Running":v["state"]=="running","ExitCode":v["code"]}})
 }
 
-fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
+fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool, peer: u32) -> Result<()> {
     let reject = |s: &mut UnixStream, code| reply(s, code, Value::Null);
     let method = h.method.as_str();
     let args = h.args;
@@ -606,13 +608,13 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
         let Some(reference) = pull_reference(repo, selector).filter(|_| args.len() == 2) else {
             return reject(s, 400);
         };
-        return pull(s, reference);
+        return pull(s, reference, peer);
     }
     if method == "POST" && path == "containers/create" {
         if args.keys().any(|k| k != "name") {
             return reject(s, 400);
         }
-        let Ok(req) = create(&h.body, args.get("name").cloned()) else {
+        let Ok(req) = create(&h.body, args.get("name").cloned(), peer) else {
             return reject(s, 400);
         };
         let r = call(req)?;
@@ -760,13 +762,13 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
     }
 }
 
-pub(super) fn serve(mut s: UnixStream) -> Result<()> {
+pub(super) fn serve(mut s: UnixStream, peer: u32) -> Result<()> {
     s.set_write_timeout(Some(Duration::from_secs(2)))?;
     let Ok(h) = receive(&mut s) else {
         return reply(&mut s, 400, Value::Null);
     };
     let mut committed = false;
-    match dispatch(&mut s, h, &mut committed) {
+    match dispatch(&mut s, h, &mut committed, peer) {
         Err(_) if !committed => reply(&mut s, 503, Value::Null),
         outcome => outcome,
     }
@@ -820,7 +822,7 @@ mod tests {
             v[k] = json!(true);
         }
         v["HostConfig"]["ConsoleSize"] = json!([24, 80]);
-        let parse = |value: &Value| create(value.to_string().as_bytes(), None);
+        let parse = |value: &Value| create(value.to_string().as_bytes(), None, 42);
         assert!(matches!(
             parse(&v)?,
             Request::Create {
@@ -899,7 +901,7 @@ mod tests {
         v["HostConfig"]["PortBindings"] =
             json!({"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]});
         v["ExposedPorts"] = json!({"8080/tcp":{}});
-        let parse = |x: &Value| create(x.to_string().as_bytes(), None);
+        let parse = |x: &Value| create(x.to_string().as_bytes(), None, 42);
         let Request::Create { resources: r, .. } = parse(&v)? else {
             panic!()
         };
@@ -946,7 +948,7 @@ mod tests {
         v["HostConfig"]["Binds"] = json!(["demo-assets:/assets:ro", "demo-data:/data:rw"]);
         v["HostConfig"]["PortBindings"] = json!({"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18081"}],"8081/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]});
         v["ExposedPorts"] = json!({"8080/tcp":{},"8081/tcp":{}});
-        let parse = |x: &Value| create(x.to_string().as_bytes(), None);
+        let parse = |x: &Value| create(x.to_string().as_bytes(), None, 42);
         let Request::Create { resources: r, .. } = parse(&v)? else {
             panic!()
         };
@@ -988,7 +990,7 @@ mod tests {
         v["AttachStdout"] = json!(false);
         v["AttachStderr"] = json!(false);
         v["HostConfig"]["Init"] = json!(true);
-        let parse = |x: &Value| create(x.to_string().as_bytes(), None);
+        let parse = |x: &Value| create(x.to_string().as_bytes(), None, 42);
         for rule in [
             Restart::No,
             Restart::OnFailure(1),
@@ -1031,7 +1033,7 @@ mod tests {
         config["Cmd"] = json!(["true"]);
         config["AttachStdout"] = json!(true);
         config["AttachStderr"] = json!(true);
-        assert!(create(&serde_json::to_vec(&config)?, None).is_ok());
+        assert!(create(&serde_json::to_vec(&config)?, None, 42).is_ok());
         for field in [
             "Privileged",
             "Binds",
@@ -1043,7 +1045,7 @@ mod tests {
         ] {
             let mut changed = config.clone();
             changed["HostConfig"][field] = json!(true);
-            assert!(create(&serde_json::to_vec(&changed)?, None).is_err());
+            assert!(create(&serde_json::to_vec(&changed)?, None, 42).is_err());
         }
         let raw = br#"{"a":{"b":1,"\u0062":2}}"#;
         assert!(!unique(raw, &serde_json::from_slice(raw)?));
@@ -1076,7 +1078,7 @@ mod tests {
         v["AttachStderr"] = json!(true);
         v["HostConfig"]["Memory"] = json!(32 << 20);
         v["HostConfig"]["NanoCpus"] = json!(250_000_000);
-        let parse = |x: &Value| create(x.to_string().as_bytes(), None);
+        let parse = |x: &Value| create(x.to_string().as_bytes(), None, 42);
         let Request::Create {
             requested,
             mut resources,

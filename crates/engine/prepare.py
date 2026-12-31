@@ -185,7 +185,13 @@ def source(name, cache, resolve=False, admission=None, *, public=None):
                 },
                 262144,
             )
-        public.update(select(raw, pinned), response=raw.decode("utf-8"), source=name)
+        selected = select(raw, pinned)
+        reviewed = os.environ.get("SKIFFLET_EXPECTED_MANIFEST")
+        require(
+            reviewed is None or reviewed == "sha256:" + selected["manifest"],
+            "platform digest differs from the reviewed binding",
+        )
+        public.update(selected, response=raw.decode("utf-8"), source=name)
     if resolve:
         require(cache is None, "tag refresh requires registry access")
         pin = admission or PINS[name]

@@ -39,9 +39,9 @@ use std::{
 };
 
 const POLICY_CAPABILITY: &str = "policy";
-const BIN: &str = "/opt/skifflet-v0350/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v0350";
-const CONTROLLER: &str = "/system.slice/skifflet-v0350.service";
+const BIN: &str = "/opt/skifflet-v0360/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v0360";
+const CONTROLLER: &str = "/system.slice/skifflet-v0360.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 // Only the explicitly instrumented guest build checks root-owned, one-shot
@@ -231,7 +231,15 @@ fn dispatch(
                     json!({"outcome":"rejected","reason":"policy administration unavailable"}),
                 );
             }
-            return e.administer_policy(action);
+            let update = matches!(
+                action,
+                api::PolicyAction::Apply { .. } | api::PolicyAction::Revoke {}
+            );
+            let result = e.administer_policy(action);
+            if update && automatic() && !result.as_ref().is_ok_and(|v| v["outcome"] != "ok") {
+                pulls.invalidate_miss();
+            }
+            return result;
         }
         Compose { project, action } if hub::policy().is_some() => {
             return e.oci_compose(hello, project, action)
@@ -395,6 +403,10 @@ fn lock_controller() -> Result<fs::File> {
     lock.try_lock()?;
     Ok(lock)
 }
+pub(crate) fn automatic() -> bool {
+    env::var_os("SKIFFLET_AUTO_PULL").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
 pub(crate) fn importing() -> bool {
     env::var_os("SKIFFLET_IMPORT_ONLY").as_deref() == Some(std::ffi::OsStr::new("1"))
 }
@@ -470,8 +482,20 @@ fn main() -> Result<()> {
         return ledger::migrate(Path::new(BASE), &profile::deployment()?);
     }
     if role == "controller" {
+        if env::var_os("SKIFFLET_AUTO_PULL").is_some() {
+            ensure!(
+                automatic()
+                    && !importing()
+                    && lan::offline()
+                    && env::var("SKIFFLET_JOB_IMAGE").as_deref() == Ok("*")
+                    && hub::policy().is_some_and(|p| p.job_resources()
+                        && !p.allow_job_restart
+                        && !p.allow_private_network
+                        && !p.allow_terminal)
+            );
+        }
         if importing() {
-            ensure!(cg.trim() == "0::/system.slice/skifflet-v0350-import.service");
+            ensure!(cg.trim() == "0::/system.slice/skifflet-v0360-import.service");
             ensure!(
                 env::var_os("SKIFFLET_OFFLINE").is_none()
                     && env::var("SKIFFLET_JOB_IMAGE").as_deref() == Ok("*")

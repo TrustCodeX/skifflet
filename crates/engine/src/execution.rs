@@ -3,7 +3,7 @@ use super::*;
 use api::jobs::{Limits, RequestedLimits};
 use std::{io::Read, os::unix::fs::OpenOptionsExt};
 
-const DIRECTORY: &str = "/etc/skifflet-v0350";
+const DIRECTORY: &str = "/etc/skifflet-v0360";
 const LIMIT: u64 = api::MAX_POLICY as u64;
 
 #[derive(serde::Deserialize)]
@@ -11,6 +11,23 @@ const LIMIT: u64 = api::MAX_POLICY as u64;
 pub(super) struct Policy {
     version: u8,
     rules: Vec<Rule>,
+    #[serde(default, deserialize_with = "pins")]
+    imports: Option<Vec<Binding>>,
+    #[serde(skip)]
+    pub(super) fingerprint: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    image: String,
+    digest: String,
+}
+
+fn pins<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Vec<Binding>>, D::Error> {
+    <Vec<Binding> as serde::Deserialize>::deserialize(d).map(Some)
 }
 
 #[derive(serde::Deserialize)]
@@ -123,11 +140,33 @@ impl Flexible {
 impl Policy {
     fn parse(bytes: &[u8], host: &hub::Policy) -> Result<Self> {
         ensure!(bytes.len() as u64 <= LIMIT);
-        let rules: Self = serde_json::from_slice(bytes)?;
+        let mut rules: Self = serde_json::from_slice(bytes)?;
+        rules.fingerprint = digest(bytes);
+        ensure!(rules.imports.is_some() == (rules.version == 4));
+        if let Some(sources) = &rules.imports {
+            ensure!(sources.len() <= 8);
+            for (idx, b) in sources.iter().enumerate() {
+                ensure!(
+                    !b.image.starts_with("localhost/")
+                        && host.canonical(&b.image)? == b.image
+                        && valid_pin(&b.digest)
+                );
+                ensure!(b
+                    .image
+                    .split_once('@')
+                    .is_none_or(|(_, pin)| pin == b.digest));
+                ensure!(
+                    sources[..idx]
+                        .iter()
+                        .all(|prev| prev.image != b.image && prev.digest != b.digest),
+                    "ambiguous image binding"
+                );
+            }
+        }
         ensure!(
             rules.rules.len() <= 32
                 && (rules.version == 1
-                    || (matches!(rules.version, 2 | 3) && !rules.rules.is_empty()))
+                    || (matches!(rules.version, 2..=4) && !rules.rules.is_empty()))
         );
         for rule in &rules.rules {
             match (rules.version, rule) {
@@ -140,12 +179,20 @@ impl Policy {
                     ensure!(Scope::Public.permits(host, &r.argv));
                     resource_options(host, &r.resources, false, "000000000000")?;
                 }
-                (2, Rule::Flexible(r)) => r.check(host)?,
+                (2 | 4, Rule::Flexible(r)) => r.check(host)?,
                 (3, Rule::Import(r)) => r.check(host)?,
                 _ => anyhow::bail!("rule incompatible with policy version"),
             }
         }
         Ok(rules)
+    }
+
+    pub(super) fn expected(&self, source: &str) -> Option<&str> {
+        self.imports
+            .as_ref()?
+            .iter()
+            .find(|b| b.image == source)
+            .map(|b| b.digest.as_str())
     }
 
     pub(super) fn permits_pull(&self, host: &hub::Policy, source: &str) -> bool {
@@ -159,7 +206,7 @@ impl Policy {
     }
 
     pub(super) fn resolve(&self, j: &Job, request: RequestedLimits) -> Option<Limits> {
-        if j.terminal.is_some() {
+        if j.terminal.is_some() || self.expected(&j.image).is_some_and(|pin| pin != j.revision) {
             return None;
         }
         self.rules.iter().find_map(|rule| match rule {
@@ -195,7 +242,7 @@ pub(super) fn read(host: &hub::Policy) -> Result<Policy> {
 
 fn directory() -> Result<&'static Path> {
     let dir = Path::new(if importing() {
-        "/run/skifflet-v0350"
+        "/run/skifflet-v0360"
     } else {
         DIRECTORY
     });
@@ -248,20 +295,38 @@ fn publish(dir: &Path, bytes: &[u8]) -> Result<()> {
 fn candidate(bytes: &[u8], host: &hub::Policy) -> Result<Policy> {
     let policy = Policy::parse(bytes, host)?;
     ensure!(
-        (policy.version == 3) == importing(),
+        (policy.version == 3) == importing() && (policy.version == 4) == automatic(),
         "wrong policy for this controller phase"
     );
+    if let Some(sources) = &policy.imports {
+        for b in sources {
+            if let Some(entry) = hub::by_source(&b.image) {
+                ensure!(
+                    profile::revision(&entry.key)? == b.digest,
+                    "local revision conflicts with import pin"
+                );
+            }
+        }
+    }
     for (n, rule) in policy.rules.iter().enumerate() {
         let available = match rule {
             Rule::Import(_) => true,
             Rule::Exact(r) => hub::by_source(&r.image).is_some_and(|image| {
                 profile::revision(&image.key).is_ok_and(|rev| rev == r.digest)
             }),
-            Rule::Flexible(r) => hub::entries().any(|image| {
-                host.canonical(&image.source)
-                    .is_ok_and(|name| name == image.source)
-                    && profile::revision(&image.key).is_ok_and(|rev| r.selects(&image.source, &rev))
-            }),
+            Rule::Flexible(r) => {
+                policy
+                    .imports
+                    .iter()
+                    .flatten()
+                    .any(|b| r.selects(&b.image, &b.digest))
+                    || hub::entries().any(|image| {
+                        host.canonical(&image.source)
+                            .is_ok_and(|name| name == image.source)
+                            && profile::revision(&image.key)
+                                .is_ok_and(|rev| r.selects(&image.source, &rev))
+                    })
+            }
         };
         ensure!(
             available,
@@ -615,5 +680,50 @@ mod tests {
         assert!(imports(json!([]), &h).is_err());
         assert!(parse_flex(json!([good])).is_err());
         assert!(imports(json!(vec![good; 33]), &h).is_err());
+    }
+
+    #[test]
+    fn automatic_policy_requires_both_decisions() -> Result<()> {
+        let mut j = job();
+        let pin = json!({"image":j.image,"digest":j.revision});
+        let doc = json!({"version":4,"imports":[pin],"rules":[flexible()]});
+        let grant = Policy::parse(&serde_json::to_vec(&doc)?, &host())?;
+        assert_eq!(grant.expected(&j.image), Some(j.revision.as_str()));
+        assert_eq!(grant.expected("library/alpine:latest"), None);
+        assert!(!grant.permits_pull(&host(), &j.image));
+        j.resources.limits = grant.resolve(&j, Default::default()).unwrap();
+        assert!(grant.allows(&j));
+        j.resources.limits.memory_mib = 49;
+        assert!(!grant.allows(&j));
+        j.resources.limits.memory_mib = 48;
+        j.revision = format!("sha256:{}", "9".repeat(64));
+        assert!(!grant.allows(&j));
+        Ok(())
+    }
+    #[test]
+    fn automatic_sources_are_closed_and_unambiguous() {
+        let j = job();
+        let pin = json!({"image":j.image,"digest":j.revision});
+        let wrong = format!("sha256:{}", "9".repeat(64));
+        for items in [
+            json!(null),
+            json!([pin, pin]),
+            json!([pin,{"image":j.image,"digest":wrong}]),
+            json!([pin,{"image":"library/alpine:other","digest":j.revision}]),
+            json!([{"image":"alpine:3.22","digest":j.revision}]),
+            json!([{"image":"library/alpine:3.22","digest":"wrong"}]),
+            json!([{"image":format!("library/alpine@{wrong}"),"digest":j.revision}]),
+            json!([{"image":"library/alpine:3.22","digest":j.revision,"extra":true}]),
+        ] {
+            let doc = json!({"version":4,"imports":items,"rules":[flexible()]});
+            assert!(Policy::parse(doc.to_string().as_bytes(), &host()).is_err());
+        }
+        for doc in [
+            json!({"version":4,"rules":[flexible()]}),
+            json!({"version":2,"imports":[],"rules":[flexible()]}),
+            json!({"version":4,"imports":[pin],"rules":[rule(&j)]}),
+        ] {
+            assert!(Policy::parse(doc.to_string().as_bytes(), &host()).is_err());
+        }
     }
 }

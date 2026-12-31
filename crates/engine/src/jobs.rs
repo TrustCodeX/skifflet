@@ -11,8 +11,8 @@ use recovery::Lifecycle;
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::{cell::RefCell, collections::HashMap};
 
-const DRAIN: &str = "/run/skifflet-v0350/drain";
-const ENABLE: &str = "/run/skifflet-v0350/execution-enabled";
+const DRAIN: &str = "/run/skifflet-v0360/drain";
+const ENABLE: &str = "/run/skifflet-v0360/execution-enabled";
 const SQL: &str = "
 CREATE TABLE IF NOT EXISTS standalone(
  id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,revision TEXT NOT NULL,argv TEXT NOT NULL,created INTEGER NOT NULL,terminal TEXT NOT NULL,
@@ -121,6 +121,15 @@ enum Grant {
 }
 
 impl Engine {
+    pub(crate) fn current_approval(source: &str, policy: &str, pin: &str) -> bool {
+        automatic()
+            && hub::current()
+            && hub::policy().is_some_and(|host| {
+                execution::read(host)
+                    .is_ok_and(|p| p.fingerprint == policy && p.expected(source) == Some(pin))
+            })
+    }
+
     /// Check both the host and the live operator document on request, poll and publication.
     pub(crate) fn permitted_import(source: &str) -> bool {
         importing()
@@ -335,7 +344,7 @@ impl Engine {
                 "import requires an empty profile"
             );
             ensure!(
-                !Path::new("/etc/skifflet-v0350/execution.json").try_exists()?,
+                !Path::new("/etc/skifflet-v0360/execution.json").try_exists()?,
                 "revoke execution first"
             );
         }
@@ -529,7 +538,10 @@ impl Jobs {
             return Ok(json!({"status":403}));
         }
         let activation = activation(policy)?;
-        if activation.is_some() && pulls.busy() {
+        if activation.is_some()
+            && pulls.busy()
+            && !(automatic() && matches!(&req, Request::Pull { .. }))
+        {
             return Ok(json!({"status":409}));
         }
         let denied = json!({"status":403});
@@ -662,17 +674,24 @@ impl Jobs {
                 s.resize(size)?;
                 Ok(json!({"status":200}))
             }
-            Request::Pull { image, poll } => {
+            Request::Pull { peer, image, poll } => {
                 let Some(source) = self.scope.source(policy, &image) else {
                     return Ok(denied);
                 };
-                if (policy.job_resources() && !Engine::permitted_import(&source))
-                    || activation.is_some()
-                    || !jobs.is_empty()
-                {
-                    return Ok(denied);
-                }
-                let result = pulls.request(&source, poll.as_deref())?;
+                let result = if automatic() {
+                    let Some(Grant::Installed(p)) = &activation else {
+                        return Ok(denied);
+                    };
+                    pulls.fetch_missing(peer, &source, &p.fingerprint, poll.as_deref())?
+                } else {
+                    if (policy.job_resources() && !Engine::permitted_import(&source))
+                        || activation.is_some()
+                        || !jobs.is_empty()
+                    {
+                        return Ok(denied);
+                    }
+                    pulls.request(&source, poll.as_deref())?
+                };
                 Ok(match result["outcome"].as_str() {
                     Some("ok") => {
                         let entry = hub::by_source(&source).context("missing publication")?;
@@ -681,10 +700,12 @@ impl Jobs {
                     }
                     Some("pending") => json!({"status":202,"poll":result["pull"]}),
                     Some("conflict") => conflict,
+                    Some("rejected") => denied,
                     _ => json!({"status":503}),
                 })
             }
             Request::Create {
+                peer,
                 requested,
                 image,
                 name,
@@ -705,8 +726,16 @@ impl Jobs {
                 {
                     return Ok(denied);
                 }
-                let Some(entry) = hub::by_source(&source) else {
-                    return Ok(json!({"status":404}));
+                let entry = hub::by_source(&source);
+                let revision = match (entry, &marker) {
+                    (Some(e), _) => profile::revision(&e.key)?,
+                    (None, Grant::Installed(p)) if automatic() && peer != 0 => {
+                        let Some(pin) = p.expected(&source) else {
+                            return Ok(denied);
+                        };
+                        pin.to_owned()
+                    }
+                    _ => return Ok(json!({"status":404})),
                 };
                 let id = digest(uuid()?);
                 let name = name.unwrap_or_else(|| format!("job-{}", &id[..12]));
@@ -723,7 +752,7 @@ impl Jobs {
 
                     name,
                     image: source,
-                    revision: profile::revision(&entry.key)?,
+                    revision,
                     argv,
                     terminal,
                     invocation: None,
@@ -752,6 +781,13 @@ impl Jobs {
                 }
                 if options(policy, &job).is_err() {
                     return Ok(denied);
+                }
+                if entry.is_none() {
+                    let Grant::Installed(p) = marker else {
+                        return Ok(denied);
+                    };
+                    pulls.remember(peer, job.image, job.revision, p.fingerprint);
+                    return Ok(json!({"status":404}));
                 }
                 intent(&job)?;
                 // Check the entire set before allocating a missing member.
