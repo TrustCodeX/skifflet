@@ -54,3 +54,8 @@ and revocation. Admit at most two offline, read-only UID 65532 jobs
 bounded by one CPU, 64 MiB and 32 tasks each. No downloads, credentials,
 mounts, ports, firewall change, reboot, release or merge. Revoke trial
 grants and leave earlier installations unchanged.
+
+## Evidence
+
+The [Docker CLI trial](../../validation/v0380/README.md) records reference
+protection, alias persistence and pruning in the [offline profile](../../packaging/v0380/README.md).
