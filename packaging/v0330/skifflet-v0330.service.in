@@ -1,0 +1,31 @@
+[Unit]
+Description=Skifflet offline standalone controller (Linux preview)
+After=local-fs.target nftables.service
+Wants=skifflet-v0330-drain.service
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Service]
+Type=exec
+Environment=SKIFFLET_JOB_IMAGE=*
+Environment=SKIFFLET_OFFLINE=1
+RuntimeDirectory=skifflet-v0330
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+StateDirectory=skifflet-v0330
+StateDirectoryMode=0700
+UMask=0077
+ExecStartPre=/usr/bin/install -d -o 0 -g 65521 -m0750 /run/skifflet-v0330-jobs
+ExecStartPre=/usr/bin/install -d -o 65521 -g @GID@ -m0710 /run/skifflet-v0330-standalone
+ExecStart=/opt/skifflet-v0330/skifflet-engine controller
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=15s
+LimitCORE=0
+MemoryMax=2G
+TasksMax=48
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32 10.42.0.0/23
+
+[Install]
+WantedBy=multi-user.target

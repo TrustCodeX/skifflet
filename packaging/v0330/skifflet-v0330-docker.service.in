@@ -1,0 +1,31 @@
+[Unit]
+Description=Skifflet private Docker API adapter
+Wants=skifflet-v0330.service
+After=skifflet-v0330.service
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Service]
+Type=exec
+Environment=SKIFFLET_CLIENT_UID=@UID@
+UMask=0077
+ExecStart=/usr/bin/setpriv --reuid=65521 --regid=@GID@ --groups=65521 --bounding-set=-all --no-new-privs /opt/skifflet-v0330/skifflet-docker --jobs
+Restart=on-failure
+RestartSec=2s
+LimitCORE=0
+MemoryMax=32M
+TasksMax=12
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SETGID CAP_SETUID CAP_SETPCAP
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/run/skifflet-v0330-standalone
+InaccessiblePaths=-/run/skifflet-v0330 /var/lib/skifflet-v0330 /etc/skifflet-v0330 -/run/systemd/private -/run/dbus -/var/log/journal -/run/log/journal
+
+[Install]
+WantedBy=multi-user.target

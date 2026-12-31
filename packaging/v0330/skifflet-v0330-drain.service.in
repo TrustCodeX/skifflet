@@ -1,0 +1,14 @@
+[Unit]
+Description=Record Skifflet service intent before system shutdown
+After=skifflet-v0330.service
+RefuseManualStop=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=/bin/sh /opt/skifflet-v0330/drain.sh
+TimeoutStopSec=12s
+UMask=0077
+NoNewPrivileges=yes
+PrivateNetwork=yes
