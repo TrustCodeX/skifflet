@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "rules": [
+    {
+      "repository": "library/alpine",
+      "command": "any",
+      "max_args": 8,
+      "max_argv_bytes": 256,
+      "limits": {
+        "cpu_millis": 500,
+        "memory_mib": 48,
+        "pids": 16
+      }
+    }
+  ]
+}
