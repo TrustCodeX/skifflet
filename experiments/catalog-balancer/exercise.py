@@ -1,13 +1,15 @@
-"""Observe a reporter freeze through the private loopback API."""
+"""Observe one publisher interruption or rolling replacement over loopback."""
 
+import argparse
 import http.client
 import json
-import sys
 import time
 
-if sys.argv[1:] not in (["A"], ["B"]):
-    raise SystemExit("usage: exercise.py A|B")
-node = sys.argv[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("node", choices=("A", "B"))
+parser.add_argument("--replacement", action="store_true")
+args = parser.parse_args()
+node = args.node
 peer = "B" if node == "A" else "A"
 
 
@@ -33,7 +35,7 @@ print(json.dumps(start), flush=True)
 rows = []
 seen = False
 restored = 0
-until = time.monotonic() + 72
+until = time.monotonic() + (300 if args.replacement else 130)
 while time.monotonic() < until:
     begin = time.monotonic()
     try:
@@ -53,8 +55,10 @@ while time.monotonic() < until:
         }
         if observation["membership"] == "expired":
             seen = True
-        if seen and prior["eligible"] == ["A", "B"]:
+        if seen and prior["eligible"] == after["eligible"] == ["A", "B"]:
             restored += 1
+        else:
+            restored = 0
     except (
         OSError,
         ValueError,
@@ -65,7 +69,7 @@ while time.monotonic() < until:
         row = {"ts": time.time(), "status": 0, "error": type(exc).__name__}
     rows.append(row)
     print(json.dumps(row), flush=True)
-    if restored == 8:
+    if restored == 12:
         break
     time.sleep(max(0.02, 0.5 - time.monotonic() + begin))
 end = catalog()
@@ -94,7 +98,9 @@ assert (
     and summary["peer"] == summary["expired"]
 )
 assert (
-    summary["same"]
+    end["sources"][peer] == start["sources"][peer]
+    and (end["sources"][node]["instance"] != start["sources"][node]["instance"]) == args.replacement
+    and summary["same"] == (not args.replacement)
     and summary["readmitting"] > 0
     and summary["restored"] in ("ABABABAB", "BABABABA")
 )

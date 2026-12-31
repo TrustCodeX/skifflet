@@ -5,6 +5,8 @@ Compose catalog to the [stage 10 receiver](../stage10/receiver.py) and its
 [stage 7 inventory](../stage7/reports.py). It implements a single synthetic
 HTTP interface. The engine does not depend on the collector or the edge.
 
+[Rolling upgrade procedure and native failover results](rollout.md)
+
 ## Flow
 
 1. A network-isolated [publisher](publisher.py) runs a fixed local
