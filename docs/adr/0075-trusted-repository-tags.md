@@ -51,3 +51,9 @@ Docker Hub destinations for at most 120 seconds with expiry and verified
 restoration, without guest DNS. Allow at most two offline UID 65532 jobs
 with read-only roots, one CPU, 64 MiB and 32 tasks each. No credentials,
 volumes, ports, reboot, release or merge. Preserve existing deployments.
+
+## Evidence
+
+The [Docker CLI trial](../../validation/v0370/README.md) documents the
+simulated old binding, live refresh and controller restart. The
+[operator guide](../../packaging/v0370/README.md) describes version 5.

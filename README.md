@@ -5,6 +5,28 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Refresh a trusted Docker Hub tag
+
+**Linux 0.37.0-dev.1** · [Operator guide](packaging/v0370/README.md) · [Docker CLI trial](validation/v0370/README.md)
+
+A dedicated account can now use the original Docker CLI to fetch tags
+from operator-selected repositories. The host and execution policies
+still bound which commands can run. In the prepared guest with the
+operator grant and temporary importer window active, try
+
+```sh
+export DOCKER_CONFIG="$HOME/.docker-skifflet-v0370" DOCKER_CONTEXT=skifflet-v0370
+docker pull alpine:3.22
+docker run --pull=always --name version alpine:3.22 cat /etc/alpine-release
+docker rm version
+```
+
+A normal run uses the cached tag first. Refresh selects a verified
+manifest for future containers. Already created containers keep their
+original revision. Trusting a publisher allows future code changes.
+Use the pinned profile below when each revision needs prior approval.
+These previews use separate installations and are locked by default.
+
 ## Run a reviewed image from an empty store
 
 **Linux 0.36.0-dev.1** · [Operator guide](packaging/v0360/README.md) · [Cold and cached runs](validation/v0360/README.md)
