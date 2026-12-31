@@ -5,6 +5,30 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Run approved applications directly from the terminal
+
+**Linux 0.33.0-dev.1** · [Install and manage policy](packaging/v0330/README.md) · [Sales API and report](validation/v0330/README.md)
+
+The original Docker CLI runs without sudo for a selected login on a
+dedicated guest. The operator manages grants with the native CLI. With
+the [demo rule](packaging/v0330/demo.json) enabled, try
+
+```sh
+docker context show
+docker run --name demo alpine:3.22 id
+docker ps -a
+docker rm demo
+```
+
+The context is `skifflet`. The container prints `uid=65532 gid=65532`.
+Use `sudo skifflet policy show` to inspect the active grant. The engine
+checks the complete rule and local image digest before admission.
+A fresh installation starts locked. The Docker API remains a subset.
+
+The application trial used a separate policy to run a Python HTTP
+service, recreate it against retained order data and generate an
+independent read-only report in Alpine.
+
 ## Use an installed Docker endpoint
 
 **Linux 0.32.0-dev.1** · [Install and configure](packaging/v0320/README.md) · [Guest results](validation/v0320/README.md)
@@ -183,6 +207,7 @@ has a separate, fixed workload profile.
 
 | Linux preview | Context | Verified operations |
 | --- | --- | --- |
+| [0.33](validation/v0330/README.md) | `skifflet` | Run Docker directly and administer policy with the native CLI |
 | [0.32](validation/v0320/README.md) | `skifflet` | Use an installed adapter and persist exact execution rules across boots |
 | [0.31](validation/v0310/README.md) | `skifflet-jobs` | Recover HTTP after controller and application failures and an automatic systemd drain |
 | [0.30](validation/v0300/README.md) | `skifflet-jobs` | Forward TERM with `--init`, retry failed commands and recover services after an orderly reboot |
