@@ -1,0 +1,31 @@
+[Unit]
+Description=Skifflet offline image controller (Linux preview)
+After=local-fs.target nftables.service
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Service]
+Type=exec
+Environment=SKIFFLET_JOB_IMAGE=*
+Environment=SKIFFLET_OFFLINE=1
+Environment=SKIFFLET_AUTO_PULL=1
+Environment=SKIFFLET_LOCAL_IMAGES=1
+PrivateNetwork=yes
+RuntimeDirectory=skifflet-v0380
+RuntimeDirectoryMode=0700
+StateDirectory=skifflet-v0380
+StateDirectoryMode=0700
+UMask=0077
+ExecStartPre=/usr/bin/install -d -o 0 -g 65516 -m0750 /run/skifflet-v0380-jobs
+ExecStartPre=/usr/bin/install -d -o 65516 -g @GID@ -m0710 /run/skifflet-v0380-standalone
+ExecStart=/opt/skifflet-v0380/skifflet-engine controller
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=15s
+LimitCORE=0
+MemoryMax=2G
+TasksMax=48
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
