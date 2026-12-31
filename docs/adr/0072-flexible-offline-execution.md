@@ -85,3 +85,9 @@ and verify the existing default Docker context and demo are unchanged.
 The [Linux trial](../../validation/v0340/README.md) compares the original
 Docker client view with live kernel controls. See the [operator guide](../../packaging/v0340/README.md)
 for installation, policy semantics and revocation.
+
+## Related proposal
+
+[ADR 0073](0073-policy-controlled-hub-import.md) proposes separate
+operator grants for public imports and offline execution through the
+same private Docker context.

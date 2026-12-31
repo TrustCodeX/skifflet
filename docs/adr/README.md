@@ -78,6 +78,7 @@ would change the decision. The first record establishes the process.
 | [0070](0070-installed-docker-adapter-and-execution-policy.md) | How can a persistent Docker endpoint admit only reviewed commands and resources across boots? [Trial](../../validation/v0320/README.md) | Proposed |
 | [0071](0071-terminal-access-and-policy-administration.md) | How can a terminal user run approved Docker commands while native policy administration stays restricted to the operator? [Trial](../../validation/v0330/README.md) | Proposed |
 | [0072](0072-flexible-offline-execution.md) | How can an operator delegate arbitrary offline commands across verified local images within configurable resource ceilings? [Trial](../../validation/v0340/README.md) | Proposed |
+| [0073](0073-policy-controlled-hub-import.md) | How can the Docker CLI import public Hub images without expanding the authority of flexible offline jobs? | Proposed |
 
 ## Linux Compose review sequence
 
