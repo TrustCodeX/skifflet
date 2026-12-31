@@ -101,6 +101,16 @@ pub fn launch(i: &Intent) -> Result<()> {
         c.args(["-p", prop]);
     }
     #[cfg(feature = "network")]
+    if i.service {
+        // Reverse shutdown order: record intent, stop workloads, stop controller.
+        c.args([
+            "-p",
+            "After=skifflet-v0370.service",
+            "-p",
+            "Before=skifflet-v0370-drain.service",
+        ]);
+    }
+    #[cfg(feature = "network")]
     if i.terminal_job {
         c.args(["-p", "RuntimeMaxSec=60s"]);
     } else if i.terminal.is_some() {

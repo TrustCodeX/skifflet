@@ -4,7 +4,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-const FILE: &str = "/opt/skifflet-v0290/hub.json";
+const FILE: &str = "/opt/skifflet-v0370/hub.json";
 static EPOCH: OnceLock<String> = OnceLock::new();
 pub fn epoch() -> Option<&'static str> {
     EPOCH.get().map(String::as_str)
@@ -27,7 +27,9 @@ pub struct Grant {
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     repositories: Vec<String>,
-    require_digest: bool,
+    pub(crate) require_digest: bool,
+    #[serde(default)]
+    pub(crate) dynamic_tags: bool,
     #[serde(default)]
     environment: Vec<String>,
     #[serde(default)]
@@ -57,6 +59,10 @@ pub struct Policy {
     pub job_ports: Vec<api::jobs::Port>,
     #[serde(default)]
     pub allow_services: bool,
+    #[serde(default)]
+    pub allow_job_init: bool,
+    #[serde(default)]
+    pub allow_job_restart: bool,
 }
 
 fn component(part: &str) -> bool {
@@ -127,6 +133,10 @@ impl Policy {
                 || (self.job_volume.is_some() && port.host == 18080 && port.target == 8080))
     }
     fn checked(self) -> Result<Self> {
+        ensure!(
+            (!self.allow_job_init && !self.allow_job_restart) || self.allow_services,
+            "standalone lifecycle grants require services"
+        );
         if self.job_resources() {
             ensure!(
                 !self.allow_terminal && !self.allow_oci_compose && self.allow_commands,
@@ -288,11 +298,100 @@ pub fn by_key(key: &str) -> Option<&'static Entry> {
 }
 pub fn by_source(input: &str) -> Option<&'static Entry> {
     let canonical = policy()?.canonical(input).ok()?;
+    if dynamic() {
+        return by_key(tags().ok()?.get(&canonical)?);
+    }
     entries().find(|e| e.source == canonical)
 }
+pub fn dynamic() -> bool {
+    policy().is_some_and(|p| p.dynamic_tags)
+}
+
+fn repository_of(source: &str) -> Option<&str> {
+    source
+        .split_once(':')
+        .filter(|_| !source.contains('@'))
+        .map(|(repo, _)| repo)
+}
+
+pub fn same_repository(left: &str, right: &str) -> bool {
+    repository_of(left).is_some_and(|repo| Some(repo) == repository_of(right))
+}
+
+// A saved job owns its manifest, even if another pull has moved its tag.
+pub fn for_job(source: &str, revision: &str) -> Option<&'static Entry> {
+    if !dynamic() {
+        return by_source(source);
+    }
+    let entry = by_key(&format!("oci@{revision}"))?;
+    same_repository(&entry.source, source).then_some(entry)
+}
+
+type Tags = std::collections::BTreeMap<String, String>;
+fn validate_tags(bindings: &Tags) -> Result<()> {
+    ensure!(bindings.len() <= 32);
+    let host = policy().context("missing policy")?;
+    for (source, key) in bindings {
+        let entry = by_key(key).context("unknown tag revision")?;
+        ensure!(host.canonical(source)? == *source && same_repository(source, &entry.source));
+    }
+    Ok(())
+}
+
+pub fn tags() -> Result<Tags> {
+    let file = Path::new(BASE).join("tags.json");
+    let m = file.symlink_metadata()?;
+    ensure!(
+        m.is_file()
+            && m.uid() == 0
+            && m.nlink() == 1
+            && m.mode() & 0o7777 == 0o400
+            && m.len() <= 16384
+    );
+    let raw = fs::read(file)?;
+    let bindings: Tags = serde_json::from_slice(&raw)?;
+    ensure!(
+        serde_json::to_vec(&bindings)? == raw,
+        "noncanonical tag index"
+    );
+    validate_tags(&bindings)?;
+    Ok(bindings)
+}
+
+// The controller is the only writer. Unbound content from an interrupted
+// publication remains invisible to tag resolution, including on restore.
+pub fn bind(source: &str, key: String) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut bindings = tags()?;
+    bindings.insert(source.into(), key);
+    validate_tags(&bindings)?;
+    let data = serde_json::to_vec(&bindings)?;
+    ensure!(data.len() <= 16384);
+    let dir = Path::new(BASE);
+    let nonce = fs::read_to_string("/proc/sys/kernel/random/uuid")?;
+    let tmp = dir.join(format!(".tags-{}", nonce.trim()));
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o400)
+        .open(&tmp)?;
+    let result = (|| -> Result<()> {
+        f.write_all(&data)?;
+        f.sync_all()?;
+        fs::rename(&tmp, dir.join("tags.json"))?;
+        fs::File::open(dir)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
 pub fn register(entry: Entry) -> Result<()> {
     for old in entries() {
-        if old.source == entry.source || old.key == entry.key {
+        if (!dynamic() && old.source == entry.source) || old.key == entry.key {
             ensure!(
                 old.key == entry.key
                     && old.source == entry.source
@@ -392,12 +491,28 @@ pub fn restore() -> Result<()> {
         );
         register(entry)?;
     }
+    if dynamic() {
+        tags()?;
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aliases_never_cross_repository_or_reference_kind() {
+        assert!(same_repository("library/alpine:a", "library/alpine:b"));
+        for other in [
+            "library/alpine2:b",
+            "library/busybox:a",
+            "library/alpine@sha256:abc",
+            "alpine:a",
+        ] {
+            assert!(!same_repository("library/alpine:a", other));
+        }
+    }
     #[test]
     fn verify_source_before_accepting_a_pin() {
         let d = json!({"schemaVersion":2,"mediaType":SCHEMA2}).to_string();
@@ -452,6 +567,7 @@ mod tests {
         Policy {
             environment: vec![],
             repositories: vec!["*".into()],
+            dynamic_tags: false,
             require_digest: false,
             allow_private_network: false,
             allow_oci_compose: false,
@@ -468,6 +584,8 @@ mod tests {
             job_volumes: Default::default(),
             job_ports: vec![],
             allow_services: false,
+            allow_job_init: false,
+            allow_job_restart: false,
         }
     }
     #[test]

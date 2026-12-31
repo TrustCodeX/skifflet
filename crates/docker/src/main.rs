@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SOCKET: &str = "/run/skifflet-v0290-docker/api.sock";
+const SOCKET: &str = "/run/skifflet-v0370-docker/api.sock";
 const VERSION: &str = "1.56";
 
 fn snapshot() -> Result<Snapshot> {
@@ -144,11 +144,12 @@ fn handle(request: &[u8], uid: u32, read: impl FnOnce() -> Result<Snapshot>) -> 
     route(method, target, read)
 }
 
-fn serve(mut s: UnixStream, uid: u32) -> Result<()> {
-    api::require_uid(&s, uid)?;
+fn serve(mut s: UnixStream, uid: u32, client: u32) -> Result<()> {
     if uid == api::jobs::UID {
-        return jobs::serve(s);
+        let pid = api::client_pid(&s, client)?;
+        return jobs::serve(s, pid);
     }
+    api::require_uid(&s, uid)?;
     let mut buf = [0; 8192];
     let mut used = 0;
     let until = Instant::now() + Duration::from_secs(2);
@@ -222,19 +223,29 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (uid, socket) = match args.as_slice() {
         [] => (UID, SOCKET),
-        [flag] if flag == "--control" => (api::control::UID, "/run/skifflet-v0290-writer/api.sock"),
-        [flag] if flag == "--jobs" => (api::jobs::UID, "/run/skifflet-v0290-standalone/api.sock"),
+        [flag] if flag == "--control" => (api::control::UID, "/run/skifflet-v0370-writer/api.sock"),
+        [flag] if flag == "--jobs" => (api::jobs::UID, "/run/skifflet-v0370-standalone/api.sock"),
         _ => anyhow::bail!("expected no arguments, --jobs or --control"),
     };
     ensure!(unsafe { libc::geteuid() } == uid);
     let path = Path::new(socket);
     let dir = path.parent().unwrap().symlink_metadata()?;
-    ensure!(dir.is_dir() && dir.uid() == uid && dir.mode() & 0o7777 == 0o700);
+    ensure!(dir.is_dir() && dir.uid() == uid);
+    let (client, mode) = if uid == api::jobs::UID {
+        let client: u32 = std::env::var("SKIFFLET_CLIENT_UID")?.parse()?;
+        ensure!((1000..60000).contains(&client));
+        ensure!(dir.gid() == unsafe { libc::getegid() } && dir.gid() != 0);
+        ensure!(dir.mode() & 0o7777 == 0o710);
+        (client, 0o660)
+    } else {
+        ensure!(dir.mode() & 0o7777 == 0o700);
+        (uid, 0o600)
+    };
     unsafe {
         libc::umask(0o077);
     }
     let (_lock, listener) = bind(path)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
     for s in listener.incoming() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static WORKERS: AtomicUsize = AtomicUsize::new(0);
@@ -258,7 +269,7 @@ fn main() -> Result<()> {
             .stack_size(512 * 1024)
             .spawn(move || {
                 let _slot = slot;
-                let _ = serve(s, uid);
+                let _ = serve(s, uid, client);
             });
     }
     Ok(())

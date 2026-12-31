@@ -19,9 +19,11 @@ pub use compose::{
 };
 mod launch;
 pub use launch::{cpu, valid_name, Launch};
-pub const SOCKET: &str = "/run/skifflet-v0290/api.sock";
+pub const SOCKET: &str = "/run/skifflet-v0370/api.sock";
 pub const VERSION: [u16; 2] = [0, 2];
-pub const MAX_REQUEST: usize = 16384;
+pub const MAX_POLICY: usize = 16384;
+// Leave room for JSON escaping in the native policy command envelope.
+pub const MAX_REQUEST: usize = 2 * MAX_POLICY + 1024;
 pub const MAX_REPLY: usize = 65536;
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -121,8 +123,20 @@ pub fn counter() -> Value {
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(tag = "command", rename_all = "lowercase", deny_unknown_fields)]
+pub enum PolicyAction {
+    Show {},
+    Validate { document: String },
+    Apply { document: String },
+    Revoke {},
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Operation {
+    Policy {
+        action: PolicyAction,
+    },
     Compose {
         project: Value,
         action: ComposeAction,
@@ -201,6 +215,10 @@ pub fn authenticate(socket: &UnixStream) -> Result<()> {
 }
 
 pub fn require_uid(socket: &UnixStream, uid: u32) -> Result<()> {
+    client_pid(socket, uid).map(|_| ())
+}
+
+pub fn client_pid(socket: &UnixStream, uid: u32) -> Result<u32> {
     let mut peer = libc::ucred {
         pid: 0,
         uid: !0,
@@ -221,7 +239,8 @@ pub fn require_uid(socket: &UnixStream, uid: u32) -> Result<()> {
         status == 0 && size as usize == std::mem::size_of_val(&peer) && peer.uid == uid,
         "unexpected peer"
     );
-    Ok(())
+    ensure!(peer.pid > 0, "missing peer process");
+    Ok(peer.pid as u32)
 }
 
 pub fn send(socket: &mut UnixStream, msg: &impl Serialize, limit: usize) -> Result<()> {

@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "image": "library/python@sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391",
+      "digest": "sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391",
+      "argv": [
+        "python3",
+        "-B",
+        "-c",
+        "import sys;exec(chr(10).join(sys.argv[1:]))",
+        "import http.server as h",
+        "import json",
+        "import re",
+        "from pathlib import Path",
+        "store = Path(\"/data/orders\")",
+        "store.touch()",
+        "class Orders(h.BaseHTTPRequestHandler):",
+        "    def do_GET(self):",
+        "        if self.path != \"/orders\":",
+        "            return self.send_error(404)",
+        "        amounts = list(map(int, store.read_text().splitlines()))",
+        "        self.send_response(200)",
+        "        self.send_header(\"Content-Type\", \"application/json\")",
+        "        self.end_headers()",
+        "        self.wfile.write(json.dumps(dict(count=len(amounts), cents=sum(amounts))).encode())",
+        "    def do_POST(self):",
+        "        if not re.fullmatch(\"/orders/[1-9][0-9]{0,4}\", self.path):",
+        "            return self.send_error(400)",
+        "        with store.open(\"a\") as out:",
+        "            print(self.path[8:], file=out)",
+        "        self.send_response(201)",
+        "        self.end_headers()",
+        "h.HTTPServer((\"\", 8080), Orders).serve_forever()"
+      ],
+      "resources": {
+        "env": [],
+        "volumes": [
+          {
+            "name": "sales-data",
+            "target": "/data",
+            "readonly": false
+          }
+        ],
+        "ports": [
+          {
+            "host": 18080,
+            "target": 8080
+          }
+        ],
+        "detached": true,
+        "init": true,
+        "restart": "no"
+      }
+    },
+    {
+      "image": "library/alpine:3.22",
+      "digest": "sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63",
+      "argv": [
+        "awk",
+        "{n++; s+=$1} END {printf \"orders=%d cents=%d\\n\",n,s}",
+        "/data/orders"
+      ],
+      "resources": {
+        "env": [],
+        "volumes": [
+          {
+            "name": "sales-data",
+            "target": "/data",
+            "readonly": true
+          }
+        ],
+        "ports": [],
+        "detached": false,
+        "init": false,
+        "restart": "no"
+      }
+    },
+    {
+      "image": "library/alpine:3.22",
+      "digest": "sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63",
+      "argv": [
+        "unlink",
+        "/data/orders"
+      ],
+      "resources": {
+        "env": [],
+        "volumes": [
+          {
+            "name": "sales-data",
+            "target": "/data",
+            "readonly": false
+          }
+        ],
+        "ports": [],
+        "detached": false,
+        "init": false,
+        "restart": "no"
+      }
+    }
+  ]
+}

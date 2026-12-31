@@ -1,4 +1,4 @@
-//! PID 1 for Alpine sleep and monitored OCI services. No host control channel.
+//! PID 1 for standalone jobs, Alpine sleep and monitored OCI services. No host control channel.
 mod health;
 use libc::{SIGCHLD, SIGTERM};
 use std::{io, process::ExitCode};
@@ -8,9 +8,15 @@ extern "C" fn caught(_: libc::c_int) {}
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let mut monitor = None;
+    let mut standalone = false;
     let mut forward = SIGTERM;
     let command = match args.next().as_deref() {
         None => vec!["/bin/busybox".to_owned(), "sleep".into(), "8".into()],
+        Some("child") => {
+            // The Docker client owns both streams and the observed exit status.
+            standalone = true;
+            args.collect()
+        }
         Some(mode @ ("interrupt" | "monitor")) => {
             if mode == "interrupt" {
                 forward = libc::SIGINT;
@@ -82,13 +88,17 @@ fn main() -> ExitCode {
             if child == pid {
                 if libc::WIFEXITED(status) {
                     let code = libc::WEXITSTATUS(status);
-                    println!("skifflet-init reaped exit={code}");
+                    if !standalone {
+                        println!("skifflet-init reaped exit={code}");
+                    }
                     return ExitCode::from(code as u8);
                 }
                 if libc::WIFSIGNALED(status) {
                     let sig = libc::WTERMSIG(status);
-                    println!("skifflet-init reaped signal={sig}");
-                    if forwarded && sig == forward {
+                    if !standalone {
+                        println!("skifflet-init reaped signal={sig}");
+                    }
+                    if !standalone && forwarded && sig == forward {
                         return ExitCode::SUCCESS;
                     }
                     return ExitCode::from((128 + sig) as u8);
@@ -118,7 +128,9 @@ fn main() -> ExitCode {
             }
             if sig == SIGTERM && !forwarded && libc::kill(pid, forward) == 0 {
                 forwarded = true;
-                println!("skifflet-init forwarded signal={forward}");
+                if !standalone {
+                    println!("skifflet-init forwarded signal={forward}");
+                }
             }
         }
     }

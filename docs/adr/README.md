@@ -73,6 +73,14 @@ would change the decision. The first record establishes the process.
 | [0065](0065-docker-interactive-terminal.md) | How can the Docker CLI attach an interactive shell at start or inside a running container? | Proposed |
 | [0066](0066-docker-run-resources.md) | How can Docker run configure a standalone job, retain its data and publish one private TCP service? | Proposed |
 | [0067](0067-docker-standalone-services.md) | How can a detached Docker service hold multiple named volumes and TCP mappings until stopped? | Proposed |
+| [0068](0068-standalone-restart-and-init.md) | When may a detached service restart, recover after boot and delegate PID 1 to init? [Trial](../../validation/v0300/README.md) | Proposed |
+| [0069](0069-installed-controller-recovery.md) | How can an installed controller recover failed services without duplicating workloads or undoing a stop? [Trial](../../validation/v0310/README.md) | Proposed |
+| [0070](0070-installed-docker-adapter-and-execution-policy.md) | How can a persistent Docker endpoint admit only reviewed commands and resources across boots? [Trial](../../validation/v0320/README.md) | Proposed |
+| [0071](0071-terminal-access-and-policy-administration.md) | How can a terminal user run approved Docker commands while native policy administration stays restricted to the operator? [Trial](../../validation/v0330/README.md) | Proposed |
+| [0072](0072-flexible-offline-execution.md) | How can an operator delegate arbitrary offline commands across verified local images within configurable resource ceilings? [Trial](../../validation/v0340/README.md) | Proposed |
+| [0073](0073-policy-controlled-hub-import.md) | How can the Docker CLI import public Hub images without expanding the authority of flexible offline jobs? [Trial](../../validation/v0350/README.md) | Proposed |
+| [0074](0074-automatic-pull-on-miss.md) | How can Docker run fetch a missing, pre-reviewed image while keeping execution and download grants independent? [Trial](../../validation/v0360/README.md) | Proposed |
+| [0075](0075-trusted-repository-tags.md) | How can an operator trust a repository to update tags without changing existing containers? [Trial](../../validation/v0370/README.md) | Proposed |
 
 ## Linux Compose review sequence
 

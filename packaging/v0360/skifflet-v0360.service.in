@@ -1,0 +1,30 @@
+[Unit]
+Description=Skifflet automatic pull controller (Linux preview)
+After=local-fs.target nftables.service
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Service]
+Type=exec
+Environment=SKIFFLET_JOB_IMAGE=*
+Environment=SKIFFLET_OFFLINE=1
+Environment=SKIFFLET_AUTO_PULL=1
+BindReadOnlyPaths=/opt/skifflet-v0360/hosts:/etc/hosts
+RuntimeDirectory=skifflet-v0360
+RuntimeDirectoryMode=0700
+StateDirectory=skifflet-v0360
+StateDirectoryMode=0700
+UMask=0077
+ExecStartPre=/usr/bin/install -d -o 0 -g 65518 -m0750 /run/skifflet-v0360-jobs
+ExecStartPre=/usr/bin/install -d -o 65518 -g @GID@ -m0710 /run/skifflet-v0360-standalone
+ExecStart=/opt/skifflet-v0360/skifflet-engine controller
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=15s
+LimitCORE=0
+MemoryMax=2G
+TasksMax=48
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=multi-user.target

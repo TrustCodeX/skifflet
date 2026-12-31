@@ -1,6 +1,6 @@
 //! Dedicated Docker CLI profile with bounded request bodies and one request per socket.
 use super::*;
-use api::jobs::{Action, Mount, Request, Resources};
+use api::jobs::{Action, Mount, Request, Resources, Restart};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -201,7 +201,16 @@ fn run_resources(v: &Value, defaults: &mut Value) -> Result<Resources> {
     Ok(resources)
 }
 
-fn create(body: &[u8], name: Option<String>) -> Result<Request> {
+fn restart_policy(value: Restart) -> Value {
+    let (name, count) = match value {
+        Restart::No => ("no", 0),
+        Restart::UnlessStopped => ("unless-stopped", 0),
+        Restart::OnFailure(n) => ("on-failure", n),
+    };
+    json!({"Name":name,"MaximumRetryCount":count})
+}
+
+fn create(body: &[u8], name: Option<String>, peer: u32) -> Result<Request> {
     let mut v: Value = serde_json::from_slice(body)?;
     ensure!(unique(body, &v));
     let obj = v.as_object_mut().context("object")?;
@@ -224,24 +233,57 @@ fn create(body: &[u8], name: Option<String>) -> Result<Request> {
     if matches!(v["User"].as_str(), Some("65532" | "65532:65532")) {
         defaults["User"] = v["User"].clone();
     }
-    for (k, limit) in [
-        ("Memory", json!(64 << 20)),
-        ("NanoCpus", json!(1000000000)),
-        ("PidsLimit", json!(32)),
-        ("ReadonlyRootfs", json!(true)),
-    ] {
-        if v["HostConfig"][k] == limit {
-            defaults["HostConfig"][k] = limit;
-        }
+    if v["HostConfig"]["ReadonlyRootfs"] == true {
+        defaults["HostConfig"]["ReadonlyRootfs"] = json!(true);
     }
+    // Docker uses zero for an omitted limit. Never round or truncate.
+    let mut limit = |name: &str, unit: u64| -> Result<Option<u16>> {
+        let raw = v["HostConfig"][name]
+            .as_u64()
+            .context("expected unsigned limit")?;
+        ensure!(raw % unit == 0);
+        defaults["HostConfig"][name] = json!(raw);
+        Ok(if raw == 0 {
+            None
+        } else {
+            Some((raw / unit).try_into()?)
+        })
+    };
+    let requested = api::jobs::RequestedLimits {
+        memory_mib: limit("Memory", 1 << 20)?,
+        cpu_millis: limit("NanoCpus", 1_000_000)?,
+        pids: limit("PidsLimit", 1)?,
+    };
+    let effective = requested
+        .resolve(Default::default())
+        .context("outside standalone limits")?;
+    ensure!(terminal.is_none() || effective.is_host());
     if v["HostConfig"]["NetworkMode"] == "none" {
         defaults["HostConfig"]["NetworkMode"] = json!("none");
         defaults["NetworkingConfig"] = json!({"EndpointsConfig":{}});
     }
     let mut resources = run_resources(&v, &mut defaults)?;
     resources.detached = attached == false;
+    if let Some(init) = v["HostConfig"].get("Init") {
+        resources.init = init.as_bool().context("expected boolean init")?;
+        defaults["HostConfig"]["Init"] = json!(resources.init);
+    }
+    let policy = &v["HostConfig"]["RestartPolicy"];
+    resources.restart = [
+        Restart::No,
+        Restart::OnFailure(1),
+        Restart::OnFailure(2),
+        Restart::UnlessStopped,
+    ]
+    .into_iter()
+    .find(|rule| restart_policy(*rule) == *policy)
+    .context("unsupported restart policy")?;
+    ensure!(resources.detached || resources.restart == Restart::No);
+    defaults["HostConfig"]["RestartPolicy"] = policy.clone();
     ensure!(v == defaults && (terminal.is_none() || resources == Resources::default()));
     Ok(Request::Create {
+        peer,
+        requested,
         image,
         name,
         argv,
@@ -464,11 +506,12 @@ fn pull_reference(repo: &str, selector: &str) -> Option<String> {
     None
 }
 
-fn pull(s: &mut UnixStream, image: String) -> Result<()> {
+fn pull(s: &mut UnixStream, image: String, peer: u32) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(100);
     let mut poll = None;
     loop {
         let r = call(Request::Pull {
+            peer,
             image: image.clone(),
             poll,
         })?;
@@ -513,21 +556,24 @@ fn ports(v: &Value) -> Value {
 }
 fn inspect(v: &Value) -> Value {
     let r = &v["resources"];
+    let limits: api::jobs::Limits = serde_json::from_value(r["limits"].clone()).unwrap_or_default();
     let mounts=r["volumes"].as_array().into_iter().flatten().map(|m|
         json!({"Type":"volume","Name":m["name"],"Destination":m["target"],"Driver":"local","RW":m["readonly"]==false})).collect::<Vec<_>>();
     let ports: Vec<api::jobs::Port> =
         serde_json::from_value(r["ports"].clone()).unwrap_or_default();
     let requested = !ports.is_empty();
     let (published, exposed) = bindings(&ports);
+    let restart = serde_json::from_value(r["restart"].clone()).unwrap_or_default();
     json!({"Id":v["id"],"Created":v["created"].as_u64().map(|t|resources::timestamp(t.saturating_mul(1000000000))),"Name":format!("/{}",v["name"].as_str().unwrap_or_default()),
+        "RestartCount":v["restarts"].as_u64().unwrap_or_default(),
         "Mounts":mounts,
         "NetworkSettings":{"Ports":if v["state"]=="running" {published.clone()} else {json!({})}},
         "Config":{"Env":r["env"],"ExposedPorts":exposed,"Image":v["image"],"Cmd":v["argv"],"Tty":v["tty"],"User":"65532:65532"},
-        "HostConfig":{"ReadonlyRootfs":true,"NetworkMode":if requested {"private"}else{"none"},"PortBindings":published,"Memory":67108864,"PidsLimit":32,"NanoCpus":1000000000},
-        "State":{"Status":v["state"],"Running":v["state"]=="running","ExitCode":v["code"]}})
+        "HostConfig":{"Init":r["init"],"RestartPolicy":restart_policy(restart),"ReadonlyRootfs":true,"NetworkMode":if requested {"private"}else{"none"},"PortBindings":published,"Memory":u64::from(limits.memory_mib)<<20,"PidsLimit":limits.pids,"NanoCpus":u64::from(limits.cpu_millis)*1_000_000},
+        "State":{"Status":v["state"],"Restarting":v["state"]=="restarting","Error":if v["blocked"]==true {"automatic recovery blocked"}else{""},"Running":v["state"]=="running","ExitCode":v["code"]}})
 }
 
-fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
+fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool, peer: u32) -> Result<()> {
     let reject = |s: &mut UnixStream, code| reply(s, code, Value::Null);
     let method = h.method.as_str();
     let args = h.args;
@@ -562,13 +608,13 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
         let Some(reference) = pull_reference(repo, selector).filter(|_| args.len() == 2) else {
             return reject(s, 400);
         };
-        return pull(s, reference);
+        return pull(s, reference, peer);
     }
     if method == "POST" && path == "containers/create" {
         if args.keys().any(|k| k != "name") {
             return reject(s, 400);
         }
-        let Ok(req) = create(&h.body, args.get("name").cloned()) else {
+        let Ok(req) = create(&h.body, args.get("name").cloned(), peer) else {
             return reject(s, 400);
         };
         let r = call(req)?;
@@ -610,7 +656,7 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
             return reject(s, 400);
         }
         let list = call(Request::List)?;
-        let items=list["rows"].as_array().context("inventory")?.iter().filter(|r| !args.is_empty() || r["state"]=="running").map(|v|{
+        let items=list["rows"].as_array().context("inventory")?.iter().filter(|r| !args.is_empty() || r["state"]=="running" || r["state"]=="restarting").map(|v|{
             json!({"Id":v["id"],"Created":v["created"],"Ports":ports(v),"Names":[inspect(v)["Name"].clone()],"Image":v["image"],"State":v["state"],"Status":v["state"],"Command":v["argv"].as_array().map(|a|a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))})
         }).collect::<Vec<_>>();
         return reply(s, 200, json!(items));
@@ -654,7 +700,10 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
                 return reject(s, status(&r));
             }
             poll(r["id"].as_str().context("id")?, Action::Inspect, |v| {
-                matches!(v["state"].as_str(), Some("running" | "exited"))
+                matches!(
+                    v["state"].as_str(),
+                    Some("running" | "restarting" | "exited")
+                )
             })?;
             reject(s, 204)
         }
@@ -713,13 +762,13 @@ fn dispatch(s: &mut UnixStream, h: Http, committed: &mut bool) -> Result<()> {
     }
 }
 
-pub(super) fn serve(mut s: UnixStream) -> Result<()> {
+pub(super) fn serve(mut s: UnixStream, peer: u32) -> Result<()> {
     s.set_write_timeout(Some(Duration::from_secs(2)))?;
     let Ok(h) = receive(&mut s) else {
         return reply(&mut s, 400, Value::Null);
     };
     let mut committed = false;
-    match dispatch(&mut s, h, &mut committed) {
+    match dispatch(&mut s, h, &mut committed, peer) {
         Err(_) if !committed => reply(&mut s, 503, Value::Null),
         outcome => outcome,
     }
@@ -773,7 +822,7 @@ mod tests {
             v[k] = json!(true);
         }
         v["HostConfig"]["ConsoleSize"] = json!([24, 80]);
-        let parse = |value: &Value| create(value.to_string().as_bytes(), None);
+        let parse = |value: &Value| create(value.to_string().as_bytes(), None, 42);
         assert!(matches!(
             parse(&v)?,
             Request::Create {
@@ -852,7 +901,7 @@ mod tests {
         v["HostConfig"]["PortBindings"] =
             json!({"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]});
         v["ExposedPorts"] = json!({"8080/tcp":{}});
-        let parse = |x: &Value| create(x.to_string().as_bytes(), None);
+        let parse = |x: &Value| create(x.to_string().as_bytes(), None, 42);
         let Request::Create { resources: r, .. } = parse(&v)? else {
             panic!()
         };
@@ -899,7 +948,7 @@ mod tests {
         v["HostConfig"]["Binds"] = json!(["demo-assets:/assets:ro", "demo-data:/data:rw"]);
         v["HostConfig"]["PortBindings"] = json!({"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18081"}],"8081/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]});
         v["ExposedPorts"] = json!({"8080/tcp":{},"8081/tcp":{}});
-        let parse = |x: &Value| create(x.to_string().as_bytes(), None);
+        let parse = |x: &Value| create(x.to_string().as_bytes(), None, 42);
         let Request::Create { resources: r, .. } = parse(&v)? else {
             panic!()
         };
@@ -934,13 +983,57 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn restart_and_init_contract() -> Result<()> {
+        let mut v: Value = serde_json::from_str(include_str!("create-defaults.json"))?;
+        v["Image"] = json!("busybox");
+        v["Cmd"] = json!(["true"]);
+        v["AttachStdout"] = json!(false);
+        v["AttachStderr"] = json!(false);
+        v["HostConfig"]["Init"] = json!(true);
+        let parse = |x: &Value| create(x.to_string().as_bytes(), None, 42);
+        for rule in [
+            Restart::No,
+            Restart::OnFailure(1),
+            Restart::OnFailure(2),
+            Restart::UnlessStopped,
+        ] {
+            v["HostConfig"]["RestartPolicy"] = restart_policy(rule);
+            let Request::Create { resources: r, .. } = parse(&v)? else {
+                panic!()
+            };
+            assert!(r.init && r.restart == rule);
+            let info = inspect(&json!({"resources":r,"state":"restarting","restarts":1}));
+            assert_eq!(info["RestartCount"], 1);
+            assert_eq!(info["State"]["Restarting"], true);
+            assert_eq!(info["HostConfig"]["RestartPolicy"], restart_policy(rule));
+            assert_eq!(info["HostConfig"]["Init"], true);
+        }
+        for bad in [
+            restart_policy(Restart::OnFailure(0)),
+            restart_policy(Restart::OnFailure(3)),
+            json!({"Name":"always","MaximumRetryCount":0}),
+            json!({"Name":"unless-stopped","MaximumRetryCount":1}),
+        ] {
+            v["HostConfig"]["RestartPolicy"] = bad;
+            assert!(parse(&v).is_err());
+        }
+        v["HostConfig"]["RestartPolicy"] = restart_policy(Restart::UnlessStopped);
+        v["AttachStdout"] = json!(true);
+        v["AttachStderr"] = json!(true);
+        assert!(parse(&v).is_err());
+        v["HostConfig"]["RestartPolicy"] = restart_policy(Restart::No);
+        v["HostConfig"]["Init"] = json!("yes");
+        assert!(parse(&v).is_err());
+        Ok(())
+    }
+    #[test]
     fn client_defaults_are_closed() -> Result<()> {
         let mut config: Value = serde_json::from_str(include_str!("create-defaults.json"))?;
         config["Image"] = json!("busybox");
         config["Cmd"] = json!(["true"]);
         config["AttachStdout"] = json!(true);
         config["AttachStderr"] = json!(true);
-        assert!(create(&serde_json::to_vec(&config)?, None).is_ok());
+        assert!(create(&serde_json::to_vec(&config)?, None, 42).is_ok());
         for field in [
             "Privileged",
             "Binds",
@@ -952,7 +1045,7 @@ mod tests {
         ] {
             let mut changed = config.clone();
             changed["HostConfig"][field] = json!(true);
-            assert!(create(&serde_json::to_vec(&changed)?, None).is_err());
+            assert!(create(&serde_json::to_vec(&changed)?, None, 42).is_err());
         }
         let raw = br#"{"a":{"b":1,"\u0062":2}}"#;
         assert!(!unique(raw, &serde_json::from_slice(raw)?));
@@ -972,6 +1065,50 @@ mod tests {
                 "POST /v1.56/images/create HTTP/1.1\r\nHost: d\r\n{header}\r\n\r\n"
             )?;
             assert!(receive(&mut b).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn limits_preserve_units_and_omissions() -> Result<()> {
+        let mut v: Value = serde_json::from_str(include_str!("create-defaults.json"))?;
+        v["Image"] = json!("alpine");
+        v["Cmd"] = json!(["id"]);
+        v["AttachStdout"] = json!(true);
+        v["AttachStderr"] = json!(true);
+        v["HostConfig"]["Memory"] = json!(32 << 20);
+        v["HostConfig"]["NanoCpus"] = json!(250_000_000);
+        let parse = |x: &Value| create(x.to_string().as_bytes(), None, 42);
+        let Request::Create {
+            requested,
+            mut resources,
+            ..
+        } = parse(&v)?
+        else {
+            unreachable!()
+        };
+        assert_eq!(requested.pids, None);
+        resources.limits = requested
+            .resolve(api::jobs::Limits {
+                pids: 12,
+                ..Default::default()
+            })
+            .unwrap();
+        let info = inspect(&json!({"resources":resources}));
+        assert_eq!(info["HostConfig"]["Memory"], 32 << 20);
+        assert_eq!(info["HostConfig"]["NanoCpus"], 250_000_000);
+        assert_eq!(info["HostConfig"]["PidsLimit"], 12);
+        for (name, bad) in [
+            ("Memory", 33_554_433_i64),
+            ("Memory", 65 << 20),
+            ("NanoCpus", 250_000_001),
+            ("PidsLimit", -1),
+            ("PidsLimit", 33),
+            ("PidsLimit", 65552),
+        ] {
+            let mut x = v.clone();
+            x["HostConfig"][name] = json!(bad);
+            assert!(parse(&x).is_err());
         }
         Ok(())
     }

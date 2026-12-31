@@ -40,9 +40,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = "/opt/skifflet-v0290/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v0290";
-const CONTROLLER: &str = "/system.slice/skifflet-v0290.service";
+const POLICY_CAPABILITY: &str = "policy";
+const BIN: &str = "/opt/skifflet-v0370/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v0370";
+const CONTROLLER: &str = "/system.slice/skifflet-v0370.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 // Only the explicitly instrumented guest build checks root-owned, one-shot
@@ -153,8 +154,11 @@ fn session() -> Result<api::Session> {
         });
         session.capabilities.push("public-hub".into());
         session.capabilities.push("launch-options".into());
-        if p.job_resources() && lan::offline() {
+        if p.job_resources() && (lan::offline() || importing()) {
             session.capabilities.push("volumeremove".into());
+            if env::var_os("SKIFFLET_JOB_IMAGE").is_some() {
+                session.capabilities.push(POLICY_CAPABILITY.into());
+            }
         }
         if p.allow_private_network && lan::offline() {
             session.capabilities.push("private-network".into());
@@ -191,8 +195,10 @@ fn dispatch(
 ) -> Result<Value> {
     use Operation::*;
     if env::var_os("SKIFFLET_JOB_IMAGE").is_some()
-        && !(matches!(&op, Volumes {} | VolumeInspect { .. } | VolumeRemove { .. })
-            && hub::policy().is_some_and(hub::Policy::job_resources))
+        && !(matches!(
+            &op,
+            Policy { .. } | Volumes {} | VolumeInspect { .. } | VolumeRemove { .. }
+        ) && hub::policy().is_some_and(hub::Policy::job_resources))
         && !matches!(
             &op,
             Info {}
@@ -217,6 +223,26 @@ fn dispatch(
         );
     }
     let args = match op {
+        Policy { action } => {
+            if !hello
+                .capabilities
+                .iter()
+                .any(|cap| cap == POLICY_CAPABILITY)
+            {
+                return Ok(
+                    json!({"outcome":"rejected","reason":"policy administration unavailable"}),
+                );
+            }
+            let update = matches!(
+                action,
+                api::PolicyAction::Apply { .. } | api::PolicyAction::Revoke {}
+            );
+            let result = e.administer_policy(action);
+            if update && automatic() && !result.as_ref().is_ok_and(|v| v["outcome"] != "ok") {
+                pulls.invalidate_miss();
+            }
+            return result;
+        }
         Compose { project, action } if hub::policy().is_some() => {
             return e.oci_compose(hello, project, action)
         }
@@ -379,6 +405,14 @@ fn lock_controller() -> Result<fs::File> {
     lock.try_lock()?;
     Ok(lock)
 }
+pub(crate) fn automatic() -> bool {
+    env::var_os("SKIFFLET_AUTO_PULL").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
+pub(crate) fn importing() -> bool {
+    env::var_os("SKIFFLET_IMPORT_ONLY").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
 fn serve() -> Result<()> {
     private(Path::new(BASE))?;
     private(Path::new(api::SOCKET).parent().unwrap())?;
@@ -458,7 +492,33 @@ fn main() -> Result<()> {
         return ledger::migrate(Path::new(BASE), &profile::deployment()?);
     }
     if role == "controller" {
-        ensure!(cg.trim() == format!("0::{CONTROLLER}"));
+        ensure!(
+            !hub::dynamic() || automatic(),
+            "tag updates require automatic pull"
+        );
+        if env::var_os("SKIFFLET_AUTO_PULL").is_some() {
+            ensure!(
+                automatic()
+                    && !importing()
+                    && lan::offline()
+                    && env::var("SKIFFLET_JOB_IMAGE").as_deref() == Ok("*")
+                    && hub::policy().is_some_and(|p| p.job_resources()
+                        && !p.allow_job_restart
+                        && !p.allow_private_network
+                        && !p.allow_terminal)
+            );
+        }
+        if importing() {
+            ensure!(cg.trim() == "0::/system.slice/skifflet-v0370-import.service");
+            ensure!(
+                env::var_os("SKIFFLET_OFFLINE").is_none()
+                    && env::var("SKIFFLET_JOB_IMAGE").as_deref() == Ok("*")
+                    && hub::policy().is_some_and(hub::Policy::job_resources)
+            );
+        } else {
+            ensure!(env::var_os("SKIFFLET_IMPORT_ONLY").is_none());
+            ensure!(cg.trim() == format!("0::{CONTROLLER}"));
+        }
         return serve();
     }
     let id = env::var("STAGE1_ID")?;
@@ -500,4 +560,16 @@ fn main() -> Result<()> {
         spec.options.controls(),
     )
     .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    #[test]
+    fn advertised_name_matches_the_wire_operation() {
+        let op = Operation::Policy {
+            action: api::PolicyAction::Show {},
+        };
+        assert_eq!(serde_json::to_value(op).unwrap()["op"], POLICY_CAPABILITY);
+    }
 }

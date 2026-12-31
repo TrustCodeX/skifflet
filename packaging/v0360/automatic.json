@@ -1,0 +1,39 @@
+{
+  "version": 4,
+  "imports": [
+    {
+      "image": "library/alpine:3.22",
+      "digest": "sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63"
+    },
+    {
+      "image": "library/busybox@sha256:47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a",
+      "digest": "sha256:47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a"
+    }
+  ],
+  "rules": [
+    {
+      "repository": "library/alpine",
+      "command": "any",
+      "max_args": 8,
+      "max_argv_bytes": 256,
+      "limits": {
+        "cpu_millis": 500,
+        "memory_mib": 48,
+        "pids": 16
+      },
+      "digest": "sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63"
+    },
+    {
+      "repository": "library/busybox",
+      "command": "any",
+      "max_args": 8,
+      "max_argv_bytes": 256,
+      "limits": {
+        "cpu_millis": 500,
+        "memory_mib": 48,
+        "pids": 16
+      },
+      "digest": "sha256:47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a"
+    }
+  ]
+}

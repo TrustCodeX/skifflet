@@ -1,0 +1,8 @@
+{
+  "repositories": ["library/alpine", "library/python"],
+  "require_digest": false,
+  "allow_defaults": false,
+  "allow_commands": true,
+  "allow_terminal": false,
+  "allow_services": true
+}

@@ -5,6 +5,176 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Refresh a trusted Docker Hub tag
+
+**Linux 0.37.0-dev.1** · [Operator guide](packaging/v0370/README.md) · [Docker CLI trial](validation/v0370/README.md)
+
+A dedicated account can now use the original Docker CLI to fetch tags
+from operator-selected repositories. The host and execution policies
+still bound which commands can run. In the prepared guest with the
+operator grant and temporary importer window active, try
+
+```sh
+export DOCKER_CONFIG="$HOME/.docker-skifflet-v0370" DOCKER_CONTEXT=skifflet-v0370
+docker pull alpine:3.22
+docker run --pull=always --name version alpine:3.22 cat /etc/alpine-release
+docker rm version
+```
+
+A normal run uses the cached tag first. Refresh selects a verified
+manifest for future containers. Already created containers keep their
+original revision. Trusting a publisher allows future code changes.
+Use the pinned profile below when each revision needs prior approval.
+These previews use separate installations and are locked by default.
+
+## Run a reviewed image from an empty store
+
+**Linux 0.36.0-dev.1** · [Operator guide](packaging/v0360/README.md) · [Cold and cached runs](validation/v0360/README.md)
+
+The original Docker CLI can now fetch an approved missing image and run
+it in a single command. In the prepared test account, with the operator
+grant and downloader window active, try
+
+```sh
+export DOCKER_CONFIG="$HOME/.docker-skifflet-v0360" DOCKER_CONTEXT=skifflet-v0360
+docker run --name calc --memory 32m --cpus 0.25 --pids-limit 12 alpine:3.22 sh -c 'echo $((17*19))'
+docker rm calc
+```
+
+The result is `323`. The operator must approve the source, Linux amd64
+manifest digest and execution limits before the first download. Jobs
+stay offline. Cached jobs can run with no import permissions. Use
+`--pull=never` to require local content. The explicit two-phase profile
+below remains available for separate imports and review.
+
+## Pull public images and run approved commands
+
+**Linux 0.35.0-dev.1** · [Installation and phase transitions](packaging/v0350/README.md) · [Docker Hub trial](validation/v0350/README.md)
+
+The original Docker CLI can now populate a fresh store from public Hub
+repositories. A separate operator grant controls which images can run.
+Both phases use the same private context. In the prepared guest, with
+the import policy active and the temporary network window open, try
+
+```sh
+export DOCKER_CONFIG="$HOME/.docker-skifflet-v0350" DOCKER_CONTEXT=skifflet-v0350
+docker pull alpine:3.22
+docker pull busybox@sha256:47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a
+```
+
+After the operator closes the window, reviews the digests, switches to
+offline mode and grants execution, the client can run local commands.
+
+```sh
+docker run --name calc --memory 32m --cpus 0.25 --pids-limit 12 alpine:3.22 sh -c 'echo $((17*19))'
+docker rm calc
+```
+
+A missing image stays unavailable during execution. Only public
+Linux amd64 images within the importer and runtime limits qualify.
+
+## Run your own commands within an offline policy
+
+**Linux 0.34.0-dev.1** · [Installation and rules](packaging/v0340/README.md) · [Docker CLI trial](validation/v0340/README.md)
+
+An operator can now grant command execution in a verified local image
+without enumerating each argument vector. Select a repository, pin a
+manifest or allow the whole host-approved local inventory. A flexible
+grant includes interpreters and shells. It keeps jobs offline with a
+read-only root, no mounts and no published ports.
+
+After the operator applies the [Alpine example](packaging/v0340/flexible.json),
+try this in the dedicated test account on the Linux guest.
+
+```sh
+(
+  export DOCKER_CONFIG="$HOME/.docker-skifflet-v0340" DOCKER_CONTEXT=skifflet-v0340
+  docker run --name calc --memory 32m --cpus 0.25 --pids-limit 12 alpine:3.22 sh -c 'echo $((1250+3499+751))'
+  docker inspect calc
+  docker rm calc
+)
+```
+
+The result is `5500`. The engine saves effective limits at creation and
+checks them against current policy on each start. This preview starts
+locked and uses a separate context. Exact grants remain available.
+
+## Run approved applications directly from the terminal
+
+**Linux 0.33.0-dev.1** · [Install and manage policy](packaging/v0330/README.md) · [Sales API and report](validation/v0330/README.md)
+
+The original Docker CLI runs without sudo for a selected login on a
+dedicated guest. The operator manages grants with the native CLI. With
+the [demo rule](packaging/v0330/demo.json) enabled, try
+
+```sh
+docker context show
+docker run --name demo alpine:3.22 id
+docker ps -a
+docker rm demo
+```
+
+The context is `skifflet`. The container prints `uid=65532 gid=65532`.
+Use `sudo skifflet policy show` to inspect the active grant. The engine
+checks the complete rule and local image digest before admission.
+A fresh installation starts locked. The Docker API remains a subset.
+
+The application trial used a separate policy to run a Python HTTP
+service, recreate it against retained order data and generate an
+independent read-only report in Alpine.
+
+## Use an installed Docker endpoint
+
+**Linux 0.32.0-dev.1** · [Install and configure](packaging/v0320/README.md) · [Guest results](validation/v0320/README.md)
+
+The original Docker CLI can use an installed Skifflet adapter through a
+private Unix socket. The controller checks an operator policy at create,
+start and automatic replacement. A rule must match the image digest,
+command and resources together. New installations deny execution until
+the operator installs a policy.
+
+With the offline demo enabled, run these commands in the guest.
+The client launcher selects the dedicated `skifflet` context without
+changing the default Docker context.
+
+```sh
+sudo /opt/skifflet-v0320/client run --name demo alpine:3.22 id
+sudo /opt/skifflet-v0320/client ps -a
+sudo /opt/skifflet-v0320/client rm demo
+```
+
+The command prints `uid=65532 gid=65532`. The demo admits no additional
+arguments, shell, volumes or ports. This preview supports a subset of
+the Docker API. It does not install a Docker daemon.
+
+## Recover from controller and application failures
+
+**Linux 0.31.0-dev.1** · [Install the systemd service](packaging/v0310/README.md) · [Read the guest results](validation/v0310/README.md)
+
+The controller now starts at boot and systemd restarts it after a crash.
+In the offline trial, the same HTTP container recovered from controller
+loss, an application crash and a real guest reboot. Its manually stopped
+peer stayed stopped. The shutdown hook saved service intent automatically.
+
+The installed controller starts with execution locked. Each boot needs
+an explicit image grant to run jobs. The test used a one-use grant and
+a temporary Docker adapter. Recovery can interrupt traffic and still
+requires confirmed shutdown evidence. Sudden power loss is untested.
+
+## Recover a service after an orderly reboot
+
+**Linux 0.30.0-dev.1** · [Docker CLI trial and setup](validation/v0300/README.md)
+
+In the dedicated offline profile, `docker run -d --init --restart=on-failure:2`
+retries a failing command twice. With `--restart=unless-stopped`, a service
+can also return after an operator drains the guest and authorizes the new
+boot. A manual stop survives the reboot. The trial recovered the same
+HTTP container and volume while leaving its stopped peer alone.
+
+The controller limits same-boot retries to two even for `unless-stopped`.
+Recovery requires a fresh execution grant and a confirmed clean shutdown.
+Power loss and unattended installation are outside this preview.
+
 ## Run long-lived services with the Docker CLI
 
 **Linux 0.29.0-dev.1** · [Two HTTP endpoints, setup and results](validation/v0290/README.md)
@@ -131,6 +301,13 @@ has a separate, fixed workload profile.
 
 | Linux preview | Context | Verified operations |
 | --- | --- | --- |
+| [0.36](validation/v0360/README.md) | `skifflet-v0360` | Automatically fetch a reviewed missing revision and retry creation |
+| [0.35](validation/v0350/README.md) | `skifflet-v0350` | Import reviewed Hub images and execute commands under separate grants |
+| [0.34](validation/v0340/README.md) | `skifflet-v0340` | Run arbitrary local commands and verify applied CPU, memory and task ceilings |
+| [0.33](validation/v0330/README.md) | `skifflet` | Run Docker directly and administer policy with the native CLI |
+| [0.32](validation/v0320/README.md) | `skifflet` | Use an installed adapter and persist exact execution rules across boots |
+| [0.31](validation/v0310/README.md) | `skifflet-jobs` | Recover HTTP after controller and application failures and an automatic systemd drain |
+| [0.30](validation/v0300/README.md) | `skifflet-jobs` | Forward TERM with `--init`, retry failed commands and recover services after an orderly reboot |
 | [0.29](validation/v0290/README.md) | `skifflet-jobs` | Run, inspect, wait for and stop detached services with multiple volumes and ports |
 | [0.28](validation/v0280/README.md) | `skifflet-jobs` | Pass environment values, retain a named volume and publish a loopback HTTP service |
 | [0.27](validation/v0270/README.md) | `skifflet-jobs` | Start an interactive shell, enter a running job, resize and disconnect |

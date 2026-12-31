@@ -68,3 +68,9 @@ channel and a 12-second service runtime. The operator approves each
 canonical source and resolved digest together. General Docker Engine
 and Compose compatibility remain open. [ADR 0065](0065-docker-interactive-terminal.md)
 introduces a separate offline terminal grant.
+
+## Related proposal
+
+[ADR 0073](0073-policy-controlled-hub-import.md) proposes separate
+operator grants for public imports and offline execution through the
+same private Docker context.
