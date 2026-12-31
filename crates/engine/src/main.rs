@@ -39,9 +39,9 @@ use std::{
 };
 
 const POLICY_CAPABILITY: &str = "policy";
-const BIN: &str = "/opt/skifflet-v0360/skifflet-engine";
-const BASE: &str = "/var/lib/skifflet-v0360";
-const CONTROLLER: &str = "/system.slice/skifflet-v0360.service";
+const BIN: &str = "/opt/skifflet-v0370/skifflet-engine";
+const BASE: &str = "/var/lib/skifflet-v0370";
+const CONTROLLER: &str = "/system.slice/skifflet-v0370.service";
 const TEMPLATE: &str = include_str!("../../../experiments/stage1/config.template.json");
 
 // Only the explicitly instrumented guest build checks root-owned, one-shot
@@ -488,6 +488,10 @@ fn main() -> Result<()> {
         return ledger::migrate(Path::new(BASE), &profile::deployment()?);
     }
     if role == "controller" {
+        ensure!(
+            !hub::dynamic() || automatic(),
+            "tag updates require automatic pull"
+        );
         if env::var_os("SKIFFLET_AUTO_PULL").is_some() {
             ensure!(
                 automatic()
@@ -501,7 +505,7 @@ fn main() -> Result<()> {
             );
         }
         if importing() {
-            ensure!(cg.trim() == "0::/system.slice/skifflet-v0360-import.service");
+            ensure!(cg.trim() == "0::/system.slice/skifflet-v0370-import.service");
             ensure!(
                 env::var_os("SKIFFLET_OFFLINE").is_none()
                     && env::var("SKIFFLET_JOB_IMAGE").as_deref() == Ok("*")

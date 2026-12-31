@@ -54,8 +54,8 @@ pub struct Mount {
     pub readonly: bool,
 }
 /// Only the dedicated adapter may reach the engine's jobs socket.
-pub const UID: u32 = 65518;
-pub const SOCKET: &str = "/run/skifflet-v0360-jobs/native.sock";
+pub const UID: u32 = 65517;
+pub const SOCKET: &str = "/run/skifflet-v0370-jobs/native.sock";
 pub const MAX: usize = 4096;
 pub const STREAM: usize = 4096;
 // JSON byte arrays need at most four characters per byte, plus object metadata.

@@ -5,8 +5,8 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 pub use storage::{attachment, Attachment};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v0360/skifflet-init";
-const NET: &str = "/opt/skifflet-v0360/skifflet-net";
+const INIT: &str = "/opt/skifflet-v0370/skifflet-init";
+const NET: &str = "/opt/skifflet-v0370/skifflet-net";
 fn extension(mode: &str) -> bool {
     mode == "alpine-sleep" || network::enabled(mode)
 }
@@ -496,6 +496,7 @@ fn verify_tree(
 
 pub fn inventory() -> Result<Value> {
     let mut items = vec![];
+    let tags = hub::dynamic().then(hub::tags).transpose()?;
     for name in NAMES
         .into_iter()
         .filter(|_| hub::policy().is_none())
@@ -504,10 +505,16 @@ pub fn inventory() -> Result<Value> {
         let Some(tree) = store::cached(name)? else {
             continue;
         };
-        items.push(
-            json!({"image":name,"digest":revision(name)?,"tree":tree,"tag":store::bound_tag(name)?,"platform":"linux/amd64",
-            "args":if oci::find(name).is_some(){Value::Null}else{serde_json::from_str::<Value>(&config("preview",name,None,None,None))?["process"]["args"].clone()}}),
-        );
+        let mut item = json!({"image":name,"digest":revision(name)?,"tree":tree,"tag":store::bound_tag(name)?,"platform":"linux/amd64",
+            "args":if oci::find(name).is_some(){Value::Null}else{serde_json::from_str::<Value>(&config("preview",name,None,None,None))?["process"]["args"].clone()}});
+        if let Some(bindings) = &tags {
+            item["tags"] = json!(bindings
+                .iter()
+                .filter(|(_, key)| *key == name)
+                .map(|(tag, _)| tag)
+                .collect::<Vec<_>>());
+        }
+        items.push(item);
     }
     Ok(json!({"outcome":"ok","items":items}))
 }
