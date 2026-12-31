@@ -14,8 +14,8 @@ pub mod inventory;
 pub mod jobs;
 pub mod pty;
 pub use compose::{
-    account, compose_bind, file_secret, output_bind, scratch_mount, volume_target,
-    Job as ComposeJob, Links, OciProject, Probe,
+    account, compose_bind, file_secret, key as compose_key, output_bind, scratch_mount,
+    volume_target, Job as ComposeJob, Links, OciProject, Probe,
 };
 mod launch;
 pub use launch::{cpu, valid_name, Launch};
@@ -140,6 +140,9 @@ pub enum Operation {
     Compose {
         project: Value,
         action: ComposeAction,
+    },
+    Catalog {
+        project: Option<String>,
     },
     Info {},
     Images {},
@@ -351,6 +354,8 @@ mod tests {
             r#"{"op":"run","image":"alpine","image":"other","request":"k"}"#,
             r#"{"op":"run","image":"alpine","request":"k","args":["sh"]}"#,
             r#"{"op":"controller"}"#,
+            r#"{"op":"catalog","url":"invalid"}"#,
+            r#"{"op":"catalog","project":"a","project":"b"}"#,
         ] {
             assert!(serde_json::from_str::<Operation>(raw).is_err());
         }

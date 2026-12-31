@@ -178,6 +178,9 @@ fn session() -> Result<api::Session> {
                 session
                     .capabilities
                     .extend(["compose".into(), "oci-compose".into()]);
+                if env::var_os("SKIFFLET_JOB_IMAGE").is_none() && !importing() {
+                    session.capabilities.push("catalog".into());
+                }
             }
             if p.allow_loopback_publish {
                 session.capabilities.push("loopback-tcp".into());
@@ -242,6 +245,9 @@ fn dispatch(
                 pulls.invalidate_miss();
             }
             return result;
+        }
+        Catalog { project } => {
+            return e.compose_catalog(hello, project.as_deref());
         }
         Compose { project, action } if hub::policy().is_some() => {
             return e.oci_compose(hello, project, action)

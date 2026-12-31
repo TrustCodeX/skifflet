@@ -204,7 +204,7 @@ pub struct OciProject {
     pub jobs: Vec<Job>,
 }
 
-fn key(s: &str) -> bool {
+pub fn key(s: &str) -> bool {
     (1..=63).contains(&s.len())
         && s.as_bytes()[0].is_ascii_alphanumeric()
         && s.bytes()
