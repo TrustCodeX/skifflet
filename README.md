@@ -5,6 +5,17 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
+## Discover local Compose services
+
+On a compatible Linux controller with offline OCI Compose enabled, run
+`skifflet catalog` to list services in authorized projects. Use
+`skifflet catalog --project shop --json` to inspect a single project.
+No Compose file is required. The snapshot reports observed bindings and
+container health. Routing still requires an explicit interface mapping
+and an independent reachability check.
+
+[Catalog contract and validation](validation/catalog-native/README.md) · [ADR 0079](docs/adr/0079-native-compose-catalog.md)
+
 ## Manage local images with the original Docker CLI
 
 **Linux 0.38.0-dev.1** · [Offline operator guide](packaging/v0380/README.md) · [Image lifecycle trial](validation/v0380/README.md)
