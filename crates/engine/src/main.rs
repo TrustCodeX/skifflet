@@ -435,7 +435,10 @@ fn serve() -> Result<()> {
     socket.set_nonblocking(true)?;
     loop {
         pulls.tick();
-        if let Err(err) = engine.tick() {
+        let changes = engine.db.total_changes();
+        let tick = engine.tick();
+        let quiet = tick.is_ok() && changes == engine.db.total_changes() && !pulls.busy();
+        if let Err(err) = tick {
             eprintln!("reconciliation: {err:#}");
         }
         if let Some(jobs) = &jobs {
@@ -459,7 +462,10 @@ fn serve() -> Result<()> {
                 let _ = exchange(&mut sock, &session, &engine, &mut pulls);
             }
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(15))
+                engine.wait_for_work(
+                    &socket,
+                    quiet && reader.is_none() && jobs.is_none() && control.is_none(),
+                );
             }
             Err(err) => return Err(err.into()),
         }
