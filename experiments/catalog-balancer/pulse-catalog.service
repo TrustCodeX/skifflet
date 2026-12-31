@@ -1,0 +1,32 @@
+[Unit]
+Description=Read-only Pulse Compose status projection
+After=skifflet-v0380.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IBu /opt/pulse-catalog/publisher.py
+RuntimeDirectory=pulse-catalog
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/var/lib/skifflet-v0380 -/etc/pulse-ha
+CapabilityBoundingSet=
+TasksMax=6
+MemoryMax=64M
+CPUQuota=10%
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
