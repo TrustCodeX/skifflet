@@ -54,8 +54,8 @@ pub struct Mount {
     pub readonly: bool,
 }
 /// Only the dedicated adapter may reach the engine's jobs socket.
-pub const UID: u32 = 65519;
-pub const SOCKET: &str = "/run/skifflet-v0350-jobs/native.sock";
+pub const UID: u32 = 65518;
+pub const SOCKET: &str = "/run/skifflet-v0360-jobs/native.sock";
 pub const MAX: usize = 4096;
 pub const STREAM: usize = 4096;
 // JSON byte arrays need at most four characters per byte, plus object metadata.
@@ -64,10 +64,12 @@ pub const REPLY: usize = 8 * STREAM + 8192;
 #[serde(deny_unknown_fields)]
 pub enum Request {
     Pull {
+        peer: u32,
         image: String,
         poll: Option<String>,
     },
     Create {
+        peer: u32,
         #[serde(default)]
         requested: RequestedLimits,
         image: String,

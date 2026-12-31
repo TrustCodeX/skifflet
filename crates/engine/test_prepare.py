@@ -14,6 +14,23 @@ import prepare as p
 
 
 class Preparation(unittest.TestCase):
+    def test_automatic_pull_rejects_tag_drift_before_layer_requests(self):
+        raw = json.dumps({
+            "schemaVersion": 2,
+            "mediaType": p.INDEX,
+            "manifests": [{
+                "mediaType": p.MANIFEST,
+                "size": 1000,
+                "digest": "sha256:" + "1" * 64,
+                "platform": {"os": "linux", "architecture": "amd64"},
+            }],
+        }).encode()
+        with patch.dict(p.os.environ, {"SKIFFLET_EXPECTED_MANIFEST": "sha256:" + "2" * 64}):
+            with patch.object(p, "get", side_effect=[b'{"token":"synthetic"}', raw]) as fetch:
+                with self.assertRaisesRegex(ValueError, "reviewed binding"):
+                    p.source("library/alpine:3.22", None, public={})
+                self.assertEqual(fetch.call_count, 2)
+
     def test_read_only_aliases_stay_in_the_final_layer(self):
         def archive(target):
             data = io.BytesIO()

@@ -5,8 +5,8 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 pub use storage::{attachment, Attachment};
 
 const PINS: &str = include_str!("../images.json");
-const INIT: &str = "/opt/skifflet-v0350/skifflet-init";
-const NET: &str = "/opt/skifflet-v0350/skifflet-net";
+const INIT: &str = "/opt/skifflet-v0360/skifflet-init";
+const NET: &str = "/opt/skifflet-v0360/skifflet-net";
 fn extension(mode: &str) -> bool {
     mode == "alpine-sleep" || network::enabled(mode)
 }
