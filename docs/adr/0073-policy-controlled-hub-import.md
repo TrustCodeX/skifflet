@@ -93,3 +93,9 @@ The [Linux trial](../../validation/v0350/README.md) exercised the original
 Docker client with a fresh store and two independent policy phases.
 The [guide](../../packaging/v0350/README.md) describes operator actions
 and the explicit network boundary.
+
+## Related proposal
+
+[ADR 0074](0074-automatic-pull-on-miss.md) proposes an opt-in profile
+for automatic download on an authorized miss when the operator has
+already reviewed the platform digest.
