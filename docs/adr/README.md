@@ -103,6 +103,7 @@ would change the decision. The first record establishes the process.
 | [0090](0090-gateway-redundancy.md) | Can a client preserve site reads when either independent Gateway process exits? | Proposed |
 | [0091](0091-public-ingress.md) | Can an ordinary browser retain one public HTTPS origin across the loss of a complete serving host? | Proposed |
 | [0092](0092-replicated-orders.md) | Can one durable journal preserve confirmed orders and fence writers through either guest loss? | Proposed |
+| [0093](0093-agent-delegation.md) | How can a node agent request bounded deployments without operator access? | Proposed |
 
 ## Linux Compose review sequence
 
