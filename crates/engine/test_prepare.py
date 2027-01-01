@@ -14,6 +14,43 @@ import prepare as p
 
 
 class Preparation(unittest.TestCase):
+    def test_bearer_header_rejects_malformed_input(self):
+        self.assertEqual(p.bearer_header(io.BytesIO(b"example.A-_+/==\n")), "Bearer example.A-_+/==")
+        for value in (b"", b"\n", b"x\ny", b"x\r\n", b"test value", b"=",
+                      b"x=a", b"x\x00", b"\xff", b"a" * 4097, b"a" * 4096 + b"\n\n"):
+            with self.subTest(size=len(value)), self.assertRaisesRegex(ValueError, "^invalid registry credential$"):
+                p.bearer_header(io.BytesIO(value))
+
+    def test_bearer_refusal_does_not_redirect_or_downgrade(self):
+        repo = "registry.example/acme/site"
+        image = repo + "@sha256:" + "a" * 64
+        env = {"SKIFFLET_CLOUD_WORKER": "1", "SKIFFLET_REGISTRY_AUTH": "bearer"}
+        for status in (301, 302, 307, 308, 401, 403, 500):
+            with self.subTest(status=status), patch.dict(p.os.environ, env), \
+                    patch.object(Path, "read_bytes", return_value=json.dumps({"repositories": [repo]}).encode()), \
+                    patch.object(p.os, "fdopen", return_value=io.BytesIO(b"lab-only")), \
+                    patch("ssl.create_default_context"), patch("http.client.HTTPSConnection") as client:
+                conn = client.return_value
+                conn.getresponse.return_value.status = status
+                with self.assertRaisesRegex(ValueError, "^registry refused$"):
+                    p.source(image, None, public={})
+                self.assertEqual(client.call_count, 1)
+                self.assertEqual(client.call_args.args[0], "registry.example")
+                conn.request.assert_called_once_with(
+                    "GET", "/v2/acme/site/manifests/sha256:" + "a" * 64,
+                    headers={"Authorization": "Bearer lab-only"})
+                conn.close.assert_called_once()
+
+    def test_bearer_is_not_read_for_unlisted_repository(self):
+        env = {"SKIFFLET_CLOUD_WORKER": "1", "SKIFFLET_REGISTRY_AUTH": "bearer"}
+        with patch.dict(p.os.environ, env), patch.object(p.os, "fdopen") as read, \
+                patch.object(Path, "read_bytes", return_value=b'{"repositories":["registry.example/acme/site"]}'), \
+                patch("http.client.HTTPSConnection") as client:
+            with self.assertRaisesRegex(ValueError, "invalid delegated"):
+                p.source("other.example/acme/site@sha256:" + "a" * 64, None, public={})
+            read.assert_not_called()
+            client.assert_not_called()
+
     def test_delegated_worker_requires_exact_digest_and_refuses_redirect(self):
         repo = "registry.example/acme/site"
         pinned = repo + "@sha256:" + "a" * 64
