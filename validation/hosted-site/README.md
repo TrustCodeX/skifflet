@@ -10,7 +10,10 @@ loss, compare the [manual-review baseline](power/REPORT.md) with the
 [opt-in recovery results](power/RETURN.md). The [clean rebuild](rebuild/REPORT.md)
 examines a new installation without access to the old disk. The
 [rollback trial](rollback/REPORT.md) follows later writes through a
-change of OS, a change of engine and their reversal.
+change of OS, a change of engine and their reversal. The
+[two-host trial](failover/REPORT.md) records an interrupted run and a
+successful repeat with automatic static-site failover in both directions
+after virtual power loss.
 
 ## Reproduce on a Linux amd64 build machine
 
