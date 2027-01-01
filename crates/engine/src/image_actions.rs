@@ -3,7 +3,7 @@ use super::*;
 use api::jobs::ImageAction;
 
 struct Image {
-    entry: &'static hub::Entry,
+    entry: hub::Entry,
     revision: String,
     id: String,
     tags: Vec<String>,
@@ -68,7 +68,6 @@ fn snapshot(jobs: &[Job], tags: &hub::Tags) -> Result<Vec<Image>> {
         let (id, bytes) = store::summary(&entry.key)?;
         ensure!(entry.source.split_once(':').is_some() && !entry.source.contains('@'));
         rows.push(Image {
-            entry,
             id,
             bytes,
             users: jobs.iter().filter(|j| j.revision == revision).count(),
@@ -78,6 +77,7 @@ fn snapshot(jobs: &[Job], tags: &hub::Tags) -> Result<Vec<Image>> {
                 .filter(|(_, key)| **key == entry.key)
                 .map(|(tag, _)| tag.clone())
                 .collect(),
+            entry,
         });
     }
     ensure!(

@@ -640,7 +640,8 @@ impl Engine {
                 let (count,reserved):(usize,usize)=self.db.query_row(
                 "SELECT count(distinct p.generation), count(m.service) FROM oci_projects p LEFT JOIN oci_members m USING(generation) WHERE p.phase!='down'",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
                 if count >= delegation::policy().map_or(2, |d| d.max_workloads)
-                    || reserved + model.jobs.len() > 6
+                    || reserved + model.jobs.len()
+                        > delegation::policy().map_or(6, |d| d.max_workloads)
                 {
                     return Ok(conflict("project or service capacity exhausted"));
                 }

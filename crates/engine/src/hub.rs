@@ -321,26 +321,39 @@ pub fn policy() -> Option<&'static Policy> {
     POLICY.get()
 }
 
-// Profiles are borrowed for the lifetime of one controller. Bound the
-// number of immutable identities even across remove and pull cycles.
-static INVENTORY: [OnceLock<Entry>; 8] = [const { OnceLock::new() }; 8];
+// Readers take bounded owned snapshots. No reference can outlive a recycled slot.
+static INVENTORY: std::sync::Mutex<Vec<Entry>> = std::sync::Mutex::new(Vec::new());
+#[derive(Clone)]
 pub struct Entry {
     pub key: String,
     pub source: String,
     pub admission: oci::Admission,
 }
-pub fn entries() -> impl Iterator<Item = &'static Entry> {
-    INVENTORY.iter().filter_map(OnceLock::get)
+pub fn inventory_len() -> usize {
+    INVENTORY.lock().unwrap().len()
 }
-pub fn by_key(key: &str) -> Option<&'static Entry> {
-    entries().find(|e| e.key == key)
+pub fn entries() -> impl Iterator<Item = Entry> {
+    INVENTORY.lock().unwrap().clone().into_iter()
 }
-pub fn by_source(input: &str) -> Option<&'static Entry> {
+pub fn by_key(key: &str) -> Option<Entry> {
+    INVENTORY
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|e| e.key == key)
+        .cloned()
+}
+pub fn by_source(input: &str) -> Option<Entry> {
     let canonical = policy()?.canonical(input).ok()?;
     if dynamic() {
         return by_key(tags().ok()?.get(&canonical)?);
     }
-    entries().find(|e| e.source == canonical)
+    INVENTORY
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|e| e.source == canonical)
+        .cloned()
 }
 pub fn local_only() -> bool {
     env::var_os("SKIFFLET_LOCAL_IMAGES").is_some()
@@ -361,7 +374,7 @@ pub fn same_repository(left: &str, right: &str) -> bool {
 }
 
 // A saved job owns its manifest, even if another pull has moved its tag.
-pub fn for_job(source: &str, revision: &str) -> Option<&'static Entry> {
+pub fn for_job(source: &str, revision: &str) -> Option<Entry> {
     if !dynamic() {
         return by_source(source);
     }
@@ -436,7 +449,8 @@ pub fn save_tags(bindings: &Tags) -> Result<()> {
 }
 
 pub fn register(entry: Entry) -> Result<()> {
-    for old in entries() {
+    let mut inventory = INVENTORY.lock().unwrap();
+    for old in inventory.iter() {
         if (!dynamic() && old.source == entry.source) || old.key == entry.key {
             ensure!(
                 old.key == entry.key
@@ -448,11 +462,20 @@ pub fn register(entry: Entry) -> Result<()> {
             return Ok(());
         }
     }
-    let slot = INVENTORY
+    let limit = delegation::policy().map_or(8, |d| d.image_limit());
+    ensure!(inventory.len() < limit, "public image limit");
+    inventory.push(entry);
+    Ok(())
+}
+
+pub fn forget_delegated(key: &str) -> Result<()> {
+    ensure!(delegation::policy().is_some());
+    let mut inventory = INVENTORY.lock().unwrap();
+    let i = inventory
         .iter()
-        .find(|cell| cell.get().is_none())
-        .context("public image limit")?;
-    ensure!(slot.set(entry).is_ok());
+        .position(|e| e.key == key)
+        .context("unknown image")?;
+    inventory.remove(i);
     Ok(())
 }
 

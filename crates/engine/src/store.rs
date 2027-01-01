@@ -21,25 +21,31 @@ pub fn tag(name: &str) -> Result<String> {
 
 pub fn is_tag(name: &str, reference: &str) -> bool {
     if oci::find(name).is_some() {
-        return oci::tagged(reference) == Some(name);
+        return oci::tagged(reference).as_deref() == Some(name);
     }
     tag(name).is_ok_and(|t| t == reference)
 }
 
-pub fn resolve(reference: &str) -> Option<&'static str> {
+pub fn resolve(reference: &str) -> Option<String> {
     if hub::policy().is_some() {
         // Public names (including the repository "oci") take precedence
         // over the historical local digest spelling.
-        return oci::tagged(reference).or_else(|| oci::reference(reference));
+        return oci::tagged(reference).or_else(|| oci::reference(reference).map(str::to_owned));
     }
-    if let Some(name) = oci::reference(reference).or_else(|| oci::tagged(reference)) {
+    if let Some(name) = oci::reference(reference)
+        .map(str::to_owned)
+        .or_else(|| oci::tagged(reference))
+    {
         return Some(name);
     }
-    profile::NAMES.into_iter().find(|name| {
-        reference == *name
-            || tag(name).is_ok_and(|t| t == reference)
-            || profile::revision(name).is_ok_and(|pin| reference == format!("{name}@{pin}"))
-    })
+    profile::NAMES
+        .into_iter()
+        .find(|name| {
+            reference == *name
+                || tag(name).is_ok_and(|t| t == reference)
+                || profile::revision(name).is_ok_and(|pin| reference == format!("{name}@{pin}"))
+        })
+        .map(str::to_owned)
 }
 
 pub fn retire(name: &str) -> Result<()> {
@@ -305,7 +311,8 @@ pub fn service_process(
 
 pub fn inspect(reference: &str, engine: &engine::Engine) -> Result<Value> {
     let missing = || json!({"outcome":"rejected","reason":"image not found"});
-    let Some(name) = resolve(reference) else {
+    let resolved = resolve(reference);
+    let Some(name) = resolved.as_deref() else {
         return Ok(missing());
     };
     let dir = location(name)?;
@@ -458,8 +465,14 @@ fn publish_public(
         return Ok(());
     }
     ensure!(!dest.try_exists()?);
+    let registered = entry.key.clone();
     hub::register(entry)?;
-    fs::rename(stage, dest)?;
+    if let Err(error) = fs::rename(stage, dest) {
+        if delegation::policy().is_some() {
+            hub::forget_delegated(&registered)?;
+        }
+        return Err(error.into());
+    }
     fs::File::open(store())?.sync_all()?;
     Ok(())
 }
@@ -484,6 +497,7 @@ struct Job {
 pub struct Pulls {
     jobs: BTreeMap<String, Job>,
     miss: Option<Miss>,
+    last_delegated: Option<String>,
 }
 
 // One short-lived handoff per controller. No persistent reservation or
@@ -603,6 +617,9 @@ impl Pulls {
                 || commit(job, name)
                     .inspect_err(|err| eprintln!("image publication failed: {err:#}"))
                     .is_err();
+            if !job.failed && delegation::policy().is_some() {
+                self.last_delegated = Some(name.clone());
+            }
             if job.failed {
                 eprintln!("image preparation failed for {name}");
                 let _ = fs::remove_dir_all(&job.stage);
@@ -614,11 +631,13 @@ impl Pulls {
         if hub::dynamic() {
             return Ok(json!({"outcome":"rejected","reason":"tag retention is active"}));
         }
-        let Some(name) = resolve(reference) else {
+        let resolved = resolve(reference);
+        let Some(name) = resolved.as_deref() else {
             return Ok(json!({"outcome":"rejected","reason":"unreviewed reference"}));
         };
         let digest = profile::revision(name)?;
-        let job_key = hub::by_key(name).map_or(name, |e| e.source.as_str());
+        let binding = hub::by_key(name);
+        let job_key = binding.as_ref().map_or(name, |e| e.source.as_str());
         if self
             .jobs
             .get(job_key)
@@ -646,7 +665,8 @@ impl Pulls {
             };
             return self.public(&source, poll);
         }
-        let Some(name) = resolve(reference) else {
+        let resolved = resolve(reference);
+        let Some(name) = resolved.as_deref() else {
             return Ok(json!({"outcome":"rejected","reason":"unreviewed reference"}));
         };
         let digest = profile::revision(name)?;
@@ -693,6 +713,57 @@ impl Pulls {
         }
         self.spawn(name, present, tagged, Some(digest), None)
     }
+    // Serialized with Compose and publication in the controller loop.
+    pub fn delegated_pull(
+        &mut self,
+        engine: &engine::Engine,
+        d: &delegation::File,
+        source: &str,
+    ) -> Result<Value> {
+        ensure!(d.image(source) && hub::current());
+        if self.busy() {
+            return Ok(json!({"outcome":"conflict","reason":"image worker busy"}));
+        }
+        let (_, digest) = source.split_once('@').context("missing digest")?;
+        if hub::by_key(&format!("oci@{digest}")).is_some_and(|entry| entry.source != source) {
+            return Ok(json!({"outcome":"rejected","reason":"manifest belongs to another source"}));
+        }
+        if hub::by_source(source).is_none() && hub::inventory_len() >= d.image_limit() {
+            let mut stmt = engine.db.prepare(
+                "SELECT m.image FROM oci_projects p JOIN oci_members m USING(generation)
+                 WHERE p.phase='down' ORDER BY p.rowid DESC LIMIT ?1",
+            )?;
+            let rollback = stmt
+                .query_map([d.max_workloads], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut candidate = None;
+            for item in hub::entries() {
+                ensure!(d.image(&item.source));
+                if self.last_delegated.as_ref() == Some(&item.source)
+                    || rollback.contains(&item.source)
+                    || engine.references_image(&profile::revision(&item.key)?)?
+                {
+                    continue;
+                }
+                candidate = Some(item);
+                break;
+            }
+            let Some(item) = candidate else {
+                return Ok(
+                    json!({"outcome":"unavailable","reason":"no reclaimable delegated image"}),
+                );
+            };
+            ensure!(cached(&item.key)?.as_ref() == Some(&item.admission.tree) && hub::current());
+            retire(&item.key)?;
+            hub::forget_delegated(&item.key)?;
+        }
+        let reply = self.request(source, None)?;
+        if reply["outcome"] == "ok" {
+            self.last_delegated = Some(source.to_owned());
+        }
+        Ok(reply)
+    }
+
     fn public(&mut self, source: &str, poll: Option<&str>) -> Result<Value> {
         if let Some(id) = poll {
             let Some(job) = self.jobs.get(source).filter(|j| j.id == id) else {
@@ -859,11 +930,11 @@ mod tests {
 
     #[test]
     fn reviewed_references_only() {
-        assert_eq!(resolve("alpine:3.23"), Some("alpine"));
-        assert_eq!(resolve("bash:5.3"), Some("bash"));
-        assert_eq!(resolve("alpine"), Some("alpine"));
+        assert_eq!(resolve("alpine:3.23").as_deref(), Some("alpine"));
+        assert_eq!(resolve("bash:5.3").as_deref(), Some("bash"));
+        assert_eq!(resolve("alpine").as_deref(), Some("alpine"));
         let pin = profile::revision("alpine").unwrap();
-        assert_eq!(resolve(&format!("alpine@{pin}")), Some("alpine"));
+        assert_eq!(resolve(&format!("alpine@{pin}")).as_deref(), Some("alpine"));
         for name in [
             "../alpine",
             "alpine:latest",
