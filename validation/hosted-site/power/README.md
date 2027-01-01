@@ -1,6 +1,6 @@
 # Paired guest storage and virtual power loss trial
 
-[Paired results and open gates](REPORT.md)
+[Manual-review baseline](REPORT.md) · [Opt-in recovery results](RETURN.md)
 
 This is a destructive, operator-controlled lab procedure under
 [ADR 0085](../../../docs/adr/0085-guest-storage-and-power-loss.md).
@@ -19,7 +19,7 @@ P=validation/hosted-site/power
 python3 -B -m unittest discover -s "$P"
 ```
 
-Pin the Linux engine and CLI to the reviewed source
+For the original baseline, pin the Linux engine and CLI to the reviewed source
 `17e9081a7ca461913b5b6a40cf1ca4c87a10a5de`. Pin the
 [paired fixtures](https://github.com/TrustCodeX/skifflet/tree/3c33a8d4c69e14125b4d491bd745d2840d3e81f3/validation/hosted-site/paired)
 to the matching trial input. Follow that build procedure and use its
