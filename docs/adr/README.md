@@ -89,6 +89,12 @@ would change the decision. The first record establishes the process.
 | [0081](0081-independent-rust-gateway.md) | Can a separate Rust gateway qualify and balance private routes from native catalog evidence? | Proposed |
 | [0082](0082-permanent-private-gateway.md) | How can the private listener move to the Rust gateway and survive a relay outage? | Proposed |
 
+## Hosted sites
+
+| ADR | Question | Status |
+| --- | --- | --- |
+| [0083](0083-hosted-site-boundary.md) | What must a hosted site prove before serving paying customers? | Proposed |
+
 ## Linux Compose review sequence
 
 The [v0.15 guest report](../../validation/v0150/RESULTS.md) covers one

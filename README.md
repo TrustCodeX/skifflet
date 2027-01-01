@@ -13,6 +13,10 @@ catalog reports over mutual TLS, probes each peer and balances eligible
 replicas. The existing engine build stays unchanged.
 [Service installation and recovery](gateway/systemd/README.md) · [Relay failover results](validation/gateway/persistent.md) · [Initial parallel trial](validation/gateway/README.md)
 
+## Hosted sites
+
+**Hosted sites are blocked for paid use.** See the [candidate and decision review](docs/qualification/hosted-sites.md) and [isolation proposal](docs/adr/0083-hosted-site-boundary.md).
+
 ## Discover local Compose services
 
 On a compatible Linux controller with offline OCI Compose enabled, run
