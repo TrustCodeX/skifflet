@@ -7,7 +7,8 @@ The [paired guest trial](paired/README.md) used distinct real OCI inputs
 and a revised engine. Its [observations and limitations](paired/REPORT.md)
 cover isolation and resource pressure. For recovery after virtual power
 loss, compare the [manual-review baseline](power/REPORT.md) with the
-[opt-in recovery results](power/RETURN.md).
+[opt-in recovery results](power/RETURN.md). The [clean rebuild](rebuild/REPORT.md)
+examines a new installation without access to the old disk.
 
 ## Reproduce on a Linux amd64 build machine
 
