@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [features]
+cloud-lab = ["pilot-private-netns"]
 default = ["stage4", "stage8", "network"]
 network = []
 pilot-private-netns = ["network"]

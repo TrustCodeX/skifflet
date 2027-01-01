@@ -138,7 +138,20 @@ def source(name, cache, resolve=False, admission=None, *, public=None):
             "invalid registry name",
         )
     repo = "library/" + (hub["repository"] if hub else name)
-    if public is not None:
+    delegated = os.environ.get("SKIFFLET_CLOUD_WORKER") == "1"
+    if delegated:
+        require(public is not None and not cache and not resolve, "delegated mode")
+        host, _, image = name.partition("/")
+        policy = json.loads(Path(__file__).with_name("hub.json").read_bytes())
+        require(
+            name.partition("@")[0] in policy["repositories"]
+            and re.fullmatch(r"[a-z0-9.-]+", host)
+            and re.fullmatch(r"[a-z0-9_-]+(?:/[a-z0-9_-]+)*@sha256:[0-9a-f]{64}", image),
+            "invalid delegated image",
+        )
+        repo, _, pinned = image.partition("@")
+        tag = None
+    elif public is not None:
         match = re.fullmatch(
             r"([a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9._-]*)(?::([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})|@(sha256:[0-9a-f]{64}))",
             name,
@@ -153,6 +166,22 @@ def source(name, cache, resolve=False, admission=None, *, public=None):
         repo, tag, pinned = match.groups()
     token = None
 
+    def registry(path, limit):
+        import http.client
+        import ssl
+
+        context = ssl.create_default_context(cafile=str(Path(__file__).with_name("registry.pem")))
+        connection = http.client.HTTPSConnection(host, context=context, timeout=8)
+        try:
+            connection.request("GET", "/v2/" + repo + path)
+            response = connection.getresponse()
+            require(response.status == 200, "registry refused")
+            data = response.read(limit + 1)
+            require(len(data) <= limit, "registry response limit")
+            return data
+        finally:
+            connection.close()
+
     def auth():
         nonlocal token
         if token is None:
@@ -163,7 +192,9 @@ def source(name, cache, resolve=False, admission=None, *, public=None):
         return "Bearer " + token
 
     if public is not None:
-        if cache:
+        if delegated:
+            raw = registry("/manifests/" + pinned, 65536)
+        elif cache:
             require(pinned is not None, "offline digest required")
             with (cache / pinned[7:]).open("rb") as stream:
                 raw = stream.read(262145)
@@ -232,6 +263,8 @@ def source(name, cache, resolve=False, admission=None, *, public=None):
             and digest(public["response"].encode()) == key
         ):
             data = public["response"].encode()
+        elif delegated:
+            data = registry("/blobs/" + desc["digest"], desc["size"])
         elif cache:
             with (cache / key).open("rb") as f:
                 data = f.read(desc["size"] + 1)

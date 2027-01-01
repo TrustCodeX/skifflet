@@ -113,9 +113,10 @@ impl Policy {
         options.validate().is_ok()
             && (options.network.is_none() || self.allow_private_network)
             && (options.publish.is_none() || self.allow_loopback_publish)
-            && options
-                .keys()
-                .all(|key| self.environment.iter().any(|allowed| allowed == key))
+            && options.keys().all(|key| {
+                delegation::policy().is_some()
+                    || self.environment.iter().any(|allowed| allowed == key)
+            })
     }
     pub fn job_resources(&self) -> bool {
         self.job_volume.is_some()
@@ -222,6 +223,10 @@ impl Policy {
     }
     pub fn canonical(&self, input: &str) -> Result<String> {
         ensure!(input.len() <= 400);
+        if let Some(d) = delegation::policy() {
+            ensure!(d.image(input));
+            return Ok(input.to_owned());
+        }
         let input = input.strip_prefix("docker.io/").unwrap_or(input);
         let (name, suffix) = if let Some((name, d)) = input.split_once("@sha256:") {
             ensure!(
@@ -289,10 +294,25 @@ pub fn load() -> Result<()> {
         "untrusted Hub policy"
     );
     let bytes = fs::read(file)?;
-    let p = decode(&bytes)?;
+    let p = if cfg!(feature = "cloud-lab")
+        && serde_json::from_slice::<Value>(&bytes)?
+            .get("client_uid")
+            .is_some()
+    {
+        delegation::decode(&bytes)?
+    } else {
+        decode(&bytes)?
+    };
     ensure!(EPOCH.set(digest(bytes)).is_ok());
     ensure!(POLICY.set(p).is_ok());
     Ok(())
+}
+pub fn check_delegated_image(cfg: &Value) -> Result<()> {
+    site::Site {
+        project: String::new(),
+        image: String::new(),
+    }
+    .check_image(cfg)
 }
 pub fn hosted() -> Option<&'static site::Site> {
     policy()?.site.as_ref()

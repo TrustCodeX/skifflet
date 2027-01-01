@@ -14,6 +14,28 @@ import prepare as p
 
 
 class Preparation(unittest.TestCase):
+    def test_delegated_worker_requires_exact_digest_and_refuses_redirect(self):
+        repo = "registry.example/acme/site"
+        pinned = repo + "@sha256:" + "a" * 64
+        with patch.dict(p.os.environ, {"SKIFFLET_CLOUD_WORKER": "1"}), \
+             patch.object(Path, "read_bytes", return_value=json.dumps({"repositories": [repo]}).encode()), \
+             patch("ssl.create_default_context"), patch("http.client.HTTPSConnection") as client:
+            for denied in [repo + ":latest", pinned.replace("/site", "/sites"), pinned.upper()]:
+                with self.assertRaisesRegex(ValueError, "invalid delegated"):
+                    p.source(denied, None, public={})
+            client.assert_not_called()
+            conn = client.return_value
+            response = conn.getresponse.return_value
+            response.status = 307
+            with self.assertRaisesRegex(ValueError, "registry refused"):
+                p.source(pinned, None, public={})
+            conn.request.assert_called_once_with("GET", "/v2/acme/site/manifests/sha256:" + "a" * 64)
+            conn.close.assert_called_once()
+            response.status = 200
+            response.read.return_value = json.dumps({"schemaVersion": 2, "mediaType": p.MANIFEST}).encode()
+            with self.assertRaises(ValueError):
+                p.source(pinned, None, public={})
+
     def test_automatic_pull_rejects_tag_drift_before_layer_requests(self):
         raw = json.dumps({
             "schemaVersion": 2,

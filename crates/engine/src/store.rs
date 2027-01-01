@@ -250,6 +250,7 @@ pub fn service_process(
         );
         let grant = hub::policy()
             .and_then(|p| p.projects.get(&r.revision))
+            .or_else(delegation::grant)
             .context("missing grant")?;
         ensure!(options.name.as_ref().and_then(|k| grant.users.get(k)) == Some(&r.uid));
     } else if terminal {
@@ -266,6 +267,10 @@ pub fn service_process(
         ensure!(recipe.is_some() && cmd.is_empty() && !terminal);
         site.check_image(&cfg["config"])?;
     }
+    if delegation::policy().is_some() {
+        ensure!(recipe.is_some() && cmd.is_empty() && !terminal);
+        hub::check_delegated_image(&cfg["config"])?;
+    }
     let mut process = if let Some(r) = recipe {
         let ipc = hub::policy().and_then(|p| p.ipc_image.as_ref()) == Some(&policy.manifest);
         oci::authorized(&root, cfg, cmd, r, ipc)?
@@ -278,6 +283,10 @@ pub fn service_process(
             "site executable required"
         );
         site.executor_env(&mut process.env, &options.env)?;
+    }
+    if delegation::policy().is_some() {
+        ensure!(process.script.is_none() && process.executable == "site" && process.env.is_empty());
+        process.env.push("PATH=/".into());
     }
     if options != &api::Launch::default() {
         ensure!(
@@ -706,12 +715,25 @@ impl Pulls {
         if env::var_os("SKIFFLET_OFFLINE").is_some()
             && !(lan::offline()
                 && source.contains("@sha256:")
-                && hub::policy().is_some_and(|p| !p.projects.is_empty()))
+                && hub::policy()
+                    .is_some_and(|p| delegation::policy().is_some() || !p.projects.is_empty()))
         {
             return Ok(json!({"outcome":"unavailable","reason":"offline controller"}));
         }
         if self.busy() {
             return Ok(json!({"outcome":"conflict","reason":"image worker busy"}));
+        }
+        // A delegated reference pins the platform manifest. An agent replay
+        // must not turn a committed pull into another registry operation.
+        if delegation::policy().is_some() {
+            if let Some(e) = hub::by_source(source) {
+                ensure!(cached(&e.key)?.is_some());
+                let digest = profile::revision(&e.key)?;
+                ensure!(source.split_once('@').is_some_and(|(_, pin)| pin == digest));
+                return Ok(
+                    json!({"outcome":"ok","image":e.key,"digest":digest,"tag":source,"cached":true}),
+                );
+            }
         }
         let present = match hub::by_source(source) {
             Some(e) => cached(&e.key)?.is_some(),
@@ -787,6 +809,9 @@ impl Pulls {
                 cmd.env("SKIFFLET_EXPECTED_MANIFEST", pin);
             }
             Some(Approval::Repository) => ensure!(hub::dynamic()),
+            None if delegation::policy().is_some() => {
+                cmd.env("SKIFFLET_CLOUD_WORKER", "1");
+            }
             None if lan::offline() => {
                 cmd.args(["--offline", OFFLINE]);
             }

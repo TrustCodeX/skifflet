@@ -162,7 +162,7 @@ pub fn boot_binding() -> Result<Option<String>> {
         return Ok(None);
     };
     ensure!(
-        hosted().is_some() && lan::offline() && current(),
+        (hosted().is_some() || delegation::policy().is_some()) && lan::offline() && current(),
         "hosted boot requires the closed offline profile"
     );
     let binding = raw.to_str().context("invalid boot policy")?;
