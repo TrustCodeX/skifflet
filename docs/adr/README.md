@@ -99,6 +99,7 @@ would change the decision. The first record establishes the process.
 | [0086](0086-hosted-site-boot-recovery.md) | When can a verified immutable site resume once after boot loss? | Proposed |
 | [0087](0087-clean-guest-rebuild.md) | Can a new guest serve the same site and recover confirmed data without the original disk? | Proposed |
 | [0088](0088-offline-rollback.md) | Can we roll back the engine and OS while retaining newer acknowledged data? | Proposed |
+| [0089](0089-two-host-failover.md) | Can an independent gateway preserve reads through either guest outage on separate machines? | Proposed |
 
 ## Linux Compose review sequence
 
