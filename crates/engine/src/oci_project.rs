@@ -458,7 +458,9 @@ impl Engine {
             ));
         }
         let epoch = project.as_object_mut().and_then(|p| p.remove("_policy"));
-        if hub::hosted().is_some_and(|site| !site.admits(&project)) {
+        if delegation::policy().is_some_and(|d| d.model(&project).is_err())
+            || hub::hosted().is_some_and(|site| !site.admits(&project))
+        {
             return Ok(reject("outside hosted site revision"));
         }
         let model = match OciProject::parse(&project) {
@@ -514,7 +516,10 @@ impl Engine {
                         },
                     );
                 }
-                let Some(grant) = hub::policy().and_then(|p| p.projects.get(&revision)) else {
+                let Some(grant) = hub::policy()
+                    .and_then(|p| p.projects.get(&revision))
+                    .or_else(delegation::grant)
+                else {
                     return Ok(reject("project revision not granted"));
                 };
                 for job in &mut model.jobs {
@@ -634,7 +639,9 @@ impl Engine {
             ("up", None) => {
                 let (count,reserved):(usize,usize)=self.db.query_row(
                 "SELECT count(distinct p.generation), count(m.service) FROM oci_projects p LEFT JOIN oci_members m USING(generation) WHERE p.phase!='down'",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
-                if count >= 2 || reserved + model.jobs.len() > 6 {
+                if count >= delegation::policy().map_or(2, |d| d.max_workloads)
+                    || reserved + model.jobs.len() > 6
+                {
                     return Ok(conflict("project or service capacity exhausted"));
                 }
                 if self.latest(None)?.is_some_and(|r| r.phase != "down") {
@@ -645,7 +652,10 @@ impl Engine {
                         return Ok(conflict("unrelated workload is active"));
                     }
                 }
-                let Some(grant) = hub::policy().and_then(|p| p.projects.get(&revision)) else {
+                let Some(grant) = hub::policy()
+                    .and_then(|p| p.projects.get(&revision))
+                    .or_else(delegation::grant)
+                else {
                     return Ok(reject("project revision not granted"));
                 };
                 if grant.users.len() != model.jobs.len() {

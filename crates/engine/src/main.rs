@@ -1,6 +1,7 @@
 //! Linux developer preview. Only systemd may enter a privileged process role.
 #[cfg(not(all(feature = "stage4", feature = "stage8")))]
 compile_error!("both cgroup limits and startup arbitration are mandatory");
+mod delegation;
 #[path = "../../../experiments/stage9/src/engine.rs"]
 mod engine;
 #[path = "../../../experiments/stage9/src/host.rs"]
@@ -412,6 +413,13 @@ fn exchange(
         }
     };
     // Once admission may have committed, a lost reply can never imply rejection.
+    if delegation::policy().is_some() && !matches!(op, Operation::Info {}) {
+        return api::send(
+            sock,
+            &json!({"outcome":"denied","version":api::VERSION}),
+            api::MAX_REPLY,
+        );
+    }
     let mut reply = dispatch(e, session, pulls, op).unwrap_or_else(|e| {
         eprintln!("operation unavailable: {e:#}");
         json!({"outcome":"unavailable","reason":"storage or observation unavailable"})
@@ -445,6 +453,35 @@ fn serve() -> Result<()> {
     private(Path::new(BASE))?;
     private(Path::new(api::SOCKET).parent().unwrap())?;
     let _lock = lock_controller()?;
+    let scope = Path::new(BASE).join("cloud.scope");
+    if delegation::policy().is_some() {
+        ensure!(
+            env::var_os("SKIFFLET_CLOUD_LAB").as_deref() == Some(std::ffi::OsStr::new("1"))
+                && [
+                    "SKIFFLET_JOB_IMAGE",
+                    "SKIFFLET_CONTROL_REVISION",
+                    "SKIFFLET_INVENTORY_PROJECT"
+                ]
+                .iter()
+                .all(|key| env::var_os(key).is_none())
+                && !automatic()
+                && !importing()
+                && lan::offline()
+        );
+        if !scope.try_exists()? {
+            ensure!(
+                fs::read_dir(BASE)?.all(|e| e.is_ok_and(|e| e.file_name() == "controller.lock"))
+            );
+            host::publish(
+                Path::new(BASE),
+                "cloud.scope",
+                hub::epoch().context("epoch")?,
+            )?;
+        }
+        ensure!(fs::read_to_string(scope)? == hub::epoch().unwrap());
+    } else {
+        ensure!(!scope.try_exists()? && env::var_os("SKIFFLET_CLOUD_LAB").is_none());
+    }
     let binding = hub::boot_binding()?;
     let fresh = ledger::preflight(Path::new(BASE))?;
     let mut pulls = store::Pulls::new()?;
@@ -461,6 +498,7 @@ fn serve() -> Result<()> {
     if Path::new(api::SOCKET).try_exists()? {
         fs::remove_file(api::SOCKET)?;
     }
+    let delegated = delegation::bind()?;
     let reader = engine.inventory_listener()?;
     let jobs = engine.jobs_listener()?;
     ensure!(jobs.is_some() || !hub::policy().is_some_and(hub::Policy::job_resources));
@@ -494,6 +532,13 @@ fn serve() -> Result<()> {
                 eprintln!("inventory unavailable: {err:#}");
             }
         }
+        if let Some(l) = &delegated {
+            if let Ok((mut peer, _)) = l.accept() {
+                if let Err(err) = delegation::exchange(&mut peer, &session, &engine, &mut pulls) {
+                    eprintln!("delegated exchange: {err:#}");
+                }
+            }
+        }
         match socket.accept() {
             Ok((mut sock, _)) => {
                 let _ = exchange(&mut sock, &session, &engine, &mut pulls);
@@ -502,7 +547,11 @@ fn serve() -> Result<()> {
                 engine.wait_for_work(
                     &socket,
                     &mut notices,
-                    quiet && reader.is_none() && jobs.is_none() && control.is_none(),
+                    quiet
+                        && delegated.is_none()
+                        && reader.is_none()
+                        && jobs.is_none()
+                        && control.is_none(),
                 );
             }
             Err(err) => return Err(err.into()),

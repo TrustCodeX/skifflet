@@ -64,8 +64,18 @@ fn transfer(
 
 impl Engine {
     pub(crate) fn resume_hosted(&self, prior: &str, binding: &str) -> Result<()> {
-        let site = hub::hosted().context("hosted site required")?;
-        let Some(g) = self.group(Some(&site.project))? else {
+        let site = hub::hosted();
+        let project = if let Some(site) = site {
+            site.project.clone()
+        } else {
+            ensure!(delegation::policy().is_some());
+            self.db.query_row(
+                "SELECT project FROM oci_projects WHERE phase='recovery'",
+                [],
+                |r| r.get::<_, String>(0),
+            )?
+        };
+        let Some(g) = self.group(Some(&project))? else {
             return Ok(());
         };
         if g.phase != "recovery" {
@@ -73,13 +83,7 @@ impl Engine {
         }
         ensure!(
             prior != self.boot
-                && reviewed(
-                    &self.db,
-                    &site.project,
-                    &g.generation,
-                    &g.revision,
-                    &self.boot
-                )?,
+                && reviewed(&self.db, &project, &g.generation, &g.revision, &self.boot)?,
             "deployment is not eligible"
         );
         let mut members = self.members(&g)?;
@@ -91,7 +95,7 @@ impl Engine {
         let old = m.intent;
         ensure!(
             m.name == "web"
-                && m.image == site.image
+                && site.is_none_or(|s| m.image == s.image)
                 && m.dependencies.is_empty()
                 && m.budget == 0
                 && m.restarts == 0
@@ -114,7 +118,12 @@ impl Engine {
         );
 
         let model = self.model(&g.revision)?;
-        ensure!(site.admits(&model), "changed model");
+        if let Some(s) = site {
+            ensure!(s.admits(&model), "changed model");
+        } else {
+            delegation::policy().context("delegation")?.model(&model)?;
+            ensure!(model["services"]["web"]["image"] == m.image && model["name"] == project);
+        }
         let mut plan = OciProject::parse(&model)?;
         ensure!(
             plan.network == g.network
@@ -124,6 +133,7 @@ impl Engine {
         );
         let grant = hub::policy()
             .and_then(|p| p.projects.get(&g.revision))
+            .or_else(delegation::grant)
             .context("missing grant")?;
         ensure!(grant.users.len() == 1 && grant.users.get("web") == Some(&65532));
         plan.jobs[0].uid = 65532;
