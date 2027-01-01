@@ -8,7 +8,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from audit import audit, events, observer
+from audit import audit, events, observer, recovered
 from trial import N, check_disk, readback
 
 
@@ -98,6 +98,41 @@ os._exit(0)
         self.assertFalse(audit(*rows)["automatic_site"])
         rows[1][-1]["hits"] = 41
         self.assertTrue(audit(*rows)["automatic_site"])
+
+    def test_replacement_needs_two_new_identifiers_and_readiness(self):
+        rows = transcript()
+        cut, returned, neighbor, receipt = rows
+        for r in (cut[1], receipt):
+            r.update(invocation="1" * 64, instance="2" * 64)
+        neighbor[1].update(invocation="3" * 64, instance="4" * 64)
+        returned[-1].update(phase="running", hits=41)
+        ready = dict(
+            returned[0], event="ready", invocation="5" * 64, instance="6" * 64, delay=1
+        )
+        with self.assertRaises(RuntimeError):
+            audit(*rows)
+        returned.insert(2, ready)
+        self.assertTrue(audit(*rows)["verified_replacement"])
+        self.assertTrue(audit(*rows)["automatic_site"])
+        for change in (
+            {"instance": cut[1]["instance"]},
+            {"invocation": neighbor[1]["invocation"]},
+            {"delay": 30},
+        ):
+            returned[2] = ready | change
+            with self.assertRaises(RuntimeError):
+                audit(*rows)
+        returned[2] = dict(returned[0], event="unavailable")
+        self.assertFalse(audit(*rows)["automatic_site"])
+
+    def test_pair_requires_two_verified_replacements(self):
+        legacy = {"side": "a", "automatic_site": True, "verified_replacement": False}
+        first = dict(legacy, verified_replacement=True)
+        second = dict(first, side="b")
+        self.assertTrue(recovered([first, second]))
+        self.assertFalse(recovered([legacy, second]))
+        self.assertFalse(recovered([first, first]))
+        self.assertFalse(recovered([first, dict(second, automatic_site=False)]))
 
     def test_tamper(self):
         for group, index, key, value in [

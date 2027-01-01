@@ -72,6 +72,38 @@ process root. It verifies its own asset marker and excludes the operator
 database and engine ledger. These checks do not model a hostile hypervisor
 or demonstrate isolation from every other storage path.
 
+## Optional one-shot return under ADR 0086
+
+The original procedure above describes the manual-review baseline.
+Rebuild the engine and its Linux tests from the ADR 0086 implementation
+with `pilot-private-netns` and the locked workspace. Retain the same
+static images, CLI and network helpers. Use new directories for this new
+binary. Before checksumming each read-only payload, add this line under
+`[Service]` in the paired controller unit, substituting the assigned
+lowercase UUIDs from the independent inventory.
+
+```ini
+Environment=SKIFFLET_HOSTED_BOOT=once:<guest-dmi-uuid>:<filesystem-uuid>
+```
+
+Use the identical verified unit on both boots. The operator must provide
+a dedicated mounted state directory with the expected filesystem visible
+under /dev/disk/by-uuid. Missing or changed assignments, state or policy
+block automatic recovery. This opt-in belongs to the unit, never to the
+site or the client. The engine checks the original deployment and reserves
+a new invocation on a fresh network. It has no second retry for that
+generation. Preserve the review hold on ambiguous state.
+
+For this variant only, after `data` in step 4 require `ready` within a
+30-second guest startup budget. Record the independent observer's
+`ready` timestamp on receipt. An `unavailable` result fails the gate.
+Require distinct invocation and instance identities from the live catalog,
+a new workload process in the verified cgroup, the same image and revision,
+and the expected body over the published port. Recheck the root view
+and operator storage visibility. The subsequent 41 probes must all succeed
+without replacing that process. Run normal teardown only after the return
+measurement. Retain the neighbor and receipt requirements unchanged.
+
 ## Independent host procedure
 
 Use a supervisor outside both guests. Reserve at least 5,400 MiB before

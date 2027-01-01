@@ -1,6 +1,7 @@
 """Operator in a disposable, offline guest. Never install in a customer image."""
 
 import hashlib
+import http.client
 import json
 import os
 import sqlite3
@@ -160,6 +161,50 @@ def site(g, side):
         return False
 
 
+def check_view(g, identity, data, side):
+    # Inspect from the operator side instead of adding a reader to the static image.
+    proc = Path("/proc") / identity[2]
+    mountinfo = (proc / "mountinfo").read_text().splitlines()
+    require(
+        any(
+            line.split()[4] == "/" and "ro" in line.split()[5].split(",")
+            for line in mountinfo
+        ),
+        "site root writable",
+    )
+    for hidden in (data, g.STATE / "ledger.db"):
+        target = proc / "root" / hidden.relative_to("/")
+        require(hidden.is_file() and not target.exists(), "operator data exposed")
+    require((proc / "root/own").read_text() == side + "-static", "site view control")
+
+
+def ownership(identity):
+    return {
+        "invocation": digest(str(identity[0]).encode()),
+        "instance": digest(identity[1].encode()),
+    }
+
+
+def wait_ready(g, side, data, common, started):
+    while time.monotonic() - started < 30:
+        try:
+            if (
+                inventory(g, side)[1] == "running"
+                and g.get(timeout=1) == side + "-static"
+            ):
+                live = g.snapshot(side, "static")
+                check_view(g, live, data, side)
+                delay = time.monotonic() - started
+                require(delay < 30, "startup deadline exceeded")
+                emit("ready", delay=delay, **ownership(live), **common)
+                return live
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(0.15)
+    emit("unavailable", **common)
+    return None
+
+
 def trial(g):
     cfg = json.loads(Path("assignment.json").read_text())
     side = cfg["side"]
@@ -193,6 +238,8 @@ def trial(g):
         db = sqlite3.connect(f"file:{data}?mode=rw", uri=True)
         ack = readback(db, key)
         emit("readback", records=N, ack=ack, **common)
+    opt_in = "SKIFFLET_HOSTED_BOOT=" in Path("controller.service").read_text()
+    started = time.monotonic()
     launch(g, path, restore)
     if not restore:
         for _ in range(50):
@@ -202,13 +249,17 @@ def trial(g):
         identity = g.snapshot(side, "static")
     engine, phase = inventory(g, side)
     if restore:
+        live = wait_ready(g, side, data, common, started) if opt_in else None
         begin = time.monotonic()
         hits = 0
         for i in range(41):
             time.sleep(max(0, begin + i - time.monotonic()))
+            require(time.monotonic() - begin - i < 1, "missed target sample")
             hits += int(site(g, side))
         final, last_phase = inventory(g, side)
         require(final == engine and ack == readback(db, key), "unstable return")
+        if live:
+            require(g.snapshot(side, "static") == live, "replacement drift")
         emit(
             "return",
             engine=engine,
@@ -218,24 +269,13 @@ def trial(g):
             elapsed=time.monotonic() - begin,
             **common,
         )
+        if live:
+            g.stop("static")
         return
     require(phase == "running" and site(g, side), "initial site")
     db, ack = seed(data, key)
-    # Inspect from the operator side instead of adding a reader to the static image.
-    proc = Path("/proc") / identity[2]
-    mountinfo = (proc / "mountinfo").read_text().splitlines()
-    require(
-        any(
-            line.split()[4] == "/" and "ro" in line.split()[5].split(",")
-            for line in mountinfo
-        ),
-        "site root writable",
-    )
-    for hidden in (data, g.STATE / "ledger.db"):
-        target = proc / "root" / hidden.relative_to("/")
-        require(hidden.is_file() and not target.exists(), "operator data exposed")
-    require((proc / "root/own").read_text() == side + "-static", "site view control")
-    emit("ack", records=N, ack=ack, engine=engine, **common)
+    check_view(g, identity, data, side)
+    emit("ack", records=N, ack=ack, engine=engine, **ownership(identity), **common)
     if mode == "cut":
         db.execute("INSERT INTO records VALUES (?,?,?)", (N, key, "pending"))
         require(db.in_transaction and site(g, side), "cut readiness")
