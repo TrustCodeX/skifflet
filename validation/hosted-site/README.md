@@ -57,3 +57,5 @@ runtime still require a separate approved integration trial.
   The provisioner must independently deny egress and enforce outer VM
   budgets, disk and log limits. Check actual cgroups, sockets, network,
   mount flags and process credentials before offering a route.
+
+See the [joint acceptance contract](acceptance.md) for the external gates and receipt checks.

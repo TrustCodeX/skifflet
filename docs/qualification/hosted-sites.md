@@ -82,3 +82,5 @@ untested restore or a change of build blocks sign-off.
    explicit maintainer sign-off before any paid traffic.
 
 The thresholds are proposals. No availability commitment follows from them.
+
+[Integration owners, trial procedures and receipt checks](../../validation/hosted-site/acceptance.md)
