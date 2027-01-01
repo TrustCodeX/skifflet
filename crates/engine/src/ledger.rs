@@ -1,7 +1,7 @@
 //! Installation-local ledger compatibility and conservative boot observations.
 //! The controller lock must be held before entering these functions.
 use super::*;
-use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
 const APPLICATION: i64 = 0x534b464c;
 const VERSION: i64 = 2;
@@ -109,7 +109,7 @@ pub fn migrate(base: &Path, profile: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn observe(db: &Connection, fresh: bool, boot: &str) -> Result<()> {
+pub fn observe(db: &Connection, fresh: bool, boot: &str) -> Result<Option<String>> {
     let tx = db.unchecked_transaction()?;
     if fresh {
         tx.pragma_update(None, "application_id", APPLICATION)?;
@@ -117,12 +117,14 @@ pub fn observe(db: &Connection, fresh: bool, boot: &str) -> Result<()> {
         tx.execute_batch(BOOT_TABLE)?;
     }
     ensure!(version(&tx)? == VERSION);
-    let changed: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM controller_boot WHERE boot!=?)",
-        [boot],
-        |r| r.get(0),
-    )?;
-    if changed {
+    let prior = tx
+        .query_row(
+            "SELECT boot FROM controller_boot WHERE singleton=1 AND boot!=?",
+            [boot],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?;
+    if prior.is_some() {
         tx.execute("INSERT OR REPLACE INTO recovery_review SELECT generation,phase,'boot changed, ownership review required',? FROM oci_projects WHERE phase NOT IN ('down','stopped','failed')",[boot])?;
         tx.execute_batch("UPDATE oci_projects SET phase='recovery',deadline=0 WHERE phase NOT IN ('down','stopped','failed');
             UPDATE compose_receipts SET outcome='failed' WHERE outcome='pending' AND generation IN (SELECT generation FROM oci_projects WHERE phase='recovery');
@@ -133,7 +135,7 @@ pub fn observe(db: &Connection, fresh: bool, boot: &str) -> Result<()> {
         params![boot],
     )?;
     tx.commit()?;
-    Ok(())
+    Ok(prior)
 }
 
 #[cfg(test)]

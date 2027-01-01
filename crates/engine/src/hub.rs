@@ -3,7 +3,7 @@
 mod site;
 use super::*;
 use serde::{Deserialize, Serialize};
-pub use site::check_controller;
+pub use site::{boot_binding, check_controller};
 use std::sync::OnceLock;
 
 const FILE: &str = "/opt/skifflet-v0380/hub.json";

@@ -12,6 +12,8 @@ mod control;
 mod inventory;
 #[path = "jobs.rs"]
 mod jobs;
+#[path = "site_boot.rs"]
+mod site_boot;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS oci_volumes(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,project TEXT NOT NULL,service TEXT NOT NULL,target TEXT NOT NULL);
