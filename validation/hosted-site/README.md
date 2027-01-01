@@ -13,7 +13,9 @@ examines a new installation without access to the old disk. The
 change of OS, a change of engine and their reversal. The
 [two-host trial](failover/REPORT.md) records an interrupted run and a
 successful repeat with automatic static-site failover in both directions
-after virtual power loss.
+after virtual power loss. The [Gateway trial](gateways/REPORT.md)
+keeps both guests running and measures client failover when either
+Gateway process exits.
 
 ## Reproduce on a Linux amd64 build machine
 

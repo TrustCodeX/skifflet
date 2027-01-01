@@ -49,6 +49,7 @@ import asyncio
 from paths import Client, require
 from trial import exercise
 
+
 async def run(ports, owners, revision, control, record):
     client = Client(ports, owners, revision)
     for _ in range(25):
