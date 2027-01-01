@@ -94,6 +94,7 @@ would change the decision. The first record establishes the process.
 | ADR | Question | Status |
 | --- | --- | --- |
 | [0083](0083-hosted-site-boundary.md) | What must a hosted site prove before serving paying customers? | Proposed |
+| [0084](0084-paired-guest-trial.md) | How does one offline guest respond when the other reaches its resource limits? | Proposed |
 
 ## Linux Compose review sequence
 
