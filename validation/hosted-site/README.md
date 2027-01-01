@@ -8,7 +8,9 @@ and a revised engine. Its [observations and limitations](paired/REPORT.md)
 cover isolation and resource pressure. For recovery after virtual power
 loss, compare the [manual-review baseline](power/REPORT.md) with the
 [opt-in recovery results](power/RETURN.md). The [clean rebuild](rebuild/REPORT.md)
-examines a new installation without access to the old disk.
+examines a new installation without access to the old disk. The
+[rollback trial](rollback/REPORT.md) follows later writes through a
+change of OS, a change of engine and their reversal.
 
 ## Reproduce on a Linux amd64 build machine
 
