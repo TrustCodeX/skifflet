@@ -1,0 +1,20 @@
+[Unit]
+Description=Disposable hosted site admission trial
+After=local-fs.target dbus.service
+
+[Service]
+Type=exec
+Environment=SKIFFLET_OFFLINE=1 SKIFFLET_HOSTED_SITE=1
+ExecStart=/opt/skifflet-v0380/skifflet-engine controller
+RuntimeDirectory=skifflet-v0380
+RuntimeDirectoryMode=0700
+StateDirectory=skifflet-v0380
+StateDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+TasksMax=48
+CPUQuota=100%
+MemoryMax=384M
+TimeoutStopSec=35s
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32 10.42.0.0/23
