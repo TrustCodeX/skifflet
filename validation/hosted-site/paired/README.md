@@ -6,6 +6,18 @@ attach customer volumes, a management interface, an enrolled medium or an
 existing deployment. Run with two fresh guests and an independent observer.
 The diagnostic executable can exhaust its cgroup. Never route it to users.
 
+Read the [measured results and open gates](REPORT.md) before considering
+another run. To replay the redacted guest events without launching anything,
+run this command from the repository root.
+
+```sh
+PAIR=validation/hosted-site/paired
+python3 -I "$PAIR/audit.py" --replay "$PAIR/observations.jsonl"
+```
+
+Replay checks counters and response data only. A full audit also requires
+private boot logs, external guard samples and verification of the parent.
+
 ## Prepare artifacts
 
 Use the locked workspace on a Linux amd64 build machine with libseccomp,

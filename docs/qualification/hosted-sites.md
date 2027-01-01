@@ -57,6 +57,15 @@ contains the full proposals and historical scope.
 0082 was still pending outside the baseline. Defer its private listener
 handoff as independent work. No open design has been silently accepted.
 
+## Subsequent lab evidence
+
+[ADR 0084](../adr/0084-paired-guest-trial.md) proposes an offline
+engineering trial. The [paired report](../../validation/hosted-site/paired/REPORT.md)
+identifies a blocker in the original executor path and pins the revised
+binary used in two disposable guests. Keep this separate from the frozen
+baseline. Defer acceptance of the trial as production evidence. Nominate
+a new reviewed candidate and restart observation after any fix.
+
 ## Required launch gates
 
 All of the following remain blocked. Require a reviewer, artifact identity,

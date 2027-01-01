@@ -1,9 +1,10 @@
 # Hosted site integration contract
 
-**All integration cases are blocked.** The [local checks](README.md)
-exercise admission data only. No OS image, hypervisor enforcement, real
-site server, product API, mail integration or recovery environment has
-been qualified. This document authorizes no operations.
+**All joint launch gates remain blocked.** The [local checks](README.md)
+exercise admission data. The [two-guest report](paired/REPORT.md) covers
+a subset of cases 2 and 3 on an experimental build. It cannot qualify the
+OS, placement, product or recovery stack. This document authorizes no
+operations.
 
 ## Candidate and ownership
 
@@ -13,7 +14,7 @@ source commit `efeb79745e23e60fbb36db907dd76a30ecccfabe`, crates tree
 `7df3de257ba53e03dfdebf6af9e367c27bef4d4ed27fb8d4beb183b066fec8b0`.
 Pin the final reviewed tree and built hashes independently. A new tree or
 changed inputs require a new qualification. The OS owner must nominate an
-immutable stable Paçoca build before the joint trial.
+immutable stable Paçoca build before the joint trial. Do not substitute the lab build for this candidate.
 
 | Producer | Required evidence | Consumer rejection condition |
 | --- | --- | --- |
