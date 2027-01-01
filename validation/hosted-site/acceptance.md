@@ -2,9 +2,11 @@
 
 **All joint launch gates remain blocked.** The [local checks](README.md)
 exercise admission data. The [two-guest report](paired/REPORT.md) covers
-a subset of cases 2 and 3 on an experimental build. It cannot qualify the
-OS, placement, product or recovery stack. This document authorizes no
-operations.
+a subset of cases 2 and 3 on an experimental build. The [virtual power
+trial](power/RETURN.md) and [clean rebuild](rebuild/REPORT.md) cover
+limited parts of cases 5 and 6 with synthetic records. These tests cannot
+qualify the OS, placement, product or recovery stack. This document
+authorizes no operations.
 
 ## Candidate and ownership
 

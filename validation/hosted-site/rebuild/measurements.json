@@ -1,0 +1,22 @@
+{
+  "backup": 32,
+  "replayed": 8,
+  "receipts": 40,
+  "events": 40,
+  "corrupt_copy_rejected": true,
+  "new_identities": true,
+  "revision_match": true,
+  "probes_per_guest": 21,
+  "minimum_free_mib": [
+    4704,
+    4735
+  ],
+  "seconds_after_source_off": {
+    "start": 153.806,
+    "rejected": 178.922,
+    "parity": 178.925,
+    "ready": 180.426,
+    "stable": 200.479,
+    "off": 203.916
+  }
+}
