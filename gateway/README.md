@@ -86,3 +86,15 @@ Probes expire after 13 seconds. Failures and binding changes reset admission.
 A healthy report alone cannot qualify a path. Return 503 when both paths
 are unavailable. Restarting the process discards admission and retirement
 history. A single gateway remains a single point of failure.
+
+## Static guest qualification
+
+[ADR 0089](../docs/adr/0089-two-host-failover.md) uses a separate test
+build with `cargo build --locked --features static-lab`. It adds one
+loopback-only contract. Set service to `web`, route to `/site`, image
+to the paired A static manifest and `site_revision` to the verified
+64-character service revision. Keep two distinct authenticated peers.
+Both probes and reads require the exact node, current instance and
+fixture content. The returned JSON envelope includes the serving owner.
+The default binary rejects this configuration. Keep the lab build and
+credentials separate from the pilot.

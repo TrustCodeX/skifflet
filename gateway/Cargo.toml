@@ -8,6 +8,9 @@ edition = "2021"
 license = "Apache-2.0"
 publish = false
 
+[features]
+static-lab = []
+
 [dependencies]
 anyhow = "1"
 httparse = "1"

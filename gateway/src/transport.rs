@@ -53,7 +53,10 @@ impl Client {
     }
 
     async fn fetch(&self, peer: &Peer, path: &str) -> Result<Vec<u8>> {
-        ensure!(matches!(path, "/catalog" | "/pulse" | "/health"));
+        ensure!(
+            matches!(path, "/catalog" | "/pulse" | "/health")
+                || (cfg!(feature = "static-lab") && path == "/site")
+        );
         let stream = TcpStream::connect(peer.address).await?;
         let mut conn = self
             .tls
@@ -137,4 +140,22 @@ pub async fn request(stream: &mut (impl AsyncRead + Unpin)) -> Result<String> {
         );
     }
     Ok(req.path.context("missing path")?.to_owned())
+}
+
+#[cfg(feature = "static-lab")]
+pub fn site(bytes: &[u8], peer: &Peer, expected: Option<&str>) -> Result<Vec<u8>> {
+    #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Site {
+        node: String,
+        instance: String,
+        body: String,
+    }
+    let data: Site = serde_json::from_slice(bytes)?;
+    ensure!(
+        data.node == peer.host
+            && Some(data.instance.as_str()) == expected
+            && data.body == "a-static"
+    );
+    Ok(serde_json::to_vec(&data)?)
 }

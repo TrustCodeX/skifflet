@@ -38,7 +38,13 @@ struct Config {
     interface: String,
     image: String,
     peers: [Peer; 2],
+    #[cfg(feature = "static-lab")]
+    site_revision: Option<String>,
 }
+
+#[cfg(feature = "static-lab")]
+const SITE_IMAGE: &str =
+    "fixture/site@sha256:65f78922c04336e460bdcba47ce21b7141b5664d66b5a85e81821cc2dfef466a";
 
 fn hex(s: &str, len: usize) -> bool {
     s.len() == len
@@ -49,7 +55,7 @@ fn hex(s: &str, len: usize) -> bool {
 impl Config {
     fn validate(&self) -> Result<()> {
         ensure!(self.listen.ip() == &Ipv4Addr::LOCALHOST && self.listen.port() >= 1024);
-        ensure!(self.service == "pulse" && self.interface == "http");
+        ensure!(self.interface == "http");
         ensure!(
             self.route.starts_with('/')
                 && (2..=64).contains(&self.route.len())
@@ -61,10 +67,29 @@ impl Config {
                     "/health" | "/metrics" | "/status" | "/catalog"
                 )
         );
-        ensure!(self
-            .image
-            .strip_prefix("fixture/http@sha256:")
-            .is_some_and(|s| hex(s, 64)));
+        match self.service.as_str() {
+            "pulse" => {
+                #[cfg(feature = "static-lab")]
+                ensure!(self.site_revision.is_none());
+                ensure!(self
+                    .image
+                    .strip_prefix("fixture/http@sha256:")
+                    .is_some_and(|s| hex(s, 64)));
+            }
+            #[cfg(feature = "static-lab")]
+            "web" => {
+                ensure!(
+                    self.route == "/site"
+                        && self.site_revision.as_ref().is_some_and(|r| hex(r, 64))
+                );
+                ensure!(self.image == SITE_IMAGE);
+                ensure!(self
+                    .peers
+                    .iter()
+                    .all(|peer| peer.address.ip() == &Ipv4Addr::LOCALHOST));
+            }
+            _ => anyhow::bail!("unsupported service"),
+        }
         let [a, b] = &self.peers;
         ensure!(
             a.host == "A"
@@ -106,6 +131,20 @@ impl Gateway {
     fn now(&self) -> Now {
         Now::since(self.start)
     }
+    async fn read_peer(&self, idx: usize, path: &str) -> Result<Vec<u8>> {
+        let peer = &self.config.peers[idx];
+        #[cfg(feature = "static-lab")]
+        if self.config.service == "web" {
+            let body = self
+                .client
+                .get(peer, if path == "/health" { path } else { "/site" })
+                .await?;
+            let pool = self.pool.lock().unwrap();
+            return transport::site(&body, peer, pool.nodes[idx].instance());
+        }
+        self.client.payload(peer, path).await
+    }
+
     async fn watch(self: Arc<Self>, idx: usize) {
         let peer = &self.config.peers[idx];
         loop {
@@ -123,7 +162,7 @@ impl Gateway {
                     .observe(idx, &self.config, input, self.now());
                 if probe {
                     let start = Instant::now();
-                    let ok = self.client.payload(peer, "/health").await.is_ok();
+                    let ok = self.read_peer(idx, "/health").await.is_ok();
                     self.pool.lock().unwrap().nodes[idx].probe(
                         self.now(),
                         ok,
@@ -209,7 +248,7 @@ impl Gateway {
                 p.retries += u64::from(attempted);
                 attempted = true;
             }
-            let result = self.client.payload(&self.config.peers[i], path).await;
+            let result = self.read_peer(i, path).await;
             let mut p = self.pool.lock().unwrap();
             let n = &mut p.nodes[i];
             if let Ok(data) = result {

@@ -64,6 +64,10 @@ impl Report {
                 && self.interface == route.interface
                 && self.address == "127.0.0.1:18080"
         );
+        #[cfg(feature = "static-lab")]
+        if let Some(revision) = &route.site_revision {
+            ensure!(self.revision == *revision);
+        }
         ensure!(self.ready.is_boolean() || self.ready.is_null());
         ensure!(
             self.generation > 0
@@ -102,6 +106,11 @@ pub struct Node {
 }
 
 impl Node {
+    #[cfg(feature = "static-lab")]
+    pub fn instance(&self) -> Option<&str> {
+        self.report.as_ref().map(|r| r.instance.as_str())
+    }
+
     fn membership(&self, now: Now) -> &'static str {
         if self.unavailable || self.poison.is_some() {
             return "unavailable";
@@ -259,6 +268,49 @@ mod tests {
         }))
         .unwrap()
     }
+    #[cfg(feature = "static-lab")]
+    #[test]
+    fn require_the_reviewed_site_and_live_owner() {
+        let mut c = cfg();
+        c.service = "web".into();
+        c.route = "/site".into();
+        c.image = crate::SITE_IMAGE.into();
+        assert!(c.validate().is_err());
+        c.site_revision = Some("e".repeat(64));
+        c.validate().unwrap();
+        let mut pool = Pool::default();
+        let mut r = sample(0, 1);
+        r.service = c.service.clone();
+        r.image = c.image.clone();
+        assert!(pool.observe(0, &c, Ok(r), now(0)));
+        let expected = pool.nodes[0].instance();
+        let check = |value: Value| {
+            crate::transport::site(&serde_json::to_vec(&value).unwrap(), &c.peers[0], expected)
+        };
+        let data = json!({"node":"A","instance":expected,"body":"a-static"});
+        check(data.clone()).unwrap();
+        for (k, v) in [
+            ("instance", "stale"),
+            ("node", "B"),
+            ("body", "other"),
+            ("extra", "value"),
+        ] {
+            let mut bad = data.clone();
+            bad[k] = json!(v);
+            assert!(check(bad).is_err());
+        }
+        let mut changed = sample(5, 1);
+        changed.image = c.image.clone();
+        changed.service = c.service.clone();
+        changed.revision = "d".repeat(64);
+        assert!(!pool.observe(0, &c, Ok(changed), now(5)));
+        c.peers[1].address = "10.0.0.1:18444".parse().unwrap();
+        assert!(c.validate().is_err());
+        c.peers[1].address = cfg().peers[1].address;
+        c.image = cfg().image;
+        assert!(c.validate().is_err());
+    }
+
     fn admit() -> Pool {
         let mut p = Pool::default();
         for t in [0, 5] {
