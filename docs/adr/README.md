@@ -104,6 +104,7 @@ would change the decision. The first record establishes the process.
 | [0091](0091-public-ingress.md) | Can an ordinary browser retain one public HTTPS origin across the loss of a complete serving host? | Proposed |
 | [0092](0092-replicated-orders.md) | Can one durable journal preserve confirmed orders and fence writers through either guest loss? | Proposed |
 | [0093](0093-agent-delegation.md) | How can a node agent request bounded deployments without operator access? | Proposed |
+| [0094](0094-delegated-capacity.md) | How can the delegated controller bound concurrent projects and reclaim unused images? | Proposed |
 
 ## Linux Compose review sequence
 
