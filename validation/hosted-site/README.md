@@ -1,9 +1,13 @@
-# Hosted site admission and lab validation
+# Hosted site admission, lab validation and recovery
 
-**Blocked for customers.** The [paired guest trial](paired/README.md)
-uses distinct real OCI inputs and a revised engine. Read its
-[observations and limitations](paired/REPORT.md) separately from the
-original local checks of [ADR 0083](../../docs/adr/0083-hosted-site-boundary.md).
+**Blocked for customers.** See the [remaining launch gates](acceptance.md).
+
+The local checks below cover [ADR 0083](../../docs/adr/0083-hosted-site-boundary.md).
+The [paired guest trial](paired/README.md) used distinct real OCI inputs
+and a revised engine. Its [observations and limitations](paired/REPORT.md)
+cover isolation and resource pressure. For recovery after virtual power
+loss, compare the [manual-review baseline](power/REPORT.md) with the
+[opt-in recovery results](power/RETURN.md).
 
 ## Reproduce on a Linux amd64 build machine
 
