@@ -5,8 +5,6 @@ hands OCI workloads to systemd without leaving a resident shim per container.
 The service catalog tracks instances and helps operators assess which callers
 could lose access during maintenance. The name comes from *skiff*, a small, light boat.
 
-**Hosted sites are blocked for paid use.** See the [candidate and decision review](docs/qualification/hosted-sites.md) and [isolation proposal](docs/adr/0083-hosted-site-boundary.md).
-
 ## Evaluate the Rust gateway
 
 [Skifflet Gateway 0.39.0-dev.1](gateway/README.md) is an optional, separate
@@ -14,6 +12,10 @@ process for one private synthetic HTTP route. It consumes native Compose
 catalog reports over mutual TLS, probes each peer and balances eligible
 replicas. The existing engine build stays unchanged.
 [Read the isolated and parallel trial results](validation/gateway/README.md).
+
+## Hosted sites
+
+**Hosted sites are blocked for paid use.** See the [candidate and decision review](docs/qualification/hosted-sites.md) and [isolation proposal](docs/adr/0083-hosted-site-boundary.md).
 
 ## Discover local Compose services
 
