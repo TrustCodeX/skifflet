@@ -105,6 +105,17 @@ impl Site {
         }
     }
 
+    // libcontainer validates PATH even for the absolute /site entrypoint.
+    // Never take the search path from the image, operator or launcher.
+    pub fn executor_env(&self, env: &mut Vec<String>, requested: &[String]) -> Result<()> {
+        ensure!(
+            env.is_empty() && requested.is_empty(),
+            "unexpected site environment"
+        );
+        env.push("PATH=/".into());
+        Ok(())
+    }
+
     pub fn check_image(&self, cfg: &Value) -> Result<()> {
         ensure!(
             matches!(cfg["User"].as_str(), Some("65532" | "65532:65532"))
@@ -280,6 +291,18 @@ mod tests {
                 request: "key".into()
             }
         }));
+    }
+
+    #[test]
+    fn only_the_engine_supplies_the_executor_path() {
+        let site = decode(INPUT).unwrap().site.unwrap();
+        let mut env = vec![];
+        assert!(site.executor_env(&mut env, &["PATH=/bin".into()]).is_err());
+        assert!(env.is_empty());
+        site.executor_env(&mut env, &[]).unwrap();
+        assert_eq!(env, ["PATH=/"]);
+        assert!(site.executor_env(&mut env, &[]).is_err());
+        assert!(site.executor_env(&mut vec!["X=1".into()], &[]).is_err());
     }
 
     #[test]
