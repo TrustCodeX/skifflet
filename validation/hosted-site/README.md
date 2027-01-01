@@ -43,9 +43,11 @@ runtime still require a separate approved integration trial.
 - Bind the approved project and canonical repository/manifest digest to
   the placement record. The controller derives exactly one normalized
   revision and one grant for web. The image must provide numeric UID and
-  GID 65532, a native /site entrypoint, no environment, extra command,
+  GID 65532, a native /site entrypoint, no image environment, extra command,
   volumes or image probes. Review the entire image and its provenance.
-  These metadata checks cannot detect credentials embedded in files.
+  The engine supplies only `PATH=/` to satisfy libcontainer validation of
+  the absolute entrypoint. These metadata checks cannot detect credentials
+  embedded in files.
 - Only the exact offline import from pre-staged bytes, scoped catalog
   reads, image reads, information and the exact project's plan, up, ps,
   logs and down are admitted. Use the native root-only local socket.

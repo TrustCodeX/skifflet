@@ -272,11 +272,12 @@ pub fn service_process(
     } else {
         oci::process(&root, &cfg, cmd)?
     };
-    if hub::hosted().is_some() {
+    if let Some(site) = hub::hosted() {
         ensure!(
             process.script.is_none() && process.executable == "site",
             "site executable required"
         );
+        site.executor_env(&mut process.env, &options.env)?;
     }
     if options != &api::Launch::default() {
         ensure!(
