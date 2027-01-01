@@ -1,0 +1,25 @@
+[Unit]
+Description=Disposable loopback registry for two Skifflet test images
+Before=skifflet-v0380.service
+ConditionVirtualization=vm
+
+[Service]
+Type=exec
+DynamicUser=yes
+LoadCredential=token:/run/skifflet-fixture/token
+LoadCredential=certificate:/run/skifflet-fixture/certificate
+LoadCredential=key:/run/skifflet-fixture/key
+ExecStart=/usr/bin/python3 -IB /opt/skifflet-fixture/serve.py
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+LimitCORE=0
+MemoryMax=64M
+TasksMax=8

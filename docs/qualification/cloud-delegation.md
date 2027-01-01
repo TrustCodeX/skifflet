@@ -17,13 +17,13 @@ Engine paths are relative to crates/engine/src. Guest cases refer to
 | Item | Status | Implementation and evidence |
 |---|---|---|
 | 1. Root delegation | Partial | hub.rs load and delegation.rs File. Guest missing-policy start failed. UID 990 could neither open the file for writing nor use policy administration. The current budget accepts up to 20 with sufficient ports. Three were exercised. |
-| 2. Second socket | Met | delegation.rs bind and exchange, client/src/lib.rs client_pid. Guest UID 990 connected, 991 and root were refused on the delegated endpoint, 990 could not reach the operator endpoint. |
+| 2. Second socket | Met | delegation.rs bind and exchange, client/src/lib.rs client_pid. The assigned UID connected, a separate test UID and root were refused on the delegated endpoint, and the agent could not reach the operator endpoint. See the ADR 0095 socket checks below. |
 | 3. Capability | Partial | delegation.rs exchange and main.rs serve. Real agent negotiated compose-delegation:1 only in the explicit cloud-lab experiment. No normal-build rollout. |
 | 4. Closed operations | Met | delegation.rs exchange. Agent connected, pulled, queried status and catalog, started and drained revisions. Guest policy mutation denied. |
 | 5. Closed model | Partial | delegation.rs model, oci_project.rs, store.rs. Guest refused CPU, memory, PID, command, root user and mount mutations. Only a restricted subset of agent inputs works. |
 | 6. Own projects and complete catalog | Met in dedicated scope | main.rs cloud.scope, delegation.rs catalog. Empty then one active project after each transition. Operator-name query denied. Fresh state is mandatory and the operator cannot create projects here. No mixed ledger or cross-tenant claim. |
 | 7. Request keys | Partial | project.rs receipt, oci_project.rs admission, store.rs public. Guest crash case saw one generation, one invocation and one manifest fetch. Same key returned failed, changed CPU returned conflict. Other crash boundaries remain open. |
-| 8. Registry by digest | Partial | store.rs and ../prepare.py source. Unprivileged worker fetched two HTTPS manifests and blobs. Guest denied a different repo. ../test_prepare.py tested redirect, mismatch and tag refusal. Only anonymous TLS with an operator CA. |
+| 8. Registry by digest | Partial | store.rs and ../prepare.py source. Unprivileged worker fetched two HTTPS manifests and blobs. Guest denied a different repo. ../test_prepare.py tested redirect, mismatch and tag refusal. Anonymous or operator-provisioned bearer mode. See the ADR 0095 tests below. No token issuer discovery. |
 | 9. Capacity and GC | Partial | oci_project.rs admission counts non-down projects. ADR 0094 adds pressure collection in store.rs and recyclable slots in hub.rs. See [capacity evidence](#delegated-capacity--adr-0094). Full-scale admission races remain untested. |
 | 10. Cold return | Partial | site_boot.rs reviewed and resume_hosted. Guest return saw one catalog entry and A over HTTP without agent, registry or control. Multiple active or ambiguous projects cannot automatically resume. Catalog lists names only. No interrupted-boot ps/catalog parity test. |
 | 11. Live replacement or revocation | Missing | hub.rs current rejects stale bytes, including down. No live rotation or drain test. |
@@ -146,3 +146,45 @@ SHA-256 of the final guest binaries
 
 * Engine `44612497d776d6fdebb1908c0a8b9a37b1e350d8cfdf578602ce5095b94475b4`
 * Agent `74275bef0e7da361f6108becf3760236042f1610ef0147256817cec53cd715f5`
+
+## Private registry and socket · ADR 0095
+
+The current Cloud contract at 424b6830b575ec4dc0c60ce751a895105cc53f4e
+also requires creation of the runtime directory on every boot and a
+machine-assigned account. The [unit](../../validation/cloud-agent/controller.service.in)
+uses ExecStartPre and the controller verifies the installed UID. The
+[installation guide](../../validation/cloud-agent/node-install.md)
+covers initial setup, enabling boot and replacing an older controller.
+There is no automatic ledger migration.
+
+The lab ran ce455e9891b31b15ee2844782a9e733b2dd61244 including
+7418fe8ed74c10e184ba90d37396dc20bd418d50, Linux amd64 with cloud-lab.
+SHA-256 of the engine was
+`344872d6321194c5807f79694f9369b026de331f3a513075af36482297ff085a`.
+The unmodified agent SHA-256 was
+`74275bef0e7da361f6108becf3760236042f1610ef0147256817cec53cd715f5`.
+One offline Paçoca guest used a fresh directory on an existing disk.
+A test control and a disposable loopback HTTPS registry supplied synthetic
+assignments and the same A and B manifests as the original exercise.
+
+| Probe on 2027-01-01 | Observation |
+|---|---|
+| No policy or a different UID | Both starts failed without a delegated socket. The UID mismatch did not initialize the scope. |
+| Empty runtime directory removed before start | systemd recreated /run/skifflet root:root 0755. The delegated socket had mode 0600 and the account UID returned by id. SO_PEERCRED on the client reported UID 0. |
+| No credential, wrong permissions, symlink, hard link, malformed value | No authenticated download or publication. The agent could not open the token. |
+| Incorrect token and challenge | One refused request. No token discovery or anonymous retry. |
+| HTTP 307 | No request to the redirect target. No publication. |
+| Deploy, rotate and update | A and B each used one authorized manifest and two authorized blob requests. The engine stayed up. |
+| Rollback | The agent successfully redeployed cached A. No further registry request. HTTP and catalog checks passed for all three versions. |
+| Exposure checks | No literal test token in the sampled agent command line, environment, agent state, controller state or unit journal. |
+
+The [guest checks](../../validation/cloud-agent/private_registry.py)
+used synthetic tokens generated inside the guest. All 23 preparation
+tests passed. The [standalone fixture](../../validation/cloud-agent/registry/README.md)
+was separately exercised over local TLS on an ephemeral port with
+negative authorization, unknown paths and verification of all six
+content digests. Its systemd unit, old-package replacement and the
+Cloud node reboot remain untested. Directory recreation was exercised
+on a fresh guest start and subsequent service starts, without a second
+guest boot. No production registry, public credentials, token renewal
+service, process memory scan or cross-tenant isolation claim.

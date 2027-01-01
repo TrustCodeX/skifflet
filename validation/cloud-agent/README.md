@@ -153,3 +153,57 @@ identifies the shared harness. The registry log numbers are payload
 lengths in bytes. Run the targeted Rust test executable in the guest
 as an unprivileged user with filters `delegation::tests store::tests
 hub::tests commands_are_fixed_and_offline`.
+
+## Private registry option (ADR 0095)
+
+Use a fresh controller scope. Before the first start, add the following
+drop-in at /etc/systemd/system/skifflet-v0380.service.d/registry.conf
+and run `systemctl daemon-reload`. Keep the unit's network restrictions.
+The lab registry is reachable only on guest loopback.
+
+```ini
+[Service]
+Environment=SKIFFLET_REGISTRY_AUTH=bearer
+```
+
+The operator must provision a registry-issued, repository-specific
+pull-only token. No username/password login, token issuer discovery,
+redirects or automatic refresh are supported. The operator-provided
+registry.pem must trust the server for its DNS name. Do not install
+the issuer's key. Keep the bearer value out of service environment,
+command lines, the delegation and all build artifacts.
+
+For the disposable guest, run the following as root with a trusted
+token source in /run/operator-input/token. The input is one ASCII bearer
+value of 1–4096 bytes with an optional final LF. Use a private runtime
+directory on tmpfs. The filename is the lowercase SHA-256 of the exact
+host and repository, without scheme, tag, digest or trailing newline.
+
+```sh
+set -eu
+umask 077
+repo=registry.example/acme/site
+key=$(printf '%s' "$repo" | sha256sum | cut -d' ' -f1)
+dir=/run/skifflet-registry
+install -d -o root -g root -m 0700 "$dir"
+tmp=$(mktemp "$dir/.new.XXXXXXXX")
+install -o root -g root -m 0400 /run/operator-input/token "$tmp"
+mv -Tf "$tmp" "$dir/$key"
+```
+
+Repeat atomically to rotate. The next uncached download opens the new
+file. An existing worker can finish with the previous token. A local
+cache hit still requires repository authorization but does not consult
+the registry. Provision the runtime credentials again after boot.
+An authorization failure is not a workload revocation mechanism.
+Do not enable this mode on an existing anonymous ledger.
+
+For automated qualification use the ADR 0093 initial-boot harness with the
+drop-in above, the A and B fixtures and private_registry.py in the input
+directory. The isolated test script generates disposable credentials
+in the guest. Do not supply actual operator tokens. Require the initial
+missing-policy and wrong-account refusals, directory recreation,
+credential refusals and a successful rotation with the same controller.
+Check the registry records for one manifest and two blob GETs per
+version. Rollback should not issue another registry request. Stop at
+S93 ready. No power cycle is required for this exercise.
