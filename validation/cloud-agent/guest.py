@@ -37,8 +37,11 @@ def log(*args):
 
 class Registry(http.server.BaseHTTPRequestHandler):
     manifests = 0
+    auth = None
 
     def do_GET(self):
+        if Registry.auth and not Registry.auth.authorize(self):
+            return
         if "/manifests/" in self.path:
             Registry.manifests += 1
         match = re.fullmatch(
@@ -69,6 +72,12 @@ def probe(operation, uid, path):
             os.setgroups([])
             os.setgid(agent_gid if uid == agent_uid else uid)
             os.setuid(uid)
+            if operation["op"] == "read-token":
+                try:
+                    os.close(os.open(operation["path"], os.O_RDONLY))
+                except PermissionError:
+                    os._exit(13)
+                os._exit(9)
             if operation["op"] == "write":
                 os.close(os.open(base / "hub.json", os.O_WRONLY))
                 os._exit(9)
@@ -101,6 +110,8 @@ def probe(operation, uid, path):
                 )
                 if operation["op"] == "catalog":
                     os._exit(10 + len(reply["items"]))
+                if reply["outcome"] == "unavailable":
+                    os._exit(12)
                 if reply["outcome"] == "pending":
                     os._exit(8)
                 if reply["outcome"] in ("failed", "conflict", "ok"):
@@ -157,6 +168,15 @@ def run():
         assert not Path(sock).exists()
         subprocess.run(["systemctl", "reset-failed", unit], check=True)
         log("missing delegation refused")
+        wrong = dict(policy, client_uid=control_uid)
+        (base / "hub.json").write_text(json.dumps(wrong))
+        (base / "hub.json").chmod(0o444)
+        subprocess.run(["systemctl", "start", unit], check=False)
+        time.sleep(1)
+        assert subprocess.run(["systemctl", "is-failed", unit]).returncode == 0
+        assert not Path(sock).exists() and not (state / "cloud.scope").exists()
+        subprocess.run(["systemctl", "reset-failed", unit], check=True)
+        log("mismatched agent UID refused")
     subprocess.run(
         ["install", "-m0444", str(trial / "policy"), str(base / "hub.json")], check=True
     )
@@ -190,6 +210,10 @@ def run():
             check=True,
         )
         (base / "registry.pem").chmod(0o444)
+        if Path("private_registry.py").exists():
+            import runpy
+
+            Registry.auth = runpy.run_path("private_registry.py")["PrivateRegistry"](sys.modules[__name__])
         registry = http.server.HTTPServer(("127.0.0.1", 443), Registry)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(base / "registry.pem", "/run/registry.key")
@@ -291,6 +315,8 @@ def run():
         == 0
     )
     log("denials passed")
+    if Registry.auth:
+        Registry.auth.negative()
 
     def launch(name, uid, args):
         return subprocess.Popen(
@@ -385,6 +411,8 @@ def run():
             time.sleep(0.15)
         log("serving", serving())
         assert serving() == [expected] and api(cat) == 11
+        if Registry.auth:
+            Registry.auth.verify(step, agent)
     assert ctl.wait(timeout=15) == 0
     assert Registry.manifests == 2
     agent.kill()
