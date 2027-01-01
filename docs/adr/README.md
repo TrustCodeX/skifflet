@@ -102,6 +102,7 @@ would change the decision. The first record establishes the process.
 | [0089](0089-two-host-failover.md) | Can an independent gateway preserve reads through either guest outage on separate machines? | Proposed |
 | [0090](0090-gateway-redundancy.md) | Can a client preserve site reads when either independent Gateway process exits? | Proposed |
 | [0091](0091-public-ingress.md) | Can an ordinary browser retain one public HTTPS origin across the loss of a complete serving host? | Proposed |
+| [0092](0092-replicated-orders.md) | Can one durable journal preserve confirmed orders and fence writers through either guest loss? | Proposed |
 
 ## Linux Compose review sequence
 
