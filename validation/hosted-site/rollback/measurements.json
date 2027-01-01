@@ -1,0 +1,72 @@
+[
+  {
+    "step": 0,
+    "guest": "a",
+    "os": "0.14.0",
+    "engine_sha256": "51d91c5be65bb61b79e96b7d1d6aaf5928c2b15d01006c2656b809196087d536",
+    "recovery_tool_present": false,
+    "confirmed": 41,
+    "events": 41,
+    "http_ok": 21,
+    "minimum_free_mib": 4734,
+    "boot_to_ready_s": 20.931,
+    "off_to_ready_s": null,
+    "observed_s": 20.106
+  },
+  {
+    "step": 1,
+    "guest": "b",
+    "os": "0.15.0",
+    "engine_sha256": "51d91c5be65bb61b79e96b7d1d6aaf5928c2b15d01006c2656b809196087d536",
+    "recovery_tool_present": true,
+    "confirmed": 42,
+    "events": 42,
+    "http_ok": 21,
+    "minimum_free_mib": 4740,
+    "boot_to_ready_s": 20.234,
+    "off_to_ready_s": 22.675,
+    "observed_s": 20.042
+  },
+  {
+    "step": 2,
+    "guest": "b",
+    "os": "0.15.0",
+    "engine_sha256": "3b03ecb488f4765ee068a3369922a8bde4e39da1aa0bb10583f7f21d9dbb4ad7",
+    "recovery_tool_present": true,
+    "confirmed": 43,
+    "events": 43,
+    "http_ok": 21,
+    "minimum_free_mib": 4604,
+    "boot_to_ready_s": 19.786,
+    "off_to_ready_s": 22.107,
+    "observed_s": 20.183
+  },
+  {
+    "step": 3,
+    "guest": "b",
+    "os": "0.15.0",
+    "engine_sha256": "51d91c5be65bb61b79e96b7d1d6aaf5928c2b15d01006c2656b809196087d536",
+    "recovery_tool_present": true,
+    "confirmed": 44,
+    "events": 44,
+    "http_ok": 21,
+    "minimum_free_mib": 4639,
+    "boot_to_ready_s": 20.222,
+    "off_to_ready_s": 21.98,
+    "observed_s": 20.046
+  },
+  {
+    "step": 4,
+    "guest": "a",
+    "os": "0.14.0",
+    "engine_sha256": "51d91c5be65bb61b79e96b7d1d6aaf5928c2b15d01006c2656b809196087d536",
+    "recovery_tool_present": false,
+    "confirmed": 45,
+    "events": 45,
+    "http_ok": 21,
+    "minimum_free_mib": 3829,
+    "boot_to_ready_s": 20.271,
+    "off_to_ready_s": 22.795,
+    "observed_s": 20.189
+  }
+]
