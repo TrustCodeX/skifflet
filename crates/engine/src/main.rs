@@ -17,6 +17,7 @@ mod network;
 mod notifications;
 mod oci;
 mod profile;
+mod registry_auth;
 #[cfg(not(feature = "network"))]
 compile_error!("the preview requires network ownership hooks");
 mod job_pty;
@@ -455,6 +456,7 @@ fn serve() -> Result<()> {
     private(Path::new(BASE))?;
     private(Path::new(api::SOCKET).parent().unwrap())?;
     let _lock = lock_controller()?;
+    let bearer = registry_auth::enabled()?;
     let scope = Path::new(BASE).join("cloud.scope");
     if let Some(delegation) = delegation::policy() {
         delegation.verify_account()?;
@@ -471,17 +473,19 @@ fn serve() -> Result<()> {
                 && !importing()
                 && lan::offline()
         );
+        let epoch = hub::epoch().context("epoch")?;
+        let binding = if bearer {
+            digest(format!("bearer:{epoch}"))
+        } else {
+            epoch.to_owned()
+        };
         if !scope.try_exists()? {
             ensure!(
                 fs::read_dir(BASE)?.all(|e| e.is_ok_and(|e| e.file_name() == "controller.lock"))
             );
-            host::publish(
-                Path::new(BASE),
-                "cloud.scope",
-                hub::epoch().context("epoch")?,
-            )?;
+            host::publish(Path::new(BASE), "cloud.scope", &binding)?;
         }
-        ensure!(fs::read_to_string(scope)? == hub::epoch().unwrap());
+        ensure!(fs::read_to_string(scope)? == binding);
     } else {
         ensure!(!scope.try_exists()? && env::var_os("SKIFFLET_CLOUD_LAB").is_none());
     }

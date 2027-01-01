@@ -841,6 +841,7 @@ impl Pulls {
         let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?
             .trim()
             .replace('-', "");
+        let credential = registry_auth::credential(name)?;
         let stage = store().join(format!(".pull-{id}"));
         fs::create_dir(&stage)?;
         lchown(&stage, Some(UID), Some(UID))?;
@@ -882,6 +883,10 @@ impl Pulls {
             Some(Approval::Repository) => ensure!(hub::dynamic()),
             None if delegation::policy().is_some() => {
                 cmd.env("SKIFFLET_CLOUD_WORKER", "1");
+                if let Some(file) = credential {
+                    cmd.env("SKIFFLET_REGISTRY_AUTH", "bearer")
+                        .stdin(Stdio::from(file));
+                }
             }
             None if lan::offline() => {
                 cmd.args(["--offline", OFFLINE]);

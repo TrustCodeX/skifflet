@@ -129,6 +129,15 @@ def pinned_ref(name):
     return "@sha256:" in name
 
 
+def bearer_header(stream):
+    raw = stream.read(4098).removesuffix(b"\n")
+    require(
+        1 <= len(raw) <= 4096 and re.fullmatch(rb"[A-Za-z0-9._~+/-]+=*", raw),
+        "invalid registry credential",
+    )
+    return "Bearer " + raw.decode("ascii")
+
+
 def source(name, cache, resolve=False, admission=None, *, public=None):
     hub = admission["hub"] if resolve and admission else None
     if hub:
@@ -165,6 +174,11 @@ def source(name, cache, resolve=False, admission=None, *, public=None):
         )
         repo, tag, pinned = match.groups()
     token = None
+    authorization = None
+    if "SKIFFLET_REGISTRY_AUTH" in os.environ:
+        require(delegated and os.environ["SKIFFLET_REGISTRY_AUTH"] == "bearer", "registry mode")
+        with os.fdopen(0, "rb") as stream:
+            authorization = bearer_header(stream)
 
     def registry(path, limit):
         import http.client
@@ -173,7 +187,11 @@ def source(name, cache, resolve=False, admission=None, *, public=None):
         context = ssl.create_default_context(cafile=str(Path(__file__).with_name("registry.pem")))
         connection = http.client.HTTPSConnection(host, context=context, timeout=8)
         try:
-            connection.request("GET", "/v2/" + repo + path)
+            if authorization is None:
+                connection.request("GET", "/v2/" + repo + path)
+            else:
+                connection.request("GET", "/v2/" + repo + path,
+                                   headers={"Authorization": authorization})
             response = connection.getresponse()
             require(response.status == 200, "registry refused")
             data = response.read(limit + 1)
