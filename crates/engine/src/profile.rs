@@ -88,12 +88,16 @@ pub fn log_line(line: &str) -> bool {
 }
 
 pub fn deployment() -> Result<String> {
-    Ok(serde_json::to_string(&json!({
+    let mut deployment = json!({
         "identity":fs::read_to_string(Path::new(BASE).join("identity"))?,
         "init":init_digest(Path::new(INIT))?,"network":init_digest(Path::new(NET))?,"schema":4,"oci":oci::identity()?, "policy":digest(TEMPLATE), "images":digest(PINS),
         "lock":digest(include_str!("../../../Cargo.lock")),
         "binary":digest(fs::read("/proc/self/exe")?)
-    }))?)
+    });
+    if let Some(binding) = hub::boot_binding()? {
+        deployment["hosted_boot"] = json!(binding);
+    }
+    Ok(serde_json::to_string(&deployment)?)
 }
 fn program(name: &str) -> &'static str {
     if network::enabled(name) {

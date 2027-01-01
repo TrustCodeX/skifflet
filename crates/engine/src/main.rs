@@ -445,13 +445,19 @@ fn serve() -> Result<()> {
     private(Path::new(BASE))?;
     private(Path::new(api::SOCKET).parent().unwrap())?;
     let _lock = lock_controller()?;
+    let binding = hub::boot_binding()?;
     let fresh = ledger::preflight(Path::new(BASE))?;
     let mut pulls = store::Pulls::new()?;
     let session = session()?;
     let engine = engine::Engine::open()?;
     volume::init(&engine)?;
     engine.init_projects()?;
-    ledger::observe(&engine.db, fresh, &session.boot)?;
+    let prior = ledger::observe(&engine.db, fresh, &session.boot)?;
+    if let (Some(binding), Some(prior)) = (binding, prior) {
+        if let Err(error) = engine.resume_hosted(&prior, &binding) {
+            eprintln!("hosted boot held for review: {error:#}");
+        }
+    }
     if Path::new(api::SOCKET).try_exists()? {
         fs::remove_file(api::SOCKET)?;
     }

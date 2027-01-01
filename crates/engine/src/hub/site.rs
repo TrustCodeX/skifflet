@@ -130,6 +130,78 @@ impl Site {
     }
 }
 
+fn valid_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == b'-',
+            _ => c.is_ascii_digit() || (b'a'..=b'f').contains(&c),
+        })
+        && value.bytes().any(|c| c != b'-' && c != b'0')
+}
+
+fn device_for<'a>(binding: &'a str, actual: &str) -> Result<&'a str> {
+    let mut parts = binding.split(':');
+    let mode = parts.next();
+    let vm = parts.next().context("guest UUID required")?;
+    let disk = parts.next().context("filesystem UUID required")?;
+    ensure!(
+        mode == Some("once")
+            && parts.next().is_none()
+            && valid_uuid(vm)
+            && valid_uuid(disk)
+            && vm == actual,
+        "invalid hosted boot assignment"
+    );
+    Ok(disk)
+}
+
+// An operator assertion checked against kernel-visible identities, not remote attestation.
+pub fn boot_binding() -> Result<Option<String>> {
+    use std::os::unix::fs::FileTypeExt;
+    let Some(raw) = env::var_os("SKIFFLET_HOSTED_BOOT") else {
+        return Ok(None);
+    };
+    ensure!(
+        hosted().is_some() && lan::offline() && current(),
+        "hosted boot requires the closed offline profile"
+    );
+    let binding = raw.to_str().context("invalid boot policy")?;
+    let vm = fs::read_to_string("/sys/class/dmi/id/product_uuid")?;
+    let disk = device_for(binding, vm.trim())?;
+    let device = fs::metadata(Path::new("/dev/disk/by-uuid").join(disk))?;
+    let root = fs::symlink_metadata(BASE)?;
+    ensure!(
+        device.file_type().is_block_device()
+            && root.is_dir()
+            && device.rdev() == root.dev()
+            && root.dev() != fs::metadata("/")?.dev(),
+        "unverified hosted state device"
+    );
+    Ok(Some(digest(serde_json::to_vec(&(
+        binding,
+        root.ino(),
+        epoch().context("missing policy")?,
+    ))?)))
+}
+
+#[cfg(test)]
+#[test]
+fn hosted_assignment_is_exact() {
+    let vm = "11111111-1111-1111-1111-111111111111";
+    let disk = "22222222-2222-2222-2222-222222222222";
+    let good = format!("once:{vm}:{disk}");
+    assert_eq!(device_for(&good, vm).unwrap(), disk);
+    assert!(device_for(&good, disk).is_err());
+    for bad in [
+        format!("always:{vm}:{disk}"),
+        format!("{good}:extra"),
+        format!("once:{vm}:../sda"),
+        format!("once:{vm}:00000000-0000-0000-0000-000000000000"),
+    ] {
+        assert!(device_for(&bad, vm).is_err());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
