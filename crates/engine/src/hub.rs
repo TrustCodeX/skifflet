@@ -1,7 +1,9 @@
 //! Opt-in registry trust policy. Only a canonical repository and selector
 //! cross the worker boundary. A user cannot choose a registry or URL.
+mod site;
 use super::*;
 use serde::{Deserialize, Serialize};
+pub use site::check_controller;
 use std::sync::OnceLock;
 
 const FILE: &str = "/opt/skifflet-v0380/hub.json";
@@ -26,6 +28,8 @@ pub struct Grant {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub site: Option<site::Site>,
     repositories: Vec<String>,
     pub(crate) require_digest: bool,
     #[serde(default)]
@@ -174,7 +178,7 @@ impl Policy {
         for (hash, grant) in &self.projects {
             ensure!(
                 oci::hex(hash)
-                    && self.allow_compose_mounts
+                    && (self.allow_compose_mounts || self.site.is_some())
                     && !grant.users.is_empty()
                     && grant.users.values().all(|u| (1..=65532).contains(u))
                     && grant.secrets.values().all(|v| !v.is_empty()
@@ -251,9 +255,21 @@ impl Policy {
             repository(&repo) && self.repositories.iter().any(|s| s == "*" || *s == repo),
             "repository denied"
         );
-        Ok(format!("{repo}{suffix}"))
+        let reference = format!("{repo}{suffix}");
+        ensure!(
+            self.site.as_ref().is_none_or(|s| s.image == reference),
+            "image not pinned"
+        );
+        Ok(reference)
     }
 }
+fn decode(bytes: &[u8]) -> Result<Policy> {
+    if let Ok(file) = serde_json::from_slice::<site::File>(bytes) {
+        return file.hosted_site.policy();
+    }
+    serde_json::from_slice::<Policy>(bytes)?.checked()
+}
+
 pub fn load() -> Result<()> {
     let file = Path::new(FILE);
     let m = match file.symlink_metadata() {
@@ -273,10 +289,13 @@ pub fn load() -> Result<()> {
         "untrusted Hub policy"
     );
     let bytes = fs::read(file)?;
-    let p: Policy = serde_json::from_slice(&bytes)?;
+    let p = decode(&bytes)?;
     ensure!(EPOCH.set(digest(bytes)).is_ok());
-    ensure!(POLICY.set(p.checked()?).is_ok());
+    ensure!(POLICY.set(p).is_ok());
     Ok(())
+}
+pub fn hosted() -> Option<&'static site::Site> {
+    policy()?.site.as_ref()
 }
 pub fn policy() -> Option<&'static Policy> {
     POLICY.get()
@@ -572,6 +591,7 @@ mod tests {
     }
     fn sample() -> Policy {
         Policy {
+            site: None,
             environment: vec![],
             repositories: vec!["*".into()],
             dynamic_tags: false,

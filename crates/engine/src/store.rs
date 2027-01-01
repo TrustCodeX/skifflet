@@ -262,12 +262,22 @@ pub fn service_process(
     let root = path.join("rootfs");
     profile::verify(&root, name)?;
     let cfg = metadata(&path, &manifest)?;
+    if let Some(site) = hub::hosted() {
+        ensure!(recipe.is_some() && cmd.is_empty() && !terminal);
+        site.check_image(&cfg["config"])?;
+    }
     let mut process = if let Some(r) = recipe {
         let ipc = hub::policy().and_then(|p| p.ipc_image.as_ref()) == Some(&policy.manifest);
         oci::authorized(&root, cfg, cmd, r, ipc)?
     } else {
         oci::process(&root, &cfg, cmd)?
     };
+    if hub::hosted().is_some() {
+        ensure!(
+            process.script.is_none() && process.executable == "site",
+            "site executable required"
+        );
+    }
     if options != &api::Launch::default() {
         ensure!(
             hub::policy().is_some_and(|p| p.grants(options)),

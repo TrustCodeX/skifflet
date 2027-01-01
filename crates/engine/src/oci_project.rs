@@ -456,6 +456,9 @@ impl Engine {
             ));
         }
         let epoch = project.as_object_mut().and_then(|p| p.remove("_policy"));
+        if hub::hosted().is_some_and(|site| !site.admits(&project)) {
+            return Ok(reject("outside hosted site revision"));
+        }
         let model = match OciProject::parse(&project) {
             Ok(m) => m,
             Err(e) => return Ok(reject(&e.to_string())),

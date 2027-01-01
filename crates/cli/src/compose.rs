@@ -316,6 +316,15 @@ mod tests {
     }
     const COUNTER: &str = include_str!("../../../validation/compose/counter.yaml");
     #[test]
+    fn hosted_site_normalizes_to_the_reviewed_model() {
+        let project = parse(include_str!("../../../validation/hosted-site/site.yaml")).unwrap();
+        let expected: Value = serde_json::from_str(include_str!(
+            "../../../validation/hosted-site/normalized.json"
+        ))
+        .unwrap();
+        assert_eq!(serde_json::to_value(project).unwrap(), expected);
+    }
+    #[test]
     fn matches_long_and_short_resource_forms() {
         let actual = parse(include_str!(
             "../../../validation/compose/declarations.yaml"
