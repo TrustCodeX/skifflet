@@ -84,3 +84,56 @@ not yet exist, the unit is stopped and there is no policy yet.
   branch by receipt, invocation and manifest counts, not control success.
   Shut down after each terminal marker and restore original media. Never
   replay a completed initial run over an existing directory.
+
+## Delegated capacity trial (ADR 0094)
+
+Use the initial boot procedure above in a **fresh** scope. Set
+`max_workloads` to 3 in policy.json before installation. Keep the four
+ports so the fourth request has a free port. Do not use the crash marker
+or return media. Add capacity.py next to refs in the working directory.
+The driver uses the same local simulator and resource specification.
+Build it against Cloud revision 667b2fbd06e008d7a66a59baf6647a9636f40735,
+with no edge configured. It accepts ten ordered references on argv.
+Create one service and ten versions. Deploy indices 0 through 9 then
+8 again, base generations 0 through 10, with a three-second pause
+before each deployment and after the last one. Use the same STEP protocol.
+
+Generate the fixture inputs from the repository root in a new directory
+with rustc and the x86_64-unknown-linux-musl target available.
+
+```sh
+set -eu
+out=$(mktemp -d)
+cp validation/hosted-site/site.yaml "$out/"
+mkdir "$out/builder"
+cp validation/hosted-site/paired/build.py validation/cloud-agent/site.rs "$out/builder/"
+cp validation/cloud-agent/capacity.py "$out/"
+python3 -B - "$out" <<'PY'
+import json, shutil, sys
+from pathlib import Path
+out = Path(sys.argv[1])
+sys.path.insert(0, str(out / "builder"))
+import build
+policy = json.loads(Path("validation/cloud-agent/delegation.json").read_bytes())
+policy["max_workloads"] = 3
+(out / "policy.json").write_text(json.dumps(policy))
+with (out / "refs").open("x") as refs:
+    for label in "abcdefghij":
+        build.build(out, label, "static")
+        src = out / label / "static"
+        shutil.copytree(src / "blobs", out / "registry", dirs_exist_ok=True)
+        image = json.loads((src / "hub.json").read_bytes())["hosted_site"]["image"]
+        print(image.replace("fixture/site", policy["repositories"][0]), file=refs)
+PY
+```
+
+Check for eleven successful steps, seven resident directories at steps
+6–10 and ten manifest requests through rollback. The driver then exits.
+The guest observer stops the agent before making direct requests under
+its UID. Check three live sites and the catalog, refusal without a fourth
+attempt, reuse after down, idempotent replay and pressure with an active
+oldest image. Require S93 capacity passed before shutdown. The S93 prefix
+identifies the shared harness. The registry log numbers are payload
+lengths in bytes. Run the targeted Rust test executable in the guest
+as an unprivileged user with filters `delegation::tests store::tests
+hub::tests commands_are_fixed_and_offline`.

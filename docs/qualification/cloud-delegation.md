@@ -16,7 +16,7 @@ Engine paths are relative to crates/engine/src. Guest cases refer to
 
 | Item | Status | Implementation and evidence |
 |---|---|---|
-| 1. Root delegation | Partial | hub.rs load and delegation.rs File. Guest missing-policy start failed. UID 990 could neither open the file for writing nor use policy administration. The example capacity of 20 is unsupported. |
+| 1. Root delegation | Partial | hub.rs load and delegation.rs File. Guest missing-policy start failed. UID 990 could neither open the file for writing nor use policy administration. The current budget accepts up to 20 with sufficient ports. Three were exercised. |
 | 2. Second socket | Met | delegation.rs bind and exchange, client/src/lib.rs client_pid. Guest UID 990 connected, 991 and root were refused on the delegated endpoint, 990 could not reach the operator endpoint. |
 | 3. Capability | Partial | delegation.rs exchange and main.rs serve. Real agent negotiated compose-delegation:1 only in the explicit cloud-lab experiment. No normal-build rollout. |
 | 4. Closed operations | Met | delegation.rs exchange. Agent connected, pulled, queried status and catalog, started and drained revisions. Guest policy mutation denied. |
@@ -24,7 +24,7 @@ Engine paths are relative to crates/engine/src. Guest cases refer to
 | 6. Own projects and complete catalog | Met in dedicated scope | main.rs cloud.scope, delegation.rs catalog. Empty then one active project after each transition. Operator-name query denied. Fresh state is mandatory and the operator cannot create projects here. No mixed ledger or cross-tenant claim. |
 | 7. Request keys | Partial | project.rs receipt, oci_project.rs admission, store.rs public. Guest crash case saw one generation, one invocation and one manifest fetch. Same key returned failed, changed CPU returned conflict. Other crash boundaries remain open. |
 | 8. Registry by digest | Partial | store.rs and ../prepare.py source. Unprivileged worker fetched two HTTPS manifests and blobs. Guest denied a different repo. ../test_prepare.py tested redirect, mismatch and tag refusal. Only anonymous TLS with an operator CA. |
-| 9. Capacity and GC | Partial | oci_project.rs admission counts non-down projects. A/B overlap allowed under max_workloads 2. Fixed eight-image inventory, no delegated reclamation or full-capacity race test. |
+| 9. Capacity and GC | Partial | oci_project.rs admission counts non-down projects. ADR 0094 adds pressure collection in store.rs and recyclable slots in hub.rs. See [capacity evidence](#delegated-capacity--adr-0094). Full-scale admission races remain untested. |
 | 10. Cold return | Partial | site_boot.rs reviewed and resume_hosted. Guest return saw one catalog entry and A over HTTP without agent, registry or control. Multiple active or ambiguous projects cannot automatically resume. Catalog lists names only. No interrupted-boot ps/catalog parity test. |
 | 11. Live replacement or revocation | Missing | hub.rs current rejects stale bytes, including down. No live rotation or drain test. |
 | 12. Port continuity | Missing | main.rs controller lifetime. Crash test measured receipts, not persistent connections. No guarantee or continuity test. |
@@ -89,6 +89,60 @@ and immutable digest before returning a cache hit.
   [hosted-site limits](hosted-sites.md).
 * Agree on drain-only negotiation and UID rotation before revocation.
   The agent currently advertises start and stop together. Separate
-  emergency cutoff from planned drain. Resolve image reclamation,
+  emergency cutoff from planned drain. Qualify crash recovery during reclamation,
   multi-project recovery, explicit uncertainty reporting and port
   ownership before broadening the capability.
+
+## Delegated capacity · ADR 0094
+
+The [capacity experiment](../adr/0094-delegated-capacity.md) uses engine
+76c32c260435b9ad9151b7aeb21ef3f941b6d9ce, release Linux amd64 with
+cloud-lab, and unmodified Cloud agent 667b2fbd06e008d7a66a59baf6647a9636f40735.
+The Cloud contract file is unchanged. The new edge option was absent.
+Only the test control and HTTPS registry were fixtures. See the
+[repeat procedure](../../validation/cloud-agent/README.md#delegated-capacity-trial-adr-0094)
+and [guest assertions](../../validation/cloud-agent/capacity.py).
+
+The operator selects N from 1 through 20 with at least N loopback ports.
+The inventory admits 2N + 1 distinct images. It protects live and held
+references, unclean attempts, the latest successful pull in this
+controller and the last N down generations in admission order across
+the scope. This window cannot guarantee a rollback for each application.
+A deployment overlapping its predecessor needs another workload slot.
+The agent cannot request deletion. Outside the lab profile the original
+inventory limit remains eight.
+
+Collection runs before a new pull at capacity. A failed replacement can
+therefore leave fewer cached images. A crash after renaming a retired
+directory may leave hidden storage for operator cleanup. Entry counts do
+not bound disk bytes or ledger history. Do not reduce a budget by replacing
+an existing delegation. Existing state remains tied to its exact policy
+and binary. Use a fresh scope for this qualification.
+
+### Observed results · 2027-01-01
+
+One Paçoca amd64 guest, one vCPU, 768 MiB RAM, existing 3 GiB disk,
+new scope, no external route. Three slots, four loopback ports. Each
+synthetic site ran under UID 65532 with 250 millicores, 64 MiB and
+64 tasks. The lowest observed host reserve in the final run was
+5,044 MiB. The VM was stopped and the original media restored.
+
+| Check | Observed result |
+|---|---|
+| Agent rollout | All eleven deployments A through J then I succeeded. HTTP body and catalog checked after each. |
+| Inventory | Resident counts 1, 2, 3, 4, 5, 6, 7, 7, 7, 7, 7. Ten manifest fetches including rollback. |
+| Last slot | Direct delegated probes after the agent stopped brought the total to three. Fourth returned conflict with 13 attempts unchanged. |
+| Reuse | Down freed a slot. Resubmitting the refused start succeeded and replay kept 14 attempts. |
+| Active image | Requesting evicted A preserved active D, I and J. E was retired, seven directories remained, all three HTTP checks passed again. |
+| Regression tests | 12 targeted Rust tests in the guest passed, 78 filtered out. All 20 preparation tests passed on the build host. |
+
+The controller stayed up throughout the rollout. The final driver
+disconnect was intentional. The capacity probes used the delegated
+socket directly under UID 990. This does not establish simultaneous
+last-slot races, 20-site operation, recovery from power loss during
+retirement or continuous availability between observations.
+
+SHA-256 of the final guest binaries
+
+* Engine `44612497d776d6fdebb1908c0a8b9a37b1e350d8cfdf578602ce5095b94475b4`
+* Agent `74275bef0e7da361f6108becf3760236042f1610ef0147256817cec53cd715f5`
