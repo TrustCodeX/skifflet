@@ -1,0 +1,158 @@
+{"event": "controls", "count": 2}
+{"event": "ack", "target": "A", "ms": 262, "seq": 0, "issued": 0, "writer": "A", "epoch": 3, "changed": false, "count": 3}
+{"event": "ack", "target": "A", "ms": 1265, "seq": 1, "issued": 1004, "writer": "A", "epoch": 3, "changed": false, "count": 4}
+{"event": "ack", "target": "A", "ms": 2286, "seq": 2, "issued": 2005, "writer": "A", "epoch": 3, "changed": false, "count": 5}
+{"event": "ack", "target": "A", "ms": 3259, "seq": 3, "issued": 3003, "writer": "A", "epoch": 3, "changed": false, "count": 6}
+{"event": "ack", "target": "A", "ms": 4268, "seq": 4, "issued": 4004, "writer": "A", "epoch": 3, "changed": false, "count": 7}
+{"event": "cut", "target": "A", "ms": 5003}
+{"event": "ack", "target": "A", "ms": 5287, "seq": 5, "issued": 5003, "writer": "A", "epoch": 3, "changed": false, "count": 8}
+{"event": "off", "target": "A", "ms": 5614}
+{"event": "ack", "target": "A", "ms": 6459, "seq": 6, "issued": 6003, "writer": "B", "epoch": 4, "changed": true, "count": 9}
+{"event": "ack", "target": "A", "ms": 7159, "seq": 7, "issued": 7005, "writer": "B", "epoch": 4, "changed": false, "count": 10}
+{"event": "ack", "target": "A", "ms": 8176, "seq": 8, "issued": 8005, "writer": "B", "epoch": 4, "changed": false, "count": 11}
+{"event": "ack", "target": "A", "ms": 9170, "seq": 9, "issued": 9004, "writer": "B", "epoch": 4, "changed": false, "count": 12}
+{"event": "ack", "target": "A", "ms": 10175, "seq": 10, "issued": 10004, "writer": "B", "epoch": 4, "changed": false, "count": 13}
+{"event": "ack", "target": "A", "ms": 11184, "seq": 11, "issued": 11003, "writer": "B", "epoch": 4, "changed": false, "count": 14}
+{"event": "ack", "target": "A", "ms": 12298, "seq": 12, "issued": 12004, "writer": "B", "epoch": 4, "changed": false, "count": 15}
+{"event": "ack", "target": "A", "ms": 13188, "seq": 13, "issued": 13003, "writer": "B", "epoch": 4, "changed": false, "count": 16}
+{"event": "ack", "target": "A", "ms": 14175, "seq": 14, "issued": 14005, "writer": "B", "epoch": 4, "changed": false, "count": 17}
+{"event": "ack", "target": "A", "ms": 15156, "seq": 15, "issued": 15000, "writer": "B", "epoch": 4, "changed": false, "count": 18}
+{"event": "ack", "target": "A", "ms": 16162, "seq": 16, "issued": 16001, "writer": "B", "epoch": 4, "changed": false, "count": 19}
+{"event": "ack", "target": "A", "ms": 17140, "seq": 17, "issued": 17005, "writer": "B", "epoch": 4, "changed": false, "count": 20}
+{"event": "ack", "target": "A", "ms": 18298, "seq": 18, "issued": 18034, "writer": "B", "epoch": 4, "changed": false, "count": 21}
+{"event": "ack", "target": "A", "ms": 19157, "seq": 19, "issued": 19005, "writer": "B", "epoch": 4, "changed": false, "count": 22}
+{"event": "ack", "target": "A", "ms": 20160, "seq": 20, "issued": 20004, "writer": "B", "epoch": 4, "changed": false, "count": 23}
+{"event": "ack", "target": "A", "ms": 21191, "seq": 21, "issued": 21004, "writer": "B", "epoch": 4, "changed": false, "count": 24}
+{"event": "ack", "target": "A", "ms": 22169, "seq": 22, "issued": 22005, "writer": "B", "epoch": 4, "changed": false, "count": 25}
+{"event": "ack", "target": "A", "ms": 23154, "seq": 23, "issued": 23002, "writer": "B", "epoch": 4, "changed": false, "count": 26}
+{"event": "ack", "target": "A", "ms": 24172, "seq": 24, "issued": 24005, "writer": "B", "epoch": 4, "changed": false, "count": 27}
+{"event": "ack", "target": "A", "ms": 25165, "seq": 25, "issued": 25005, "writer": "B", "epoch": 4, "changed": false, "count": 28}
+{"event": "ack", "target": "A", "ms": 26160, "seq": 26, "issued": 26001, "writer": "B", "epoch": 4, "changed": false, "count": 29}
+{"event": "ack", "target": "A", "ms": 27157, "seq": 27, "issued": 27003, "writer": "B", "epoch": 4, "changed": false, "count": 30}
+{"event": "ack", "target": "A", "ms": 28172, "seq": 28, "issued": 28000, "writer": "B", "epoch": 4, "changed": false, "count": 31}
+{"event": "ack", "target": "A", "ms": 29188, "seq": 29, "issued": 29005, "writer": "B", "epoch": 4, "changed": false, "count": 32}
+{"event": "ack", "target": "A", "ms": 30217, "seq": 30, "issued": 30005, "writer": "B", "epoch": 4, "changed": false, "count": 33}
+{"event": "ack", "target": "A", "ms": 31224, "seq": 31, "issued": 31001, "writer": "B", "epoch": 4, "changed": false, "count": 34}
+{"event": "ack", "target": "A", "ms": 32165, "seq": 32, "issued": 32004, "writer": "B", "epoch": 4, "changed": false, "count": 35}
+{"event": "ack", "target": "A", "ms": 33158, "seq": 33, "issued": 33001, "writer": "B", "epoch": 4, "changed": false, "count": 36}
+{"event": "ack", "target": "A", "ms": 34146, "seq": 34, "issued": 34005, "writer": "B", "epoch": 4, "changed": false, "count": 37}
+{"event": "ack", "target": "A", "ms": 35165, "seq": 35, "issued": 35005, "writer": "B", "epoch": 4, "changed": false, "count": 38}
+{"event": "ack", "target": "A", "ms": 36159, "seq": 36, "issued": 36005, "writer": "B", "epoch": 4, "changed": false, "count": 39}
+{"event": "ack", "target": "A", "ms": 37185, "seq": 37, "issued": 37004, "writer": "B", "epoch": 4, "changed": false, "count": 40}
+{"event": "ack", "target": "A", "ms": 38146, "seq": 38, "issued": 38005, "writer": "B", "epoch": 4, "changed": false, "count": 41}
+{"event": "ack", "target": "A", "ms": 39181, "seq": 39, "issued": 39001, "writer": "B", "epoch": 4, "changed": false, "count": 42}
+{"event": "ack", "target": "A", "ms": 40176, "seq": 40, "issued": 40002, "writer": "B", "epoch": 4, "changed": false, "count": 43}
+{"event": "restart", "target": "A", "ms": 41001}
+{"event": "ack", "target": "A", "ms": 41181, "seq": 41, "issued": 41001, "writer": "B", "epoch": 4, "changed": false, "count": 44}
+{"event": "boot", "target": "A", "ms": 41883}
+{"event": "ack", "target": "A", "ms": 42150, "seq": 42, "issued": 42004, "writer": "B", "epoch": 4, "changed": false, "count": 45}
+{"event": "ack", "target": "A", "ms": 43173, "seq": 43, "issued": 43005, "writer": "B", "epoch": 4, "changed": false, "count": 46}
+{"event": "ack", "target": "A", "ms": 44176, "seq": 44, "issued": 44002, "writer": "B", "epoch": 4, "changed": false, "count": 47}
+{"event": "ack", "target": "A", "ms": 45174, "seq": 45, "issued": 45004, "writer": "B", "epoch": 4, "changed": false, "count": 48}
+{"event": "ack", "target": "A", "ms": 46173, "seq": 46, "issued": 46005, "writer": "B", "epoch": 4, "changed": false, "count": 49}
+{"event": "ack", "target": "A", "ms": 47156, "seq": 47, "issued": 47004, "writer": "B", "epoch": 4, "changed": false, "count": 50}
+{"event": "ack", "target": "A", "ms": 48164, "seq": 48, "issued": 48004, "writer": "B", "epoch": 4, "changed": false, "count": 51}
+{"event": "ack", "target": "A", "ms": 49165, "seq": 49, "issued": 49004, "writer": "B", "epoch": 4, "changed": false, "count": 52}
+{"event": "ack", "target": "A", "ms": 50165, "seq": 50, "issued": 50004, "writer": "B", "epoch": 4, "changed": false, "count": 53}
+{"event": "ack", "target": "A", "ms": 51167, "seq": 51, "issued": 51004, "writer": "B", "epoch": 4, "changed": false, "count": 54}
+{"event": "ack", "target": "A", "ms": 52177, "seq": 52, "issued": 52004, "writer": "B", "epoch": 4, "changed": false, "count": 55}
+{"event": "ack", "target": "A", "ms": 53170, "seq": 53, "issued": 53004, "writer": "B", "epoch": 4, "changed": false, "count": 56}
+{"event": "ack", "target": "A", "ms": 54158, "seq": 54, "issued": 54005, "writer": "B", "epoch": 4, "changed": false, "count": 57}
+{"event": "ack", "target": "A", "ms": 55170, "seq": 55, "issued": 55003, "writer": "B", "epoch": 4, "changed": false, "count": 58}
+{"event": "ack", "target": "A", "ms": 56169, "seq": 56, "issued": 56004, "writer": "B", "epoch": 4, "changed": false, "count": 59}
+{"event": "ack", "target": "A", "ms": 57178, "seq": 57, "issued": 57000, "writer": "B", "epoch": 4, "changed": false, "count": 60}
+{"event": "ack", "target": "A", "ms": 58198, "seq": 58, "issued": 58005, "writer": "B", "epoch": 4, "changed": false, "count": 61}
+{"event": "ack", "target": "A", "ms": 59155, "seq": 59, "issued": 59005, "writer": "B", "epoch": 4, "changed": false, "count": 62}
+{"event": "ack", "target": "A", "ms": 60171, "seq": 60, "issued": 60003, "writer": "B", "epoch": 4, "changed": false, "count": 63}
+{"event": "ack", "target": "A", "ms": 61155, "seq": 61, "issued": 61001, "writer": "B", "epoch": 4, "changed": false, "count": 64}
+{"event": "prefix", "target": "A", "ms": 62036, "size": 8, "total": 64}
+{"event": "caught", "target": "A", "ms": 63061, "count": 64}
+{"event": "ack", "target": "A", "ms": 63346, "seq": 62, "issued": 62005, "writer": "B", "epoch": 4, "changed": false, "count": 65}
+{"event": "ack", "target": "A", "ms": 63640, "seq": 63, "issued": 63005, "writer": "B", "epoch": 4, "changed": false, "count": 66}
+{"event": "ack", "target": "A", "ms": 64275, "seq": 64, "issued": 64003, "writer": "B", "epoch": 4, "changed": false, "count": 67}
+{"event": "ack", "target": "A", "ms": 65280, "seq": 65, "issued": 65005, "writer": "B", "epoch": 4, "changed": false, "count": 68}
+{"event": "ack", "target": "A", "ms": 66309, "seq": 66, "issued": 66000, "writer": "B", "epoch": 4, "changed": false, "count": 69}
+{"event": "ack", "target": "A", "ms": 67295, "seq": 67, "issued": 67004, "writer": "B", "epoch": 4, "changed": false, "count": 70}
+{"event": "equal", "target": "A", "ms": 67478, "count": 70, "errors": 50}
+{"event": "ack", "target": "B", "ms": 286, "seq": 0, "issued": 0, "writer": "B", "epoch": 4, "changed": false, "count": 71}
+{"event": "ack", "target": "B", "ms": 1296, "seq": 1, "issued": 1002, "writer": "B", "epoch": 4, "changed": false, "count": 72}
+{"event": "ack", "target": "B", "ms": 2297, "seq": 2, "issued": 2000, "writer": "B", "epoch": 4, "changed": false, "count": 73}
+{"event": "ack", "target": "B", "ms": 3279, "seq": 3, "issued": 3004, "writer": "B", "epoch": 4, "changed": false, "count": 74}
+{"event": "ack", "target": "B", "ms": 4277, "seq": 4, "issued": 4004, "writer": "B", "epoch": 4, "changed": false, "count": 75}
+{"event": "cut", "target": "B", "ms": 5001}
+{"event": "ack", "target": "B", "ms": 5275, "seq": 5, "issued": 5001, "writer": "B", "epoch": 4, "changed": false, "count": 76}
+{"event": "off", "target": "B", "ms": 5883}
+{"event": "ack", "target": "B", "ms": 6361, "seq": 6, "issued": 6000, "writer": "A", "epoch": 5, "changed": true, "count": 77}
+{"event": "ack", "target": "B", "ms": 7130, "seq": 7, "issued": 7002, "writer": "A", "epoch": 5, "changed": false, "count": 78}
+{"event": "ack", "target": "B", "ms": 8157, "seq": 8, "issued": 8005, "writer": "A", "epoch": 5, "changed": false, "count": 79}
+{"event": "ack", "target": "B", "ms": 9132, "seq": 9, "issued": 9005, "writer": "A", "epoch": 5, "changed": false, "count": 80}
+{"event": "ack", "target": "B", "ms": 10126, "seq": 10, "issued": 10002, "writer": "A", "epoch": 5, "changed": false, "count": 81}
+{"event": "ack", "target": "B", "ms": 11127, "seq": 11, "issued": 11002, "writer": "A", "epoch": 5, "changed": false, "count": 82}
+{"event": "ack", "target": "B", "ms": 12129, "seq": 12, "issued": 12002, "writer": "A", "epoch": 5, "changed": false, "count": 83}
+{"event": "ack", "target": "B", "ms": 13124, "seq": 13, "issued": 13000, "writer": "A", "epoch": 5, "changed": false, "count": 84}
+{"event": "ack", "target": "B", "ms": 14138, "seq": 14, "issued": 14005, "writer": "A", "epoch": 5, "changed": false, "count": 85}
+{"event": "ack", "target": "B", "ms": 15122, "seq": 15, "issued": 15004, "writer": "A", "epoch": 5, "changed": false, "count": 86}
+{"event": "ack", "target": "B", "ms": 16129, "seq": 16, "issued": 16005, "writer": "A", "epoch": 5, "changed": false, "count": 87}
+{"event": "ack", "target": "B", "ms": 17150, "seq": 17, "issued": 17003, "writer": "A", "epoch": 5, "changed": false, "count": 88}
+{"event": "ack", "target": "B", "ms": 18127, "seq": 18, "issued": 18002, "writer": "A", "epoch": 5, "changed": false, "count": 89}
+{"event": "ack", "target": "B", "ms": 19121, "seq": 19, "issued": 19001, "writer": "A", "epoch": 5, "changed": false, "count": 90}
+{"event": "ack", "target": "B", "ms": 20127, "seq": 20, "issued": 20005, "writer": "A", "epoch": 5, "changed": false, "count": 91}
+{"event": "ack", "target": "B", "ms": 21131, "seq": 21, "issued": 21005, "writer": "A", "epoch": 5, "changed": false, "count": 92}
+{"event": "ack", "target": "B", "ms": 22129, "seq": 22, "issued": 22005, "writer": "A", "epoch": 5, "changed": false, "count": 93}
+{"event": "ack", "target": "B", "ms": 23133, "seq": 23, "issued": 23002, "writer": "A", "epoch": 5, "changed": false, "count": 94}
+{"event": "ack", "target": "B", "ms": 24143, "seq": 24, "issued": 24005, "writer": "A", "epoch": 5, "changed": false, "count": 95}
+{"event": "ack", "target": "B", "ms": 25151, "seq": 25, "issued": 25005, "writer": "A", "epoch": 5, "changed": false, "count": 96}
+{"event": "ack", "target": "B", "ms": 26128, "seq": 26, "issued": 26001, "writer": "A", "epoch": 5, "changed": false, "count": 97}
+{"event": "ack", "target": "B", "ms": 27131, "seq": 27, "issued": 27004, "writer": "A", "epoch": 5, "changed": false, "count": 98}
+{"event": "ack", "target": "B", "ms": 28147, "seq": 28, "issued": 28000, "writer": "A", "epoch": 5, "changed": false, "count": 99}
+{"event": "ack", "target": "B", "ms": 29146, "seq": 29, "issued": 29005, "writer": "A", "epoch": 5, "changed": false, "count": 100}
+{"event": "ack", "target": "B", "ms": 30126, "seq": 30, "issued": 30004, "writer": "A", "epoch": 5, "changed": false, "count": 101}
+{"event": "ack", "target": "B", "ms": 31125, "seq": 31, "issued": 31004, "writer": "A", "epoch": 5, "changed": false, "count": 102}
+{"event": "ack", "target": "B", "ms": 32129, "seq": 32, "issued": 32005, "writer": "A", "epoch": 5, "changed": false, "count": 103}
+{"event": "ack", "target": "B", "ms": 33206, "seq": 33, "issued": 33007, "writer": "A", "epoch": 5, "changed": false, "count": 104}
+{"event": "ack", "target": "B", "ms": 34134, "seq": 34, "issued": 34001, "writer": "A", "epoch": 5, "changed": false, "count": 105}
+{"event": "ack", "target": "B", "ms": 35131, "seq": 35, "issued": 35003, "writer": "A", "epoch": 5, "changed": false, "count": 106}
+{"event": "ack", "target": "B", "ms": 36138, "seq": 36, "issued": 36002, "writer": "A", "epoch": 5, "changed": false, "count": 107}
+{"event": "ack", "target": "B", "ms": 37123, "seq": 37, "issued": 37001, "writer": "A", "epoch": 5, "changed": false, "count": 108}
+{"event": "ack", "target": "B", "ms": 38132, "seq": 38, "issued": 38005, "writer": "A", "epoch": 5, "changed": false, "count": 109}
+{"event": "ack", "target": "B", "ms": 39131, "seq": 39, "issued": 39004, "writer": "A", "epoch": 5, "changed": false, "count": 110}
+{"event": "ack", "target": "B", "ms": 40126, "seq": 40, "issued": 40001, "writer": "A", "epoch": 5, "changed": false, "count": 111}
+{"event": "restart", "target": "B", "ms": 41003}
+{"event": "ack", "target": "B", "ms": 41139, "seq": 41, "issued": 41002, "writer": "A", "epoch": 5, "changed": false, "count": 112}
+{"event": "boot", "target": "B", "ms": 41905}
+{"event": "ack", "target": "B", "ms": 42139, "seq": 42, "issued": 42003, "writer": "A", "epoch": 5, "changed": false, "count": 113}
+{"event": "ack", "target": "B", "ms": 43146, "seq": 43, "issued": 43001, "writer": "A", "epoch": 5, "changed": false, "count": 114}
+{"event": "ack", "target": "B", "ms": 44137, "seq": 44, "issued": 44003, "writer": "A", "epoch": 5, "changed": false, "count": 115}
+{"event": "ack", "target": "B", "ms": 45144, "seq": 45, "issued": 45004, "writer": "A", "epoch": 5, "changed": false, "count": 116}
+{"event": "ack", "target": "B", "ms": 46130, "seq": 46, "issued": 46002, "writer": "A", "epoch": 5, "changed": false, "count": 117}
+{"event": "ack", "target": "B", "ms": 47130, "seq": 47, "issued": 47004, "writer": "A", "epoch": 5, "changed": false, "count": 118}
+{"event": "ack", "target": "B", "ms": 48133, "seq": 48, "issued": 48004, "writer": "A", "epoch": 5, "changed": false, "count": 119}
+{"event": "ack", "target": "B", "ms": 49132, "seq": 49, "issued": 49005, "writer": "A", "epoch": 5, "changed": false, "count": 120}
+{"event": "ack", "target": "B", "ms": 50133, "seq": 50, "issued": 50001, "writer": "A", "epoch": 5, "changed": false, "count": 121}
+{"event": "ack", "target": "B", "ms": 51127, "seq": 51, "issued": 51002, "writer": "A", "epoch": 5, "changed": false, "count": 122}
+{"event": "ack", "target": "B", "ms": 52147, "seq": 52, "issued": 52004, "writer": "A", "epoch": 5, "changed": false, "count": 123}
+{"event": "ack", "target": "B", "ms": 53131, "seq": 53, "issued": 53005, "writer": "A", "epoch": 5, "changed": false, "count": 124}
+{"event": "ack", "target": "B", "ms": 54130, "seq": 54, "issued": 54005, "writer": "A", "epoch": 5, "changed": false, "count": 125}
+{"event": "ack", "target": "B", "ms": 55128, "seq": 55, "issued": 55005, "writer": "A", "epoch": 5, "changed": false, "count": 126}
+{"event": "ack", "target": "B", "ms": 56122, "seq": 56, "issued": 56001, "writer": "A", "epoch": 5, "changed": false, "count": 127}
+{"event": "ack", "target": "B", "ms": 57123, "seq": 57, "issued": 57001, "writer": "A", "epoch": 5, "changed": false, "count": 128}
+{"event": "ack", "target": "B", "ms": 58126, "seq": 58, "issued": 58001, "writer": "A", "epoch": 5, "changed": false, "count": 129}
+{"event": "ack", "target": "B", "ms": 59123, "seq": 59, "issued": 59001, "writer": "A", "epoch": 5, "changed": false, "count": 130}
+{"event": "ack", "target": "B", "ms": 60129, "seq": 60, "issued": 60001, "writer": "A", "epoch": 5, "changed": false, "count": 131}
+{"event": "ack", "target": "B", "ms": 61131, "seq": 61, "issued": 61005, "writer": "A", "epoch": 5, "changed": false, "count": 132}
+{"event": "ack", "target": "B", "ms": 62117, "seq": 62, "issued": 62001, "writer": "A", "epoch": 5, "changed": false, "count": 133}
+{"event": "ack", "target": "B", "ms": 63129, "seq": 63, "issued": 63001, "writer": "A", "epoch": 5, "changed": false, "count": 134}
+{"event": "ack", "target": "B", "ms": 64127, "seq": 64, "issued": 64005, "writer": "A", "epoch": 5, "changed": false, "count": 135}
+{"event": "ack", "target": "B", "ms": 65131, "seq": 65, "issued": 65001, "writer": "A", "epoch": 5, "changed": false, "count": 136}
+{"event": "ack", "target": "B", "ms": 66122, "seq": 66, "issued": 66001, "writer": "A", "epoch": 5, "changed": false, "count": 137}
+{"event": "ack", "target": "B", "ms": 67119, "seq": 67, "issued": 67005, "writer": "A", "epoch": 5, "changed": false, "count": 138}
+{"event": "ack", "target": "B", "ms": 68125, "seq": 68, "issued": 68004, "writer": "A", "epoch": 5, "changed": false, "count": 139}
+{"event": "prefix", "target": "B", "ms": 69055, "size": 76, "total": 139}
+{"event": "caught", "target": "B", "ms": 70843, "count": 139}
+{"event": "ack", "target": "B", "ms": 71153, "seq": 69, "issued": 69005, "writer": "A", "epoch": 5, "changed": false, "count": 140}
+{"event": "ack", "target": "B", "ms": 71411, "seq": 70, "issued": 70001, "writer": "A", "epoch": 5, "changed": false, "count": 141}
+{"event": "ack", "target": "B", "ms": 71675, "seq": 71, "issued": 71001, "writer": "A", "epoch": 5, "changed": false, "count": 142}
+{"event": "ack", "target": "B", "ms": 72264, "seq": 72, "issued": 72004, "writer": "A", "epoch": 5, "changed": false, "count": 143}
+{"event": "ack", "target": "B", "ms": 73272, "seq": 73, "issued": 73003, "writer": "A", "epoch": 5, "changed": false, "count": 144}
+{"event": "ack", "target": "B", "ms": 74255, "seq": 74, "issued": 74001, "writer": "A", "epoch": 5, "changed": false, "count": 145}
+{"event": "equal", "target": "B", "ms": 74448, "count": 145, "errors": 66}
