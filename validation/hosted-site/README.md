@@ -1,8 +1,9 @@
-# Hosted site admission · local validation only
+# Hosted site admission and lab validation
 
-**Blocked for customers.** No guest boot, image execution, routing,
-resource contention or cross-tenant test has run. These synthetic inputs
-exercise [ADR 0083](../../docs/adr/0083-hosted-site-boundary.md).
+**Blocked for customers.** The [paired guest trial](paired/README.md)
+uses distinct real OCI inputs and a revised engine. Read its
+[observations and limitations](paired/REPORT.md) separately from the
+original local checks of [ADR 0083](../../docs/adr/0083-hosted-site-boundary.md).
 
 ## Reproduce on a Linux amd64 build machine
 
@@ -23,13 +24,13 @@ shape, controller setting agreement, scope, UID, image configuration,
 limits, controller actions and altered project data. They cannot establish
 kernel enforcement.
 
-During development the engine and both test binaries cross-compiled for
+In the original local check the engine and both test binaries cross-compiled for
 Linux amd64. Formatting and release Clippy passed. The Linux protocol
 requires platform-specific peer credentials. A temporary native harness
 on macOS ran 15 isolated tests using the policy, model, limits and CLI
 parser sources, including direct equality of the CLI and engine models.
-Linux test executables were built only. Socket dispatch, systemd and the
-runtime still require a separate approved integration trial.
+That check only built the Linux test executables. The paired trial ran
+the revised Linux subset with real systemd and socket dispatch.
 
 ## Provisioner contract
 
