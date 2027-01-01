@@ -97,6 +97,7 @@ would change the decision. The first record establishes the process.
 | [0084](0084-paired-guest-trial.md) | How does one offline guest respond when the other reaches its resource limits? | Proposed |
 | [0085](0085-guest-storage-and-power-loss.md) | Which guest data and services survive a hard virtual power cut? | Proposed |
 | [0086](0086-hosted-site-boot-recovery.md) | When can a verified immutable site resume once after boot loss? | Proposed |
+| [0087](0087-clean-guest-rebuild.md) | Can a new guest serve the same site and recover confirmed data without the original disk? | Proposed |
 
 ## Linux Compose review sequence
 
