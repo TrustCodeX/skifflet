@@ -29,7 +29,7 @@ fn binding(name: &str, tree: String, path: &Path) -> Result<String> {
 }
 pub const NAMES: [&str; 5] = ["hello-world", "alpine", "bash", "nginx", "redis"];
 
-pub fn resolve(name: &str, command: &[&str]) -> Option<&'static str> {
+pub fn resolve<'a>(name: &'a str, command: &[&str]) -> Option<&'a str> {
     if let Some(key) = oci::reference(name) {
         return oci::find(key)?.permits(command).then_some(key);
     }
@@ -43,7 +43,7 @@ pub fn resolve(name: &str, command: &[&str]) -> Option<&'static str> {
         _ => None,
     }
 }
-pub fn image(mode: &str) -> Result<&'static str> {
+pub fn image(mode: &str) -> Result<&str> {
     if let Some(name) = oci::reference(mode) {
         return Ok(name);
     }
@@ -504,8 +504,10 @@ pub fn inventory() -> Result<Value> {
     for name in NAMES
         .into_iter()
         .filter(|_| hub::policy().is_none())
+        .map(str::to_owned)
         .chain(oci::names())
     {
+        let name = name.as_str();
         let Some(tree) = store::cached(name)? else {
             continue;
         };
@@ -928,8 +930,10 @@ mod tests {
         for name in NAMES
             .into_iter()
             .filter(|_| hub::policy().is_none())
+            .map(str::to_owned)
             .chain(oci::names())
         {
+            let name = name.as_str();
             let spec: Value = serde_json::from_str(&config("abc", name, None, None, None)).unwrap();
             assert_eq!(spec["process"]["user"]["uid"], 65532);
             assert_eq!(spec["root"]["readonly"], true);

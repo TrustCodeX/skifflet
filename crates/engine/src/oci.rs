@@ -7,7 +7,7 @@ const POLICY: &str = "/opt/skifflet-v0380/oci.json";
 type Admissions = BTreeMap<String, Admission>;
 static IMAGES: OnceLock<Admissions> = OnceLock::new();
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Admission {
     pub manifest: String,
@@ -20,7 +20,7 @@ pub struct Admission {
     pub hub: Option<Hub>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hub {
     repository: String,
@@ -118,32 +118,33 @@ pub fn load() -> Result<()> {
 pub fn identity() -> Result<String> {
     Ok(digest(serde_json::to_vec(&(IMAGES.get(), hub::policy()))?))
 }
-pub fn names() -> impl Iterator<Item = &'static str> {
+pub fn names() -> impl Iterator<Item = String> {
     IMAGES
         .get()
         .into_iter()
-        .flat_map(|p| p.keys().map(String::as_str))
-        .chain(hub::entries().map(|e| e.key.as_str()))
+        .flat_map(|p| p.keys().cloned())
+        .chain(hub::entries().map(|e| e.key))
 }
-pub fn find(name: &str) -> Option<&'static Admission> {
+pub fn find(name: &str) -> Option<Admission> {
     IMAGES
         .get()?
         .get(name)
-        .or_else(|| hub::by_key(name).map(|e| &e.admission))
+        .cloned()
+        .or_else(|| hub::by_key(name).map(|e| e.admission))
 }
-pub fn tagged(value: &str) -> Option<&'static str> {
+pub fn tagged(value: &str) -> Option<String> {
     if hub::policy().is_some() {
-        return hub::by_source(value).map(|e| e.key.as_str());
+        return hub::by_source(value).map(|e| e.key);
     }
     let value = value.strip_prefix("docker.io/library/").unwrap_or(value);
     IMAGES
         .get()?
         .iter()
-        .find_map(|(k, a)| (a.hub.as_ref()?.reference() == value).then_some(k.as_str()))
+        .find_map(|(k, a)| (a.hub.as_ref()?.reference() == value).then(|| k.clone()))
 }
-pub fn reference(value: &str) -> Option<&'static str> {
-    if let Some(e) = hub::by_key(value) {
-        return Some(&e.key);
+pub fn reference(value: &str) -> Option<&str> {
+    if hub::by_key(value).is_some() {
+        return Some(value);
     }
     IMAGES
         .get()?

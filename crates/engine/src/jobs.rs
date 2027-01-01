@@ -256,10 +256,8 @@ fn job_volume(e: &Engine, name: &str, expected: Option<&str>) -> Result<volume::
 }
 
 fn intent(job: &Job) -> Result<Intent> {
-    let key = hub::for_job(&job.image, &job.revision)
-        .context("missing image")?
-        .key
-        .as_str();
+    let binding = hub::for_job(&job.image, &job.revision).context("missing image")?;
+    let key = binding.key.as_str();
     ensure!(
         profile::revision(key)? == job.revision,
         "image revision changed"
@@ -760,7 +758,7 @@ impl Jobs {
                     return Ok(denied);
                 }
                 let entry = hub::by_source(&source);
-                let revision = match (entry, &marker) {
+                let revision = match (&entry, &marker) {
                     (Some(e), _) => profile::revision(&e.key)?,
                     (None, Grant::Installed(p)) if automatic() && peer != 0 => {
                         match p.approval(&source) {

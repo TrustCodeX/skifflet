@@ -32,14 +32,18 @@ fn hex(s: &str, n: usize) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 impl File {
+    pub fn image_limit(&self) -> usize {
+        2 * self.max_workloads + 1
+    }
     fn check(&self) -> Result<()> {
         ensure!(
             self.version == 1 && (100..=59999).contains(&self.client_uid) && self.run_as == 65532
         );
         ensure!(
-            (1..=2).contains(&self.max_workloads)
+            (1..=20).contains(&self.max_workloads)
                 && self.ports[0] >= 1024
                 && self.ports[0] <= self.ports[1]
+                && usize::from(self.ports[1] - self.ports[0]) + 1 >= self.max_workloads
         );
         ensure!(
             (50..=1000).contains(&self.limits.cpu_millis)
@@ -162,9 +166,8 @@ pub fn exchange(
     let result = match negotiate(sock, &hello) {
         Ok(Some(op)) if hub::current() => match op {
             Operation::Info {} => Ok(json!({"outcome":"ok","build":env!("CARGO_PKG_VERSION")})),
-            Operation::Pull { ref image } | Operation::Pullstatus { ref image, .. }
-                if d.image(image) =>
-            {
+            Operation::Pull { image } if d.image(&image) => pulls.delegated_pull(e, d, &image),
+            Operation::Pullstatus { ref image, .. } if d.image(image) => {
                 dispatch(e, session, pulls, op)
             }
             Operation::Catalog { project }
@@ -216,4 +219,28 @@ pub fn exchange(
     });
     reply["version"] = json!(api::VERSION);
     api::send(sock, &reply, api::MAX_REPLY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_delegation_budgets() {
+        for (n, expected) in [
+            (0, None),
+            (1, Some(3)),
+            (3, Some(7)),
+            (20, Some(41)),
+            (21, None),
+        ] {
+            let d: File = serde_json::from_value(json!({
+                "version":1, "client_uid":990, "run_as":65532,
+                "repositories":["registry.example/acme/site"], "ports":[20000,20099],
+                "max_workloads":n, "limits":{"cpu_millis":250,"memory_mib":64,"pids":64}
+            }))
+            .unwrap();
+            assert_eq!(d.check().ok().map(|_| d.image_limit()), expected);
+        }
+    }
 }

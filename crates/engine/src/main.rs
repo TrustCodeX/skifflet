@@ -302,7 +302,8 @@ fn dispatch(
             request,
             options,
         } => {
-            let Some(name) = oci::tagged(&image) else {
+            let resolved = oci::tagged(&image);
+            let Some(name) = resolved.as_deref() else {
                 return Ok(json!({"outcome":"rejected","reason":"reviewed tag required"}));
             };
             if !token(&request)
@@ -330,7 +331,8 @@ fn dispatch(
             command,
             options,
         } => {
-            let Some(name) = store::resolve(&image) else {
+            let resolved = store::resolve(&image);
+            let Some(name) = resolved.as_deref() else {
                 return Ok(json!({"outcome":"rejected","reason":"unreviewed image"}));
             };
             let tagged = store::is_tag(name, &image);
