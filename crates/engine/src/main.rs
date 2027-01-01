@@ -187,6 +187,25 @@ fn session() -> Result<api::Session> {
             }
         }
     }
+    if hub::hosted().is_some() {
+        session.scope = "root:hosted-site".into();
+        session.capabilities.retain(|c| {
+            matches!(
+                c.as_str(),
+                "info"
+                    | "images"
+                    | "imageinspect"
+                    | "pull"
+                    | "pullstatus"
+                    | "compose"
+                    | "catalog"
+                    | "oci-compose"
+                    | "private-network"
+                    | "loopback-tcp"
+                    | "oci-digest"
+            ) || c.starts_with("compose-policy:")
+        });
+    }
     Ok(session)
 }
 
@@ -197,6 +216,9 @@ fn dispatch(
     op: Operation,
 ) -> Result<Value> {
     use Operation::*;
+    if hub::hosted().is_some_and(|s| !s.allows(&op) || !hub::current()) {
+        return Ok(json!({"outcome":"rejected","reason":"outside hosted site policy"}));
+    }
     if env::var_os("SKIFFLET_JOB_IMAGE").is_some()
         && !(matches!(
             &op,
@@ -498,6 +520,13 @@ fn main() -> Result<()> {
         return ledger::migrate(Path::new(BASE), &profile::deployment()?);
     }
     if role == "controller" {
+        hub::check_controller(hub::hosted().is_some(), |key| env::var_os(key))?;
+        if hub::hosted().is_some() {
+            ensure!(
+                cfg!(feature = "pilot-private-netns") && !cfg!(feature = "trial-barriers"),
+                "hosted site requires the private network build without trial hooks"
+            );
+        }
         ensure!(
             !hub::dynamic() || automatic(),
             "tag updates require automatic pull"

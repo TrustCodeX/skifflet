@@ -1,0 +1,35 @@
+{
+  "name": "sample",
+  "networks": {
+    "private": {
+      "driver": "bridge",
+      "internal": true,
+      "ipam": {},
+      "name": "sample_private"
+    }
+  },
+  "services": {
+    "web": {
+      "command": null,
+      "cpus": "0.5",
+      "entrypoint": null,
+      "image": "example/site@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mem_limit": "64m",
+      "networks": {
+        "private": null
+      },
+      "pids_limit": 32,
+      "ports": [
+        {
+          "host_ip": "127.0.0.1",
+          "mode": "ingress",
+          "protocol": "tcp",
+          "published": "18080",
+          "target": 8080
+        }
+      ],
+      "pull_policy": "never",
+      "read_only": true
+    }
+  }
+}
