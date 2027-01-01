@@ -17,7 +17,8 @@ after virtual power loss. The [Gateway trial](gateways/REPORT.md)
 keeps both guests running and measures client failover when either
 Gateway process exits. The [public HTTPS trial](ingress/REPORT.md)
 uses one hostname during complete guest loss. Physical parent loss
-remains untested.
+remains untested. The [private order trial](writes/REPORT.md) checks
+write continuity using a mandatory third journal and offline guests.
 
 ## Reproduce on a Linux amd64 build machine
 
