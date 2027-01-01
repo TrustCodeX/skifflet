@@ -8,12 +8,21 @@ import re
 import socket
 import sqlite3
 import ssl
+import stat
+import struct
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
+def account_id(flag):
+    return int(subprocess.check_output(["/usr/bin/id", flag, "trustcode-cloud-agent"]))
+
+
+agent_uid = account_id("-u")
+agent_gid = account_id("-g")
+control_uid = 991 if agent_uid != 991 else 992
 base = Path("/opt/skifflet-v0380")
 sock = "/run/skifflet/delegated.sock"
 state = Path("/var/lib/skifflet-v0380")
@@ -46,7 +55,7 @@ class Registry(http.server.BaseHTTPRequestHandler):
         log("registry", match[1], len(data))
 
 
-def api(operation, uid=990, path=sock):
+def api(operation, uid=agent_uid, path=sock):
     return subprocess.run(
         [sys.executable, "-IBu", __file__, "probe"],
         input=json.dumps([operation, uid, path]).encode(),
@@ -55,10 +64,10 @@ def api(operation, uid=990, path=sock):
 
 
 def probe(operation, uid, path):
-    if uid in (0, 990, 991):
+    if uid in (0, agent_uid, control_uid):
         try:
             os.setgroups([])
-            os.setgid(uid)
+            os.setgid(agent_gid if uid == agent_uid else uid)
             os.setuid(uid)
             if operation["op"] == "write":
                 os.close(os.open(base / "hub.json", os.O_WRONLY))
@@ -66,6 +75,8 @@ def probe(operation, uid, path):
             with socket.socket(socket.AF_UNIX) as s:
                 s.settimeout(4)
                 s.connect(path)
+                peer = s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                assert struct.unpack("3i", peer)[1] == 0
                 f = s.makefile("rb")
 
                 def exchange(obj):
@@ -123,16 +134,19 @@ def run():
         and trial.parent.is_mount()
         and re.fullmatch("[a-f0-9]{32}", trial.name)
     )
+    policy = json.loads(Path("policy.json").read_bytes())
+    policy["client_uid"] = agent_uid
+    rendered = json.dumps(policy).encode()
     if initial:
         trial.mkdir(mode=0o700)
         (trial / "state").mkdir(mode=0o700)
         with (trial / "policy").open("xb") as target:
-            target.write(Path("policy.json").read_bytes())
+            target.write(rendered)
             target.flush()
             os.fsync(target.fileno())
         os.sync()
     log("policy bytes", (trial / "policy").stat().st_size)
-    assert (trial / "policy").read_bytes() == Path("policy.json").read_bytes()
+    assert (trial / "policy").read_bytes() == rendered
     subprocess.run(["mount", "--bind", str(trial / "state"), str(state)], check=True)
     unit = "skifflet-v0380.service"
     if initial:
@@ -146,8 +160,10 @@ def run():
     subprocess.run(
         ["install", "-m0444", str(trial / "policy"), str(base / "hub.json")], check=True
     )
-    os.mkdir("/run/skifflet", 0o755)
-    os.chmod("/run/skifflet", 0o755)
+    if initial:
+        # The missing-policy start also ran ExecStartPre. Require recreation.
+        Path(sock).parent.rmdir()
+    assert not Path(sock).parent.exists()
     if initial:
         with open("/etc/hosts", "a") as hosts:
             hosts.write("\n127.0.0.1 registry.example\n")
@@ -185,8 +201,15 @@ def run():
             break
         time.sleep(0.1)
     assert Path(sock).is_socket(), "socket"
+    folder = Path(sock).parent.lstat()
+    listener = Path(sock).lstat()
+    assert stat.S_ISDIR(folder.st_mode) and folder.st_uid == folder.st_gid == 0
+    assert stat.S_IMODE(folder.st_mode) == 0o755
+    assert stat.S_ISSOCK(listener.st_mode) and listener.st_uid == agent_uid
+    assert stat.S_IMODE(listener.st_mode) == 0o600
+    log("socket ownership and modes verified", agent_uid)
     cat = {"op": "catalog", "project": None}
-    assert api(cat, 991) == 3 and api(cat, 990, "/run/skifflet-v0380/api.sock") == 3
+    assert api(cat, control_uid) == 3 and api(cat, agent_uid, "/run/skifflet-v0380/api.sock") == 3
     if not initial:
         for _ in range(60):
             if serving() == ["a-static"]:
@@ -274,7 +297,7 @@ def run():
             [
                 "/usr/bin/setpriv",
                 f"--reuid={uid}",
-                f"--regid={uid}",
+                f"--regid={agent_gid if uid == agent_uid else uid}",
                 "--clear-groups",
                 "--no-new-privs",
                 str(base / name),
@@ -286,12 +309,12 @@ def run():
             text=True,
         )
 
-    ctl = launch("lab-control", 991, refs)
+    ctl = launch("lab-control", control_uid, refs)
     first = ctl.stdout.readline()
     assert first.startswith("READY "), first[:70]
     directory = Path("/run/test-agent")
     directory.mkdir(mode=0o700)
-    os.chown(directory, 990, 990)
+    os.chown(directory, agent_uid, agent_gid)
     cfg = base / "config.json"
     cfg.write_text(
         json.dumps(
@@ -306,7 +329,7 @@ def run():
         )
     )
     cfg.chmod(0o444)
-    agent = launch("trustcode-cloud-agent", 990, [str(cfg)])
+    agent = launch("trustcode-cloud-agent", agent_uid, [str(cfg)])
     if Path("capacity.py").exists():
         import runpy
 
@@ -340,7 +363,7 @@ def run():
         model["services"]["web"]["cpus"] = "0.300"
         assert api({"op": "compose", "project": model, "action": action}) == 6
         assert api({"op": "pull", "image": refs[0]}) == 7
-        agent = launch("trustcode-cloud-agent", 990, [str(cfg)])
+        agent = launch("trustcode-cloud-agent", agent_uid, [str(cfg)])
         time.sleep(5)
         db = sqlite3.connect(f"file:{state}/ledger.db?mode=ro", uri=True)
         rows = db.execute(query).fetchall()

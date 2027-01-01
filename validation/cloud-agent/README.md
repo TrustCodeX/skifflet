@@ -28,8 +28,16 @@ use these commands as the operator. Never put a private key in that directory.
 set -eu
 : "${VM_UUID:?verified guest}" "${DISK_UUID:?verified state device}"
 base=/opt/skifflet-v0380
-install -d -o root -g root -m 0755 /run/skifflet
-install -o root -g root -m 0444 delegation.json "$base/hub.json"
+uid=$(id -u trustcode-cloud-agent)
+python3 - "$uid" "$base/hub.json" <<'PYTHON'
+import json, os, sys
+with open("delegation.json") as src:
+    policy = json.load(src)
+policy["client_uid"] = int(sys.argv[1])
+with open(sys.argv[2], "x") as dest:
+    json.dump(policy, dest)
+    os.fchmod(dest.fileno(), 0o444)
+PYTHON
 install -o root -g root -m 0444 registry.pem "$base/registry.pem"
 sed -e "s/VM_UUID/$VM_UUID/" -e "s/DISK_UUID/$DISK_UUID/" controller.service.in > /etc/systemd/system/skifflet-v0380.service
 sync
@@ -37,8 +45,16 @@ systemctl daemon-reload
 systemctl start skifflet-v0380.service
 ```
 
+The agent package must create the local system account before provisioning.
+For disposable live guests only, create that account in the ephemeral OS
+with `useradd --system --user-group --no-create-home --shell /usr/sbin/nologin trustcode-cloud-agent`
+if missing. The template has a null UID until rendered. The unit creates
+/run/skifflet as root:root 0755 before every start. The controller verifies
+the assigned UID before binding state. Do not edit an existing policy to
+transfer ownership to another account.
+
 The test registry name must resolve only to 127.0.0.1. Start the agent
-as UID 990 with no supplementary groups or capabilities, a private state
+as trustcode-cloud-agent with no supplementary groups or capabilities, a private state
 directory, engine_uid 0, engine_socket /run/skifflet/delegated.sock and
 ports [20000, 20003]. Use a local test endpoint only. The regular operator
 socket remains root-only and offers only info in this profile. Do not
@@ -51,7 +67,7 @@ for review if drainage fails.
 Use guest.py **instead of** the manual installation steps after placing
 the binaries, template-rendered unit and empty state mountpoint. The guest
 script handles the state bind mount and policy installation. It assumes
-the two test UIDs are free, /trial is the mounted disk, /run/skifflet does
+the system account trustcode-cloud-agent exists and the separate test control UID is free, /trial is the mounted disk, /run/skifflet does
 not yet exist, the unit is stopped and there is no policy yet.
 
 * Build the unmodified Cloud agent from the revision in the
