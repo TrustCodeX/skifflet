@@ -22,3 +22,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 
 [profile.release]
 strip = true
+
+[[example]]
+name = "public_site"
+required-features = ["static-lab"]
