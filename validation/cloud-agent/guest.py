@@ -90,6 +90,8 @@ def probe(operation, uid, path):
                 )
                 if operation["op"] == "catalog":
                     os._exit(10 + len(reply["items"]))
+                if reply["outcome"] == "pending":
+                    os._exit(8)
                 if reply["outcome"] in ("failed", "conflict", "ok"):
                     os._exit({"failed": 5, "conflict": 6, "ok": 7}[reply["outcome"]])
                 os._exit(0 if reply["outcome"] in ["denied", "rejected"] else 9)
@@ -305,6 +307,12 @@ def run():
     )
     cfg.chmod(0o444)
     agent = launch("trustcode-cloud-agent", 990, [str(cfg)])
+    if Path("capacity.py").exists():
+        import runpy
+
+        return runpy.run_path("capacity.py")["qualify"](
+            sys.modules[__name__], ctl, agent, model, cat
+        )
     if Path("crash").exists():
         db = sqlite3.connect(f"file:{state}/ledger.db?mode=ro", uri=True, isolation_level=None)
         query = """SELECT r.request,r.generation,m.model,p.phase
