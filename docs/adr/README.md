@@ -105,6 +105,7 @@ would change the decision. The first record establishes the process.
 | [0092](0092-replicated-orders.md) | Can one durable journal preserve confirmed orders and fence writers through either guest loss? | Proposed |
 | [0093](0093-agent-delegation.md) | How can a node agent request bounded deployments without operator access? | Proposed |
 | [0094](0094-delegated-capacity.md) | How can the delegated controller bound concurrent projects and reclaim unused images? | Proposed |
+| [0095](0095-delegated-registry-auth.md) | How can an unprivileged worker read a private repository without giving the agent its credentials? | Proposed |
 
 ## Linux Compose review sequence
 
