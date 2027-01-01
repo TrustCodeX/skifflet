@@ -1,9 +1,13 @@
 # Skifflet website
 
 The [project site](https://skifflet.com/) covers the Linux developer preview
-through 0.25.0-dev.1. The standalone BusyBox trial uses a dedicated jobs
-context with separate download and execution phases. Project observation
-and control use different accounts. The interactive Compose diagram describes the 0.21
+through 0.38.0-dev.1 and the separate Gateway 0.39 development preview.
+The failover chart shows the serving guest for each request in the
+[completed repeat](../validation/hosted-site/failover/REPORT.md).
+The first run failed and is reported separately. Run the playback test
+against the archived measurements when updating the sequence.
+
+The interactive Compose diagram describes the 0.21
 shop trial with each engine’s native CLI. The Stage 5 measurements refer
 to the earlier Python controller. The catalog and impact simulations
 use fictional data. The site makes no calls to a runtime, catalog or
@@ -12,7 +16,7 @@ telemetry service.
 ## Preview checks
 
 Select each service in the shop diagram and check its result against
-the linked trial. Expand the differences table and the Docker project
+the linked trial. Expand the differences table and the Docker image and project
 examples. Verify that the Linux source build and packaged alpha link to
 their respective instructions. Keep trial links pinned to the reviewed
 revision when updating the page.
@@ -37,7 +41,7 @@ comparison and methodology in `public/index.html` and check the expected
 values against the new report. Run the dependency-free tests with Node.js 24.
 
 ```sh
-node --test website/benchmark.test.mjs
+node --test website/*.test.mjs
 ```
 
 ## Explore the examples
