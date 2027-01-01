@@ -1,73 +1,94 @@
-# Cloud node delegation · pre-implementation review
+# Cloud node delegation · laboratory evidence
 
-**Blocked.** Skifflet baseline `d1af58e`. The controlling document is
-`agent/engine-interface.md` at Cloud
-`cc7abaee04bc7ed2db0f8e1831192c0e1d2f86bf`. Reviewed Cloud ADR 0008,
-agent README, configuration, session, work, engine client, mock engine
-and service validation. [ADR 0093](../adr/0093-agent-delegation.md)
-is a proposal. No delegated operation has been qualified.
+**Restricted experiment only. General activation remains blocked.** The
+operator approved the [ADR 0093](../adr/0093-agent-delegation.md) trial,
+including a lab-only capability exception. This does not accept the ADR
+for production. The controlling contract is Cloud agent/engine-interface.md,
+checked against Cloud main at a8f4c96e3b3f128ee8356a291f30dc4d3fedd3bf.
+See also Cloud ADR 0008 and the agent README, session, engine and work code.
 
 ## Contract matrix
 
-Paths below are relative to `crates/`. Partial means an existing
-primitive can be reused. Existing tests concern the original profile.
-Cases in the last column are required real-system checks, still pending.
+Met applies only to a dedicated trust domain in the tested configuration.
+Engine paths are relative to crates/engine/src. Guest cases refer to
+[guest.py](../../validation/cloud-agent/guest.py). See the
+[installation and repeat procedure](../../validation/cloud-agent/README.md).
 
-| Item | Status | Evidence at baseline | Required check |
-| --- | --- | --- | --- |
-| 1. Operator file | Missing | engine/src/hub/site.rs:6–15 accepts a fixed site only | Load the exact file, refuse missing, replaced, symlinked and writable files and attempts to edit via API |
-| 2. Second socket | Partial | client/src/lib.rs:216–242 checks kernel UID. engine/src/main.rs:396 authenticates root | Cross-connect root, agent and unrelated UID to both sockets |
-| 3. Capability | Missing | engine/src/main.rs:93–120 initializes the operator session | Verify agent abilities with absent, valid and revoked grants |
-| 4. Closed operations | Partial | engine/src/hub/site.rs:85–104 allows additional operations | Deny admin, jobs, logs, exec, unexpected fields and unknown operations |
-| 5. Exact model | Partial | engine/src/hub/site.rs:44–80 fixes one model. client/src/compose.rs:425–488 validates broader Compose | Submit actual agent model, vary each field and limit, reject extra privileges and alternate encodings |
-| 6. Ownership and complete catalog | Missing | engine/src/catalog.rs:8–43 filters by local grants with a bounded query | Colliding operator name and ticket, held project, more than two projects and no partial success |
-| 7. Request keys | Partial | engine/src/oci_project.rs:565–580 uses existing receipts | Lose replies and kill agent and engine separately before and after commit. Verify one effect across reconnect and scope isolation |
-| 8. Registry | Missing | engine/src/hub.rs:91–95 and engine/prepare.py:159–199 assume the public source | Pull two authorized manifests, reject wrong repo, digest, redirects and credential disclosure |
-| 9. Capacity and reclamation | Missing | engine/src/oci_project.rs:637 limits projects and members. engine/src/oci.rs:67 limits images | Fill declared capacity, race the last slot, remove only unused images, keep recovery references |
-| 10. Reboot | Partial | engine/src/site_boot.rs:66 and engine/src/main.rs:454–461 cover a fixed profile | Cold boot offline without agent, retain running deployments, leave uncertain ones held in both views |
-| 11. Replacement and revocation | Missing | engine/src/hub.rs loads local policy and verifies freshness | Rotate during pull and up, prohibit new work, preserve authorized down |
-| 12. Port continuity | Missing | engine/src/main.rs:444 onward and ADR 0069 describe controller lifetime | Probe existing connections and fresh traffic continuously across engine death |
+| Item | Status | Implementation and evidence |
+|---|---|---|
+| 1. Root delegation | Partial | hub.rs load and delegation.rs File. Guest missing-policy start failed. UID 990 could neither open the file for writing nor use policy administration. The example capacity of 20 is unsupported. |
+| 2. Second socket | Met | delegation.rs bind and exchange, client/src/lib.rs client_pid. Guest UID 990 connected, 991 and root were refused on the delegated endpoint, 990 could not reach the operator endpoint. |
+| 3. Capability | Partial | delegation.rs exchange and main.rs serve. Real agent negotiated compose-delegation:1 only in the explicit cloud-lab experiment. No normal-build rollout. |
+| 4. Closed operations | Met | delegation.rs exchange. Agent connected, pulled, queried status and catalog, started and drained revisions. Guest policy mutation denied. |
+| 5. Closed model | Partial | delegation.rs model, oci_project.rs, store.rs. Guest refused CPU, memory, PID, command, root user and mount mutations. Only a restricted subset of agent inputs works. |
+| 6. Own projects and complete catalog | Met in dedicated scope | main.rs cloud.scope, delegation.rs catalog. Empty then one active project after each transition. Operator-name query denied. Fresh state is mandatory and the operator cannot create projects here. No mixed ledger or cross-tenant claim. |
+| 7. Request keys | Partial | project.rs receipt, oci_project.rs admission, store.rs public. Guest crash case saw one generation, one invocation and one manifest fetch. Same key returned failed, changed CPU returned conflict. Other crash boundaries remain open. |
+| 8. Registry by digest | Partial | store.rs and ../prepare.py source. Unprivileged worker fetched two HTTPS manifests and blobs. Guest denied a different repo. ../test_prepare.py tested redirect, mismatch and tag refusal. Only anonymous TLS with an operator CA. |
+| 9. Capacity and GC | Partial | oci_project.rs admission counts non-down projects. A/B overlap allowed under max_workloads 2. Fixed eight-image inventory, no delegated reclamation or full-capacity race test. |
+| 10. Cold return | Partial | site_boot.rs reviewed and resume_hosted. Guest return saw one catalog entry and A over HTTP without agent, registry or control. Multiple active or ambiguous projects cannot automatically resume. Catalog lists names only. No interrupted-boot ps/catalog parity test. |
+| 11. Live replacement or revocation | Missing | hub.rs current rejects stale bytes, including down. No live rotation or drain test. |
+| 12. Port continuity | Missing | main.rs controller lifetime. Crash test measured receipts, not persistent connections. No guarantee or continuity test. |
 
-Relevant existing negative tests include `strict_schema` and
-`reject_lengths_and_truncation` in client/src/lib.rs,
-`reject_cross_project_access_and_mutations_at_the_controller` in
-engine/src/hub/site.rs and
-`stops_partial_deployments_and_ambiguous_ownership_hold` in
-engine/src/site_boot.rs. They do not exercise the Cloud agent.
+## Evidence · 2027-01-01
 
-## Contract changes for review
+Engine ab43a2834188bd43a2fcf47e026498054506d840, Linux amd64 release
+with cloud-lab, SHA-256
+`bb19ff4775c77a5ffb65980544d65b25e14e38fc2f1a6305ccbf649c64b49756`.
+Unmodified agent binary SHA-256
+`254e7441d99efff98552bd5dcb110675cf7d1f3bd5d954c1a25abd99ff151f24`.
+Formatting and 20 preparation tests passed. No full Rust suite claim.
+The agent and engine were real. The control was the Cloud simulator with
+a local driver. The HTTPS registry was a disposable fixture. No production
+control, credentials, enrollment or external network. One Paçoca VM,
+1 vCPU, 768 MiB RAM, existing 3 GiB disk. No reformat. Guest off and media
+restored after testing. Lowest observed free host memory in the final
+rollout was 4,823 MiB.
 
-- Cloud contracts/src/api.rs:54–84 accepts ports starting at 1, up to
-  100 environment entries and 4096 characters per value. The engine
-  requires targets from 1024, up to 16 entries, 256 bytes per assignment,
-  1024 serialized bytes and no control characters or dollar substitution.
-  The native request ceiling is 33,792 bytes. Agree on a shared validated
-  subset before scheduling. Keep the current 256 MiB, 1000 millicore
-  ceiling and require a PID allowance sufficient for the fixed 64 tasks.
-- Repository matching must bind registry authority and exact path.
-  Cloud accepts a registry port. The current Compose parser excludes
-  colons in repository names. Define canonical HTTPS names and a trusted
-  credential source. Refuse unsupported names without rewriting them.
-- Cloud agent/src/session.rs:98–107 advertises start and stop together.
-  agent/src/engine.rs requires delegation even for status and down.
-  Specify a separate drain state and which UID may use it. Never
-  silently transfer ownership on UID change.
-- agent/src/work.rs uses the assignment ID and an undo suffix.
-  Reserve suffix space within the 64-byte key limit and reject
-  collisions. Preserve the model hash before adding the session
-  policy fingerprint. A complete catalog must fit the agent's
-  65,536-byte reply limit or fail closed.
-- Decide who attests that every delegated repository and allocation
-  belongs to one allowed placement. The agent hashes an allocation
-  ID into a project name. This carries no tenant proof.
+| Manifest under registry.example/acme/site | SHA-256 |
+|---|---|
+| A | 885cc67a72eb2f8812b91a520584a3073fc25d7404ea02957b0170706d247536 |
+| B | 7f4150e2160049346291f93a6a434974dbeefb0762f0be57a893aa87867861f1 |
 
-## Installation and acceptance
+The driver reported three successful deployments. Independent loopback
+HTTP reads returned a-static, b-static and a-static. Rollback used the
+prior version in a new deployment. Two manifest requests total. The site
+survived agent termination. After a hard virtual power cycle the boot
+harness reinstalled the persisted delegation, started the unit and checked
+HTTP and the catalog. This does not prove unattended OS provisioning.
 
-There is no supported installation or activation command yet. Do not
-point an agent at the operator socket, run it as root, or turn the
-example into a general policy. The proposed activation sequence is
-operator provisioning, root-owned validation, isolated state and socket,
-then capability advertisement after the full first-deployment gate.
-Test publish, side-by-side update, failed health, rollback and snapshot
-with the actual agent in a disposable guest before packaging. Retain
-the [hosted-site limits](hosted-sites.md).
+In a separate run, the observer read a committed starting record, killed
+the agent then the controller main process and restarted the controller.
+The repeated operation failed without a new invocation. The changed
+payload conflicted. The agent restarted with the same journal. After
+five seconds the database still had one original up record and one
+attempt. The success-only test control can terminate on this deliberate
+failure. This is a failed deployment with bounded replay evidence, not
+successful automatic convergence. Separate kills on either side of each
+commit, sustained reconnection and lost replies remain unqualified.
+
+An early cold return rejected mismatched persisted policy bytes. The
+installer now flushes the policy and synchronizes the filesystem before
+starting the controller. Two later cold returns passed. An earlier crash
+run also repeated registry reads. The final build checks the local tree
+and immutable digest before returning a cache hit.
+
+## Contract changes still needed
+
+* Align validation before scheduling. Use a dedicated non-root agent UID
+  from 100 through 59999, workload UID 65532, 50–1000 millicores, 16–256 MiB,
+  exactly 64 tasks, unprivileged target and loopback ports, and a single
+  static /site entrypoint. The native environment allows up to 16 entries,
+  256 bytes per assignment and 1024 serialized bytes. Reject PATH, LD_
+  variables, substitution and control characters. Agree on key suffix
+  space within 64 bytes. Test both model and transport boundaries.
+* Define canonical HTTPS registry names without explicit ports for this
+  slice, separate credential and token authority, and CA lifecycle.
+  Keep credentials outside both the agent and workloads.
+* Define a verifiable placement authority. Project hashes alone convey
+  no tenant proof. Do not mix customers. Retain the
+  [hosted-site limits](hosted-sites.md).
+* Agree on drain-only negotiation and UID rotation before revocation.
+  The agent currently advertises start and stop together. Separate
+  emergency cutoff from planned drain. Resolve image reclamation,
+  multi-project recovery, explicit uncertainty reporting and port
+  ownership before broadening the capability.

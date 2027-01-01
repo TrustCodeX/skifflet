@@ -1,0 +1,1 @@
+{"version": 1, "client_uid": 990, "repositories": ["registry.example/acme/site"], "run_as": 65532, "max_workloads": 2, "ports": [20000, 20003], "limits": {"cpu_millis": 500, "memory_mib": 64, "pids": 64}}
