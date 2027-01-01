@@ -96,6 +96,7 @@ would change the decision. The first record establishes the process.
 | [0083](0083-hosted-site-boundary.md) | What must a hosted site prove before serving paying customers? | Proposed |
 | [0084](0084-paired-guest-trial.md) | How does one offline guest respond when the other reaches its resource limits? | Proposed |
 | [0085](0085-guest-storage-and-power-loss.md) | Which guest data and services survive a hard virtual power cut? | Proposed |
+| [0086](0086-hosted-site-boot-recovery.md) | When can a verified immutable site resume once after boot loss? | Proposed |
 
 ## Linux Compose review sequence
 
