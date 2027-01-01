@@ -32,8 +32,13 @@ def token(value):
 
 def audit(cut, returned, neighbor, receipt):
     require([x["event"] for x in cut] == ["verified", "ack", "armed"], "missing cut")
+    order = [x["event"] for x in returned]
+    opt_in = "invocation" in cut[1]
+    expected = ["verified", "readback"]
+    if opt_in:
+        expected.append("ready" if "ready" in order else "unavailable")
     require(
-        [x["event"] for x in returned] == ["verified", "readback", "return"],
+        order == [*expected, "return"],
         "missing return",
     )
     require(
@@ -77,6 +82,18 @@ def audit(cut, returned, neighbor, receipt):
         and a["engine"] == last["engine"] != c["engine"] == neighbor[-1]["engine"],
         "installation mismatch",
     )
+    fresh = False
+    if opt_in:
+        for k in ("invocation", "instance"):
+            require(token(a[k]) and token(c[k]) and a[k] != c[k], "initial owner")
+        if returned[2]["event"] == "ready":
+            ready = returned[2]
+            require(0 < ready["delay"] < 30, "startup deadline")
+            for k in ("invocation", "instance"):
+                require(
+                    token(ready[k]) and ready[k] not in (a[k], c[k]), "stale process"
+                )
+            fresh = True
     probes = neighbor[2:-1]
     require(
         all(
@@ -101,7 +118,10 @@ def audit(cut, returned, neighbor, receipt):
         "max_ms": max(x["ms"] for x in probes),
         "phase": last["phase"],
         "http_ok": last["hits"],
-        "automatic_site": last["hits"] == 41 and last["phase"] == "running",
+        "verified_replacement": fresh,
+        "automatic_site": last["hits"] == 41
+        and last["phase"] == "running"
+        and (fresh or not opt_in),
     }
 
 
@@ -126,9 +146,11 @@ def observer(lines, hot):
             require(args == expected, "guard side")
             stages.append(action)
             times[action] = when
+    expected = ["watch", "cut", "off", "start", "data"]
+    if "ready" in stages:
+        expected.append("ready")
     require(
-        stages
-        == ["watch", "cut", "off", "start", "data", "result", "observed", "finished"],
+        stages == [*expected, "result", "observed", "finished"],
         "cut sequence",
     )
     require(list(times.values()) == sorted(times.values()), "clock moved")
@@ -147,6 +169,9 @@ def observer(lines, hot):
         "minimum_mib": minimum,
         "samples": len(samples),
         "max_gap_s": round(max(gaps), 3),
+        "cut_to_ready_s": round(times["ready"] - times["cut"], 3)
+        if "ready" in times
+        else None,
         "cut_to_readback_s": round(times["data"] - times["cut"], 3),
     }
 
@@ -160,8 +185,17 @@ def check(path):
         events(path / "witness.log"),
         json.loads(ack[4:]),
     )
-    return result | observer(
-        (path / "guard.log").read_text().splitlines(), result["side"]
+    guard = observer((path / "guard.log").read_text().splitlines(), result["side"])
+    if result["verified_replacement"]:
+        require(guard["cut_to_ready_s"] is not None, "missing readiness observation")
+    else:
+        guard["cut_to_ready_s"] = None
+    return result | guard
+
+
+def recovered(pair):
+    return [x["side"] for x in pair] == ["a", "b"] and all(
+        x["automatic_site"] and x["verified_replacement"] for x in pair
     )
 
 
@@ -171,5 +205,5 @@ if __name__ == "__main__":
     pair = [check(Path(p)) for p in sys.argv[1:]]
     require([x["side"] for x in pair] == ["a", "b"], "both directions required")
     print(json.dumps(pair, indent=2))
-    if not all(x["automatic_site"] for x in pair):
+    if not recovered(pair):
         sys.exit("BLOCKED: automatic site recovery")
