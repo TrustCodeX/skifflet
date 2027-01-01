@@ -15,7 +15,9 @@ change of OS, a change of engine and their reversal. The
 successful repeat with automatic static-site failover in both directions
 after virtual power loss. The [Gateway trial](gateways/REPORT.md)
 keeps both guests running and measures client failover when either
-Gateway process exits.
+Gateway process exits. The [public HTTPS trial](ingress/REPORT.md)
+uses one hostname during complete guest loss. Physical parent loss
+remains untested.
 
 ## Reproduce on a Linux amd64 build machine
 
