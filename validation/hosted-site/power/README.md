@@ -1,5 +1,7 @@
 # Paired guest storage and virtual power loss trial
 
+[Paired results and open gates](REPORT.md)
+
 This is a destructive, operator-controlled lab procedure under
 [ADR 0085](../../../docs/adr/0085-guest-storage-and-power-loss.md).
 Never point it at a production guest, customer data or a shared disk.
