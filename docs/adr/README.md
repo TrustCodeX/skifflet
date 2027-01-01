@@ -101,6 +101,7 @@ would change the decision. The first record establishes the process.
 | [0088](0088-offline-rollback.md) | Can we roll back the engine and OS while retaining newer acknowledged data? | Proposed |
 | [0089](0089-two-host-failover.md) | Can an independent gateway preserve reads through either guest outage on separate machines? | Proposed |
 | [0090](0090-gateway-redundancy.md) | Can a client preserve site reads when either independent Gateway process exits? | Proposed |
+| [0091](0091-public-ingress.md) | Can an ordinary browser retain one public HTTPS origin across the loss of a complete serving host? | Proposed |
 
 ## Linux Compose review sequence
 
