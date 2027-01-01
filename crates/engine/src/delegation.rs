@@ -32,6 +32,22 @@ fn hex(s: &str, n: usize) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 impl File {
+    pub fn verify_account(&self) -> Result<()> {
+        let account = std::process::Command::new("/usr/bin/id")
+            .args(["-u", "trustcode-cloud-agent"])
+            .env_clear()
+            .output()?;
+        ensure!(
+            account.status.success()
+                && std::str::from_utf8(&account.stdout)?
+                    .trim()
+                    .parse::<u32>()?
+                    == self.client_uid,
+            "delegated UID does not match the installed agent account"
+        );
+        Ok(())
+    }
+
     pub fn image_limit(&self) -> usize {
         2 * self.max_workloads + 1
     }
@@ -138,9 +154,15 @@ pub fn bind() -> Result<Option<UnixListener>> {
     ensure!(lan::offline() && hub::current() && cfg!(feature = "cloud-lab"));
     let dir = Path::new(SOCKET).parent().unwrap();
     let m = dir.symlink_metadata()?;
-    ensure!(m.is_dir() && m.uid() == 0 && m.mode() & 0o022 == 0);
-    if Path::new(SOCKET).try_exists()? {
-        fs::remove_file(SOCKET)?;
+    ensure!(m.is_dir() && m.uid() == 0 && m.gid() == 0 && m.mode() & 0o7777 == 0o755);
+    use std::os::unix::fs::FileTypeExt;
+    match fs::symlink_metadata(SOCKET) {
+        Ok(stale) => {
+            ensure!(stale.file_type().is_socket() && stale.uid() == d.client_uid);
+            fs::remove_file(SOCKET)?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
     }
     let l = UnixListener::bind(SOCKET)?;
     chown(SOCKET, Some(d.client_uid), None)?;

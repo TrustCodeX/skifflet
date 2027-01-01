@@ -456,7 +456,8 @@ fn serve() -> Result<()> {
     private(Path::new(api::SOCKET).parent().unwrap())?;
     let _lock = lock_controller()?;
     let scope = Path::new(BASE).join("cloud.scope");
-    if delegation::policy().is_some() {
+    if let Some(delegation) = delegation::policy() {
+        delegation.verify_account()?;
         ensure!(
             env::var_os("SKIFFLET_CLOUD_LAB").as_deref() == Some(std::ffi::OsStr::new("1"))
                 && [

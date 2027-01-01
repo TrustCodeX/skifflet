@@ -6,6 +6,7 @@ After=local-fs.target dbus.service
 Environment=SKIFFLET_HOSTED_BOOT=once:VM_UUID:DISK_UUID
 Type=exec
 Environment=SKIFFLET_OFFLINE=1 SKIFFLET_CLOUD_LAB=1
+ExecStartPre=/usr/bin/install -d -o root -g root -m 0755 /run/skifflet
 ExecStart=/opt/skifflet-v0380/skifflet-engine controller
 RuntimeDirectory=skifflet-v0380
 RuntimeDirectoryMode=0700
