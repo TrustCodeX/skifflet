@@ -466,7 +466,7 @@ impl OciProject {
             for port in s.ports {
                 let target = port["target"]
                     .as_u64()
-                    .filter(|t| (1024..=65535).contains(t))
+                    .filter(|t| (u64::from(crate::Launch::PORT_MIN)..=65535).contains(t))
                     .context("invalid TCP target")? as u16;
                 let host: u16 = port["published"]
                     .as_str()

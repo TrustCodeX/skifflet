@@ -51,21 +51,24 @@ impl File {
     pub fn image_limit(&self) -> usize {
         2 * self.max_workloads + 1
     }
+    fn effective(&self) -> Result<delegated_limits::Effective> {
+        delegated_limits::Effective::checked(
+            self.limits.cpu_millis,
+            self.limits.memory_mib,
+            self.max_workloads,
+        )
+    }
     fn check(&self) -> Result<()> {
         ensure!(
             self.version == 1 && (100..=59999).contains(&self.client_uid) && self.run_as == 65532
         );
+        self.effective()?;
         ensure!(
-            (1..=20).contains(&self.max_workloads)
-                && self.ports[0] >= 1024
+            self.ports[0] >= 1024
                 && self.ports[0] <= self.ports[1]
                 && usize::from(self.ports[1] - self.ports[0]) + 1 >= self.max_workloads
         );
-        ensure!(
-            (50..=1000).contains(&self.limits.cpu_millis)
-                && (16..=256).contains(&self.limits.memory_mib)
-                && self.limits.pids == 64
-        );
+        ensure!(self.limits.pids == 64);
         ensure!((1..=32).contains(&self.repositories.len()));
         for repo in &self.repositories {
             let (host, path) = repo.split_once('/').context("registry")?;
@@ -95,12 +98,7 @@ impl File {
         ensure!((self.ports[0]..=self.ports[1]).contains(&port));
         let parsed = api::OciProject::parse(m)?;
         let opts = &parsed.jobs.first().context("web")?.options;
-        ensure!(
-            opts.cpu_millis >= 50
-                && opts.cpu_millis <= self.limits.cpu_millis
-                && opts.memory_mib <= self.limits.memory_mib
-                && opts.pids == 64
-        );
+        ensure!(self.effective()?.admits(opts));
         let mut expected = json!({
             "name": name,
             "networks": {"private": {
@@ -187,7 +185,7 @@ pub fn exchange(
     let denied = || json!({"outcome":"denied","reason":"outside delegation"});
     let result = match negotiate(sock, &hello) {
         Ok(Some(op)) if hub::current() => match op {
-            Operation::Info {} => Ok(json!({"outcome":"ok","build":env!("CARGO_PKG_VERSION")})),
+            Operation::Info {} => Ok(d.effective()?.info()),
             Operation::Pull { image } if d.image(&image) => pulls.delegated_pull(e, d, &image),
             Operation::Pullstatus { ref image, .. } if d.image(image) => {
                 dispatch(e, session, pulls, op)

@@ -1,6 +1,7 @@
 //! Linux developer preview. Only systemd may enter a privileged process role.
 #[cfg(not(all(feature = "stage4", feature = "stage8")))]
 compile_error!("both cgroup limits and startup arbitration are mandatory");
+mod delegated_limits;
 mod delegation;
 #[path = "../../../experiments/stage9/src/engine.rs"]
 mod engine;

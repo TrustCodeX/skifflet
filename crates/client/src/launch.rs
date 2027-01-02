@@ -48,6 +48,14 @@ pub fn valid_name(s: &str) -> bool {
         && !s.starts_with("LD_")
 }
 impl Launch {
+    pub const CPU_MAX: u16 = 1000;
+    pub const MEMORY_MIN: u16 = 16;
+    pub const MEMORY_MAX: u16 = 256;
+    pub const PORT_MIN: u16 = 1024;
+    pub const ENV_COUNT: usize = 16;
+    pub const ENV_ENTRY: usize = 256;
+    pub const ENV_TOTAL: usize = 1024;
+
     pub fn target(&self) -> Result<Option<u16>> {
         let Some(mapping) = &self.publish else {
             return Ok(None);
@@ -57,7 +65,7 @@ impl Launch {
         };
         let port: u16 = value.parse()?;
         ensure!(
-            port >= 1024 && value == port.to_string(),
+            port >= Self::PORT_MIN && value == port.to_string(),
             "expected unprivileged TCP target"
         );
         Ok(Some(port))
@@ -84,16 +92,17 @@ impl Launch {
             _ => anyhow::bail!("expected --network private --name LABEL"),
         }
         ensure!(
-            (16..=256).contains(&self.memory_mib),
+            (Self::MEMORY_MIN..=Self::MEMORY_MAX).contains(&self.memory_mib),
             "expected 16 to 256 MiB"
         );
         ensure!(
-            (10..=1000).contains(&self.cpu_millis),
+            (10..=Self::CPU_MAX).contains(&self.cpu_millis),
             "expected 0.01 to 1 CPU"
         );
         ensure!((4..=64).contains(&self.pids), "expected 4 to 64 tasks");
         ensure!(
-            self.env.len() <= 16 && serde_json::to_vec(&self.env)?.len() <= 1024,
+            self.env.len() <= Self::ENV_COUNT
+                && serde_json::to_vec(&self.env)?.len() <= Self::ENV_TOTAL,
             "environment budget"
         );
         let mut seen = BTreeSet::new();
@@ -104,7 +113,7 @@ impl Launch {
             ensure!(
                 valid_name(key)
                     && seen.insert(key)
-                    && pair.len() <= 256
+                    && pair.len() <= Self::ENV_ENTRY
                     && !pair.chars().any(char::is_control),
                 "invalid or duplicate assignment"
             );

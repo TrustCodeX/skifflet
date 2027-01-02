@@ -207,3 +207,27 @@ credential refusals and a successful rotation with the same controller.
 Check the registry records for one manifest and two blob GETs per
 version. Rollback should not issue another registry request. Stop at
 S93 ready. No power cycle is required for this exercise.
+
+## Local checks and delegated info
+
+After fetching the locked Rust dependencies, run
+`sh validation/cloud-agent/test-local.sh` from the checkout root.
+This offline test target compiles the production SQLite transitions,
+launch validator, Compose parser and limits projection directly. It
+does not exercise Linux peer credentials, systemd, the OCI runtime,
+the agent or a reboot. See [managed boot](managed-boot.md) before
+considering the separate guest tests.
+
+Under compose-delegation:1, info includes an optional limits object.
+For the supplied policy after rendering the UID, expect this projection.
+
+```json
+{"cpu_millis":[50,500],"memory_mib":[16,64],"min_container_port":1024,"max_env":16,"max_env_entry_bytes":256,"max_env_total_bytes":1024,"max_workloads":2}
+```
+
+Both endpoints are inclusive. Count the compact JSON array of UTF-8
+NAME=value strings, including quotes and escapes. Workload capacity is
+a configured total. A held project consumes a slot until down completes.
+Clients must handle denied for unauthorized input and conflict with
+code capacity_exhausted for temporary saturation. Treat missing limits
+on earlier builds as unknown.
