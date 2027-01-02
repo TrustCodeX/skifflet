@@ -3,9 +3,37 @@
 This is a Linux amd64 laboratory preview. It is not the packaged alpha.
 Use an empty VM for one placement with systemd, cgroup v2, D-Bus,
 libseccomp, Python 3, GNU coreutils, util-linux and a private persistent
-state directory on a separate verified disk. Do not reuse a previous
+state directory on a separate verified block filesystem. Do not reuse a previous
 controller's binary directory, ledger, identity or image store. No other
 engine should own the paths below. Never run the agent as root.
+
+## State volume before first start
+
+On a replacement node, first complete the inventory, backup and retirement
+checks below. A separate ext4 partition or logical volume is sufficient.
+The guest does not need a whole second disk. Use a dedicated filesystem
+distinct from the system root and the old controller state. Allow 4 GiB
+for the two small fixture images as a starting estimate. An uncached
+policy pull requires strictly more than 1664 MiB available on the state
+filesystem, including after earlier pulls. Size for the actual inventory.
+
+Configure a persistent mount before starting the engine. One layout mounts
+the verified filesystem at /srv/skifflet-state and persistently bind mounts
+a new empty root-owned 0700 subdirectory at /var/lib/skifflet-v0380.
+This avoids putting filesystem housekeeping entries in the engine directory.
+Never create that subdirectory before verifying the underlying mount.
+Check the final mount and compare its UUID with the assigned filesystem
+UUID independently. Use the filesystem UUID, not a partition identifier.
+
+```sh
+set -eu
+state=/var/lib/skifflet-v0380
+mountpoint -q "$state"
+test "$(findmnt -n -o UUID -T "$state")" = "${DISK_UUID:?verified filesystem UUID}"
+test "$(stat -c %d "$state")" != "$(stat -c %d /)"
+test "$(stat -c %u:%g:%a "$state")" = 0:0:700
+test "$(df -B1 --output=avail "$state" | tail -1)" -gt 1744830464
+```
 
 ## Build and stage
 

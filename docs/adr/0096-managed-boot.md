@@ -47,3 +47,12 @@ down, repeated failure, duplicate requests, an interrupted transfer,
 unavailable images, invalid identity, timeout, and held teardown.
 Keep the agent and registry offline during recovery. Reconsider if the
 engine cannot prove single ownership or observe shutdown ordering.
+
+## Consumer contract
+
+The agent must treat recovering as transitional, poll ps on recovery
+conflicts and surface recovery_hold with reason_code. An accepted pending
+down is not proof of absence. Wait for down before assigning a fresh ID.
+Do not assume a legacy agent understands these states. Test both sides
+before opting a node into managed mode. Never edit the binding of an
+existing once ledger in place.
