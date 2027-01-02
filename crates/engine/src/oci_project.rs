@@ -35,6 +35,16 @@ CREATE TABLE IF NOT EXISTS oci_changes(
  phase TEXT NOT NULL,candidate TEXT NOT NULL,
  PRIMARY KEY(generation,request,service));";
 
+impl Intent {
+    // Compose ownership is independent of the standalone service flag.
+    pub(crate) fn managed_compose(&self) -> bool {
+        delegation::policy().is_some()
+            && hub::managed()
+            && self.workload.starts_with("compose-")
+            && self.process.as_ref().is_some_and(|p| p.recipe.is_some())
+    }
+}
+
 struct Group {
     generation: String,
     revision: String,
