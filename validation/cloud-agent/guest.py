@@ -31,6 +31,14 @@ initial = Path("mode").read_text().strip() == "initial"
 refs = Path("refs").read_text().splitlines()
 
 
+managed = None
+if Path("cuts").is_file():
+    assert Path("cuts").read_text().strip() in ("0", "3")
+    import runpy
+    managed = runpy.run_path("managed_trial.py")
+    initial = not trial.exists()
+
+
 def log(*args):
     print("S93", *args, flush=True)
 
@@ -101,7 +109,11 @@ def probe(operation, uid, path):
                         for v in session["capabilities"]
                         if v.startswith("compose-policy:")
                     )
+                report = operation.pop("_report", False)
                 reply = exchange({"version": [0, 2], "operation": operation})
+                if report:
+                    print(json.dumps(reply), flush=True)
+                    os._exit(0)
                 log(
                     "reply",
                     operation["op"],
@@ -159,6 +171,8 @@ def run():
     log("policy bytes", (trial / "policy").stat().st_size)
     assert (trial / "policy").read_bytes() == rendered
     subprocess.run(["mount", "--bind", str(trial / "state"), str(state)], check=True)
+    if managed:
+        managed["before_start"](sys.modules[__name__])
     unit = "skifflet-v0380.service"
     if initial:
         assert not (base / "hub.json").exists()
@@ -234,6 +248,10 @@ def run():
     log("socket ownership and modes verified", agent_uid)
     cat = {"op": "catalog", "project": None}
     assert api(cat, control_uid) == 3 and api(cat, agent_uid, "/run/skifflet-v0380/api.sock") == 3
+    if managed:
+        subprocess.run(["systemctl", "start", "skifflet-v0380-drain.service"], check=True)
+        if not initial:
+            return managed["check"](sys.modules[__name__])
     if not initial:
         for _ in range(60):
             if serving() == ["a-static"]:
@@ -316,7 +334,10 @@ def run():
     )
     log("denials passed")
     if Registry.auth:
-        Registry.auth.negative()
+        if managed:
+            Registry.auth.install(Registry.auth.values[0])
+        else:
+            Registry.auth.negative()
 
     def launch(name, uid, args):
         return subprocess.Popen(
@@ -356,6 +377,8 @@ def run():
     )
     cfg.chmod(0o444)
     agent = launch("trustcode-cloud-agent", agent_uid, [str(cfg)])
+    if managed:
+        return managed["check"](sys.modules[__name__], agent, ctl)
     if Path("capacity.py").exists():
         import runpy
 
