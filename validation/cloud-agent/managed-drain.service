@@ -1,0 +1,14 @@
+[Unit]
+Description=Record managed Skifflet state before workload shutdown
+After=skifflet-v0380.service
+Requires=skifflet-v0380.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=/bin/sh -ec 'test "$$(systemctl is-system-running || :)" = stopping || exit 0; cd /run/skifflet-v0380 && touch freeze && until test -f frozen; do sleep 0.1; done'
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=multi-user.target

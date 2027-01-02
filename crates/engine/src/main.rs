@@ -11,6 +11,7 @@ mod lan;
 #[path = "../../../experiments/stage1/src/main.rs"]
 mod launcher;
 mod ledger;
+mod managed;
 mod manager;
 mod mounts;
 mod network;
@@ -496,8 +497,13 @@ fn serve() -> Result<()> {
     let engine = engine::Engine::open()?;
     volume::init(&engine)?;
     engine.init_projects()?;
+    if hub::managed() {
+        engine.db.execute_batch(managed::SCHEMA)?;
+    }
     let prior = ledger::observe(&engine.db, fresh, &session.boot)?;
-    if let (Some(binding), Some(prior)) = (binding, prior) {
+    if hub::managed() {
+        engine.managed_boot(prior.as_deref(), binding.as_deref().context("binding")?)?;
+    } else if let (Some(binding), Some(prior)) = (binding, prior) {
         if let Err(error) = engine.resume_hosted(&prior, &binding) {
             eprintln!("hosted boot held for review: {error:#}");
         }
@@ -516,6 +522,16 @@ fn serve() -> Result<()> {
     socket.set_nonblocking(true)?;
     let mut notices = notifications::Subscription::default();
     loop {
+        if hub::managed() && Path::new("/run/skifflet-v0380/freeze").try_exists()? {
+            engine.freeze_managed()?;
+            fs::write("/run/skifflet-v0380/frozen", &session.boot)?;
+            loop {
+                thread::sleep(Duration::from_secs(1));
+            }
+        }
+        if hub::managed() {
+            engine.expire_recovery()?;
+        }
         pulls.tick();
         let changes = engine.db.total_changes();
         let tick = engine.tick();

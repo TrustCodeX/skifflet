@@ -239,6 +239,9 @@ pub fn exchange(
         eprintln!("delegated request: {err:#}");
         json!({"outcome":"unavailable"})
     });
+    if reply["outcome"] == "conflict" && reply.get("code").is_none() {
+        reply["code"] = json!("state_conflict");
+    }
     reply["version"] = json!(api::VERSION);
     api::send(sock, &reply, api::MAX_REPLY)
 }

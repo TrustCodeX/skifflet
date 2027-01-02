@@ -130,6 +130,10 @@ impl Site {
     }
 }
 
+pub fn managed() -> bool {
+    env::var("SKIFFLET_HOSTED_BOOT").is_ok_and(|v| v.starts_with("managed:"))
+}
+
 fn valid_uuid(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(i, c)| match i {
@@ -145,7 +149,7 @@ fn device_for<'a>(binding: &'a str, actual: &str) -> Result<&'a str> {
     let vm = parts.next().context("guest UUID required")?;
     let disk = parts.next().context("filesystem UUID required")?;
     ensure!(
-        mode == Some("once")
+        matches!(mode, Some("once" | "managed"))
             && parts.next().is_none()
             && valid_uuid(vm)
             && valid_uuid(disk)
@@ -168,6 +172,10 @@ pub fn boot_binding() -> Result<Option<String>> {
     let binding = raw.to_str().context("invalid boot policy")?;
     let vm = fs::read_to_string("/sys/class/dmi/id/product_uuid")?;
     let disk = device_for(binding, vm.trim())?;
+    ensure!(
+        !managed() || delegation::policy().is_some(),
+        "managed boot requires delegation"
+    );
     let device = fs::metadata(Path::new("/dev/disk/by-uuid").join(disk))?;
     let root = fs::symlink_metadata(BASE)?;
     ensure!(
