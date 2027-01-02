@@ -74,3 +74,43 @@ only at the corresponding indexed cut-ready barrier. Retain the external
 log before restarting. The guest checks the prior checkpoint before it
 starts the engine. The checks include distinct ports, live instances,
 HTTP content, owner count, failure streaks and SQLite integrity.
+
+## Corrected launcher · ADRs 0096 and 0097
+
+The follow-up tested commit `10b9f2a390afd79ba7a53a29a288cb7ce8cab187`.
+Both boot media carried the same cloud-lab controller, SHA-256
+`27253ffe61baae09486842e07e765bfb6d713fc96afc8cbe59febe9885cf6a4f`.
+The agent and drain unit were unchanged. The launcher now applies
+the existing unit ordering to managed delegated Compose OCI workloads
+even when the service flag is false. On shutdown the drain runs before
+the workloads stop, while the controller is still available.
+
+The host recorded three gated virtual power cuts, each after both
+projects had recovered. Six distinct guest boot IDs were observed.
+
+| Boot | Pre-start shutdown markers | Running projects | Failure streak per project |
+|---|---|---|---|
+| Initial deployment | N/A | 2/2 | 0 |
+| Normal restart 1 | 2/2 | 2/2 | 0 |
+| Normal restart 2 | 2/2 | 2/2 | 0 |
+| Power loss 1 | 0/2 | 2/2 | 0 |
+| Power loss 2 | 0/2 | 2/2 | 0 |
+| Power loss 3 | 0/2 | 2/2 | 0 |
+
+The [guest checks](../../validation/cloud-agent/managed_trial.py)
+passed on all six boots. Each project had one live item. Generation,
+revision, published port and image digest stayed constant. Both HTTP
+routes per project returned the expected status and content on each
+boot. Socket ownership and modes, effective unit ordering, catalog,
+delegated limits and SQLite integrity passed each time. Both oversized
+requests were denied on initial deployment. Recovery required neither
+the running agent nor the registry. No power loss counted as a service
+failure during these short intervals.
+
+Paçoca Live reported busy shutdown mounts and loop devices during
+teardown. The final guest powered off and its original media and
+configuration were restored. A clean teardown of every live-media
+mount remains unverified. This trial did not test physical host loss,
+corrupt images, repeated application crashes, recovery timeouts or
+release from a hold. It qualifies the two synthetic deployments on
+the corrected build only.
