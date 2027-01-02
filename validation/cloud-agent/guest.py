@@ -36,6 +36,10 @@ if Path("cuts").is_file():
     assert Path("cuts").read_text().strip() in ("0", "3")
     import runpy
     managed = runpy.run_path("managed_trial.py")
+    loop_checks = None
+    if sys.argv[1:] != ["probe"] and Path("loop.json").is_file():
+        loop_checks = runpy.run_path("loop_trial.py")
+        loop_data = loop_checks["prepare"]()
     initial = not trial.exists()
 
 
@@ -172,6 +176,8 @@ def run():
     assert (trial / "policy").read_bytes() == rendered
     subprocess.run(["mount", "--bind", str(trial / "state"), str(state)], check=True)
     if managed:
+        if loop_checks:
+            loop_checks["bound"](sys.modules[__name__])
         managed["before_start"](sys.modules[__name__])
     unit = "skifflet-v0380.service"
     if initial:

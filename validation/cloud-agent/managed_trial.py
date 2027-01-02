@@ -152,6 +152,8 @@ def check(ctx, agent=None, ctl=None):
         ).split()
         assert "skifflet-v0380-drain.service" in before
     ctx.log("both shutdown dependencies verified")
+    if ctx.loop_checks:
+        ctx.loop_checks["isolation"](ctx)
     normal = index < 2
     temp = checkpoint(ctx).with_suffix(".new")
     temp.write_text(

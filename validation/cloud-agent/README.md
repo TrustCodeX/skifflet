@@ -231,3 +231,43 @@ a configured total. A held project consumes a slot until down completes.
 Clients must handle denied for unauthorized input and conflict with
 code capacity_exhausted for temporary saturation. Treat missing limits
 on earlier builds as unknown.
+
+## File-backed managed state (ADR 0098)
+
+This optional harness is for an authorized disposable Linux guest only.
+Do not attach the original data disk. The engine and its policy are unchanged.
+Use the [two-project protocol](../../docs/qualification/managed-recovery.md)
+with the same agent, controller and local control fixture. The private control
+fixture and VM-specific packaging are not distributed here.
+
+1. Prepare a fresh 8 GiB ext4 virtual disk with a unique outer UUID and one
+   provision file containing a new inner UUID. Verify both the VM and the
+   attachment against an independent inventory. Mount the assigned disk
+   at /loop-lab with nodev,nosuid, owned by root with mode 0700. Start with
+   /trial absent and /var/lib/skifflet-v0380 empty and unmounted.
+2. Include loop_trial.py beside guest.py and managed_trial.py. Include
+   loop.json with outer and inner UUID strings, expectedfs with the inner
+   UUID, run with a fresh 32-character lowercase hexadecimal identifier,
+   and cuts with 3. Render the managed unit with the assigned VM UUID and
+   inner UUID. Start the guest harness with assertions enabled. Keep the
+   controller stopped until the guest harness starts it. Do not reuse this
+   layout for general automatic startup.
+3. The harness consumes the provision marker before creating a private
+   preallocated 4 GiB file. Only that new file is formatted. Recovery
+   requires the same file inode, size, allocation, filesystem and saved
+   project checkpoint. Never replace the marker on a failed run.
+4. Check for the two explicit S98 preflight refusals on every boot. The
+   first boot uses temporary allocation to cross the pull threshold, then
+   reclaims it before deployment. No ENOSPC or low-space pull is induced.
+   The final bind must identify the same state directory on the loop
+   filesystem. Both host UID probes must fail to open the backing file,
+   loop device and ledger for reading or writing.
+5. Collect serial output outside the VM. Require verified boots 0 through
+   5 in order. Allow two guest reboots. Permit external virtual power
+   cuts only at cut-ready 2, 3 and 4 respectively, saving each log before
+   the next start. Stop on unexpected output or failed assertions. Require
+   managed-complete followed by poweroff. Restore the detached original
+   media, verify the inventory and retire only the new test artifacts.
+
+Run the host-independent checks from this directory with
+`python3 -B test_loop_trial.py`. They need no VM, privileges or loop device.
