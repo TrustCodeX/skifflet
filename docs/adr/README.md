@@ -108,6 +108,7 @@ would change the decision. The first record establishes the process.
 | [0095](0095-delegated-registry-auth.md) | How can an unprivileged worker read a private repository without giving the agent its credentials? | Proposed |
 | [0096](0096-managed-boot.md) | How can multiple delegated projects return after repeated boots? | Proposed |
 | [0097](0097-delegated-limits.md) | Which effective admission limits can a delegated agent discover? | Proposed |
+| [0098](0098-qualify-loop-state.md) | Can managed state recover safely on file-backed ext4? | Proposed |
 
 ## Linux Compose review sequence
 
