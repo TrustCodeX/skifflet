@@ -23,7 +23,7 @@ fn reviewed(
     boot: &str,
 ) -> Result<bool> {
     Ok(db.query_row(
-        "SELECT (SELECT count(*) FROM oci_projects WHERE phase!='down')=1
+        "SELECT (?5 OR (SELECT count(*) FROM oci_projects WHERE phase!='down')=1)
          AND EXISTS (SELECT 1 FROM recovery_review WHERE generation=?1 AND prior_phase='running' AND boot=?2)
          AND EXISTS (SELECT 1 FROM compose_receipts WHERE generation=?1 AND action='up'
              AND project=?3 AND settings=?4 AND outcome='ok')
@@ -31,7 +31,7 @@ fn reviewed(
              AND (action!='up' OR outcome!='ok' OR settings!=?4 OR project!=?3))
          AND NOT EXISTS (SELECT 1 FROM oci_changes WHERE generation=?1)
          AND NOT EXISTS (SELECT 1 FROM compose_runs WHERE phase!='down')",
-        params![generation,boot,project,revision], |row|row.get(0))?)
+        params![generation,boot,project,revision,hub::managed()], |row|row.get(0))?)
 }
 
 fn transfer(
@@ -43,21 +43,38 @@ fn transfer(
     deadline: i64,
 ) -> Result<()> {
     let tx = db.unchecked_transaction()?;
-    // The original invocation created this generation. A replacement can
-    // never spend the same authorization, even across another cold boot.
-    ensure!(old.id == g.generation && next.id != old.id && next.instance != old.instance);
+    let managed = hub::managed();
+    ensure!(next.id != old.id && next.instance != old.instance);
+    if managed {
+        managed::claim(&tx, &g.generation, &old.boot, &next.boot, &old.id, &next.id)?;
+    } else {
+        ensure!(old.id == g.generation);
+    }
     progress.phase = "interrupted".into();
     ensure!(
         tx.execute(
-            "UPDATE attempts SET resolved=1,progress=? WHERE id=? AND resolved=0",
-            params![serde_json::to_string(&progress)?, old.id]
+            "UPDATE attempts SET resolved=1,progress=? WHERE id=? AND (resolved=0 OR ?)",
+            params![
+                serde_json::to_string(&progress)?,
+                old.id,
+                managed
+                    && progress
+                        .result
+                        .as_ref()
+                        .is_some_and(managed::service_failure)
+            ]
         )? == 1
     );
     queue(&tx, next)?;
-    ensure!(tx.execute("UPDATE oci_members SET invocation=? WHERE generation=? AND invocation=? AND service='web'",
-        params![next.id,g.generation,old.id])?==1);
-    ensure!(tx.execute("UPDATE oci_projects SET phase='starting',deadline=? WHERE generation=? AND revision=? AND phase='recovery'",
-        params![deadline,g.generation,g.revision])?==1);
+    managed::change_owner(
+        &tx,
+        &g.generation,
+        &g.revision,
+        &old.id,
+        &next.id,
+        deadline,
+        managed,
+    )?;
     tx.commit()?;
     Ok(())
 }
@@ -75,6 +92,18 @@ impl Engine {
                 |r| r.get::<_, String>(0),
             )?
         };
+        self.restore_project(prior, binding, project, now_ms()? + 30000)
+    }
+
+    fn restore_project(
+        &self,
+        prior: &str,
+        binding: &str,
+        project: String,
+        deadline: i64,
+    ) -> Result<()> {
+        let site = hub::hosted();
+        let managed = hub::managed();
         let Some(g) = self.group(Some(&project))? else {
             return Ok(());
         };
@@ -88,11 +117,17 @@ impl Engine {
         );
         let mut members = self.members(&g)?;
         ensure!(
-            members.len() == 1 && self.active()? == [g.generation.clone()],
+            members.len() == 1 && (managed || self.active()? == [g.generation.clone()]),
             "ambiguous or spent owner"
         );
         let m = members.pop().unwrap();
         let old = m.intent;
+        let (shutdown, failed) = if managed {
+            self.db.query_row("SELECT shutdown,counted IS owner FROM managed_boot WHERE generation=? AND owner=? AND boot=? AND reason IS NULL",
+                params![g.generation,old.id,prior],|r|Ok((r.get::<_,bool>(0)?,r.get::<_,bool>(1)?)))?
+        } else {
+            (false, false)
+        };
         ensure!(
             m.name == "web"
                 && site.is_none_or(|s| m.image == s.image)
@@ -100,8 +135,16 @@ impl Engine {
                 && m.budget == 0
                 && m.restarts == 0
                 && !m.halted
-                && eligible(&m.progress)
-                && old.id == g.generation
+                && (eligible(&m.progress)
+                    || (failed
+                        && m.progress
+                            .result
+                            .as_ref()
+                            .is_some_and(managed::service_failure)
+                        && !m.progress.stop
+                        && !m.progress.remove
+                        && !m.progress.route_lost))
+                && (managed || old.id == g.generation)
                 && old.boot == prior
                 && token(&old.instance)
                 && old.storage.is_none()
@@ -112,8 +155,12 @@ impl Engine {
         // reached disk just before the power cut but never reached SQLite.
         let mut evidence = Progress::default();
         evidence.import(&old)?;
+        if shutdown && !failed {
+            evidence.events.remove("result");
+            evidence.result = None;
+        }
         ensure!(
-            evidence.result.is_none() && evidence.events == m.progress.events,
+            evidence.result == m.progress.result && evidence.events == m.progress.events,
             "launch evidence diverged"
         );
 
@@ -171,8 +218,62 @@ impl Engine {
             hub::boot_binding()?.as_deref() == Some(binding),
             "boot binding drift"
         );
-        transfer(&self.db, &g, &old, m.progress, &next, now_ms()? + 30000)?;
+        ensure!(now_ms()? < deadline);
+        transfer(&self.db, &g, &old, m.progress, &next, deadline)?;
         self.network.install_project(leases);
+        Ok(())
+    }
+}
+
+impl Engine {
+    // The drain unit waits for the controller to freeze before systemd
+    // stops service units. No further API calls are accepted after ack.
+    pub(crate) fn freeze_managed(&self) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        managed::freeze(&tx, &self.boot)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn expire_recovery(&self) -> Result<()> {
+        let mut q = self.db.prepare(
+            "SELECT generation FROM oci_projects WHERE phase='recovering' AND deadline<=?",
+        )?;
+        let expired = q
+            .query_map([now_ms()?], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(q);
+        for g in expired {
+            self.network.release_project(&g);
+            managed::hold(&self.db, &g, "recovery_timeout")?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn managed_boot(&self, prior: Option<&str>, binding: &str) -> Result<()> {
+        let mut q = self.db.prepare(
+            "SELECT project,generation FROM oci_projects WHERE phase='recovery' ORDER BY rowid",
+        )?;
+        let rows = q
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(q);
+        for (project, g) in rows {
+            let Some(prior) = prior else {
+                managed::hold(&self.db, &g, "interrupted_transfer")?;
+                continue;
+            };
+            let deadline = now_ms()? + 30_000;
+            if let Err(err) = self.restore_project(prior, binding, project, deadline) {
+                eprintln!("managed recovery held: {err:#}");
+                let reason = if now_ms()? >= deadline {
+                    "recovery_timeout"
+                } else {
+                    "admission_or_ownership_failed"
+                };
+                managed::hold(&self.db, &g, reason)?;
+            }
+        }
         Ok(())
     }
 }

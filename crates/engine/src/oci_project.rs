@@ -378,6 +378,13 @@ impl Engine {
         filter: Option<&str>,
     ) -> Result<Value> {
         let project_id = Self::project_id(session, name)?;
+        if let Some(g) = group.filter(|g| g.phase == "recovery_hold") {
+            return Ok(
+                json!({"outcome":"ok","project":name,"project_id":project_id,
+                "generation":g.generation,"revision":g.revision,"phase":"recovery_hold",
+                "reason_code":managed::reason(&self.db,&g.generation)?,"items":[]}),
+            );
+        }
         let items = if let Some(g) = group.filter(|g| g.phase != "down") {
             self.status_items(&project_id, g, &self.members(g)?, logs, filter)?
         } else {
@@ -574,12 +581,31 @@ impl Engine {
         {
             return Ok(reject("invalid request key"));
         }
+        if hub::managed() {
+            if let Some(g) = active {
+                if let Some(reply) = managed::gate(&g.phase, op) {
+                    return Ok(reply);
+                }
+                if g.revision != revision {
+                    return Ok(managed::conflict(
+                        "revision_mismatch",
+                        "expected matching revision",
+                    ));
+                }
+            }
+        }
         let fingerprint = if selected.is_some() || expected.is_some() {
             digest(serde_json::to_vec(&(&revision, &selected, &expected))?)
         } else {
             revision.clone()
         };
         if let Some(receipt) = self.receipt(name, &key, op, &fingerprint)? {
+            if hub::managed() && receipt["outcome"] == "ok" && op == "down" && active.is_some() {
+                return Ok(managed::conflict(
+                    "stale_request",
+                    "down receipt belongs to a previous generation",
+                ));
+            }
             return Ok(receipt);
         }
         if let Some((generation, prior)) = &expected {
@@ -603,7 +629,7 @@ impl Engine {
                 }
             }
             if let Some(reason) = transition_conflict(&g.phase, op) {
-                return Ok(conflict(reason));
+                return Ok(managed::conflict("operation_in_progress", reason));
             }
             if op == "apply"
                 || op == "restart"
@@ -643,7 +669,10 @@ impl Engine {
                     || reserved + model.jobs.len()
                         > delegation::policy().map_or(6, |d| d.max_workloads)
                 {
-                    return Ok(conflict("project or service capacity exhausted"));
+                    return Ok(managed::conflict(
+                        "capacity_exhausted",
+                        "project or service capacity exhausted",
+                    ));
                 }
                 if self.latest(None)?.is_some_and(|r| r.phase != "down") {
                     return Ok(conflict("legacy project is active"));
@@ -805,6 +834,14 @@ impl Engine {
                 params![phase, g.generation, g.phase]
             )? == 1
         );
+        if hub::managed() && phase == "running" {
+            let id: String = tx.query_row(
+                "SELECT invocation FROM oci_members WHERE generation=? AND service='web'",
+                [&g.generation],
+                |r| r.get(0),
+            )?;
+            managed::ready(&tx, &g.generation, &id, &self.boot, now_ms()?)?;
+        }
         let outcome = if matches!(phase, "running" | "down" | "stopped") {
             "ok"
         } else {
@@ -854,7 +891,7 @@ impl Engine {
 
     pub(super) fn oci_tick(&self) -> Result<()> {
         let mut query = self.db.prepare(
-            "SELECT project FROM oci_projects WHERE phase NOT IN ('down','failed','partial','stopped','recovery') ORDER BY rowid",
+            "SELECT project FROM oci_projects WHERE phase NOT IN ('down','failed','partial','stopped','recovery','recovery_hold') ORDER BY rowid",
         )?;
         let projects = query
             .query_map([], |r| r.get::<_, String>(0))?
@@ -864,7 +901,13 @@ impl Engine {
             let g = self
                 .group(Some(&project))?
                 .context("missing active group")?;
+            let recovering = g.phase == "recovering";
+            let generation = g.generation.clone();
             if let Err(error) = self.tick_group(g) {
+                if recovering {
+                    self.network.release_project(&generation);
+                    managed::hold(&self.db, &generation, "reconciliation_error")?;
+                }
                 eprintln!("project {project} reconciliation paused: {error:#}");
             }
         }
@@ -878,6 +921,31 @@ impl Engine {
     }
     fn tick_group(&self, g: Group) -> Result<()> {
         let members = self.members(&g)?;
+        if hub::managed() && g.phase == "stopping" {
+            ensure!(members.len() == 1);
+            let m = &members[0];
+            match managed::teardown(
+                host::absent(&m.intent)?,
+                m.intent.boot != self.boot,
+                m.progress.clean,
+                &m.progress.phase,
+            ) {
+                managed::Teardown::Finish => {
+                    self.network.release_project(&g.generation);
+                    let mut p = self.load(&m.intent.id)?.context("attempt")?.1;
+                    p.phase = "exited".into();
+                    p.clean = true;
+                    p.result
+                        .get_or_insert(json!({"source":"controller","kind":"absent"}));
+                    self.save(&m.intent, &p)?;
+                    return self.advance(&g, "down");
+                }
+                managed::Teardown::Hold => {
+                    return managed::hold(&self.db, &g.generation, "absence_unverified")
+                }
+                managed::Teardown::Drain => {}
+            }
+        }
         if g.phase == "updating" {
             return self.tick_changes(&g, &members);
         }
@@ -928,12 +996,50 @@ impl Engine {
                 },
             );
         }
-        ensure!(matches!(g.phase.as_str(), "starting" | "running"));
+        ensure!(matches!(
+            g.phase.as_str(),
+            "starting" | "running" | "recovering"
+        ));
         // Controller-owned intentional stops must not trigger retry or project abort.
         let members: Vec<_> = members.into_iter().filter(|m| !m.halted).collect();
-        let timed_out = g.phase == "starting" && now_ms()? >= g.deadline;
+        let timed_out =
+            matches!(g.phase.as_str(), "starting" | "recovering") && now_ms()? >= g.deadline;
         let owned = self.network.owns_project(&g.generation);
         let retry = |m: &Member| m.restarts < m.budget && retryable(&m.progress, m.restarts);
+        if hub::managed() && matches!(g.phase.as_str(), "running" | "recovering") {
+            ensure!(members.len() == 1);
+            let m = &members[0];
+            let p = &m.progress;
+            if !timed_out
+                && !p.stop
+                && !p.route_lost
+                && p.result.as_ref().is_some_and(managed::service_failure)
+            {
+                self.network.release_project(&g.generation);
+                return managed::failed(&self.db, &g.generation, &m.intent.id, &self.boot);
+            }
+            if timed_out
+                || !owned
+                || p.result.is_some()
+                || p.stop
+                || !self.network.reserved(&m.intent)
+                || matches!(p.phase.as_str(), "unknown" | "interrupted" | "quarantine")
+            {
+                self.network.release_project(&g.generation);
+                return managed::hold(
+                    &self.db,
+                    &g.generation,
+                    if timed_out {
+                        "recovery_timeout"
+                    } else {
+                        "owner_unavailable"
+                    },
+                );
+            }
+            if m.running(self) {
+                managed::stable(&self.db, &g.generation, &m.intent.id, &self.boot, now_ms()?)?;
+            }
+        }
         if timed_out
             || !owned
             || members.iter().any(|m| {
@@ -979,7 +1085,7 @@ impl Engine {
         if pending {
             return Ok(());
         }
-        if g.phase == "starting" {
+        if matches!(g.phase.as_str(), "starting" | "recovering") {
             self.advance(&g, "running")?
         }
         Ok(())

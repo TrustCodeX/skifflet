@@ -125,10 +125,7 @@ pub fn observe(db: &Connection, fresh: bool, boot: &str) -> Result<Option<String
         )
         .optional()?;
     if prior.is_some() {
-        tx.execute("INSERT OR REPLACE INTO recovery_review SELECT generation,phase,'boot changed, ownership review required',? FROM oci_projects WHERE phase NOT IN ('down','stopped','failed')",[boot])?;
-        tx.execute_batch("UPDATE oci_projects SET phase='recovery',deadline=0 WHERE phase NOT IN ('down','stopped','failed');
-            UPDATE compose_receipts SET outcome='failed' WHERE outcome='pending' AND generation IN (SELECT generation FROM oci_projects WHERE phase='recovery');
-            UPDATE oci_changes SET phase='interrupted' WHERE phase IN ('planned','stopping','starting') AND generation IN (SELECT generation FROM oci_projects WHERE phase='recovery');")?;
+        managed::observe_change(&tx, prior.as_deref(), boot, hub::managed())?;
     }
     tx.execute(
         "INSERT OR REPLACE INTO controller_boot VALUES(1,?)",
