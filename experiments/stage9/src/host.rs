@@ -101,7 +101,7 @@ pub fn launch(i: &Intent) -> Result<()> {
         c.args(["-p", prop]);
     }
     #[cfg(feature = "network")]
-    if i.service {
+    if i.service || i.managed_compose() {
         // Reverse shutdown order: record intent, stop workloads, stop controller.
         c.args([
             "-p",
